@@ -63,6 +63,7 @@ REGISTRY: list[F] = [
     F("menu.alerts", "Alerts", "Menus", "Which strategies alert, and the alert log.", min_role="editor"),
     F("menu.research", "Research", "Menus", "The nightly edge check.", min_role="admin"),
     F("menu.edgelab", "Edge Lab", "Menus", "Weekly edge search over stored candles.", min_role="admin"),
+    F("menu.zonepaper", "Paper test", "Menus", "The evening-window paper test of the zone rule on the broker's own candles (paper only).", min_role="admin"),
     F("menu.ai", "AI advisor", "Menus", "Model training and its reading of the market.", min_role="admin"),
     F("menu.system", "System", "Menus", "Server health, database, logs.", min_role="admin"),
     F("menu.users", "Users", "Menus", "Create and manage users.", min_role="admin"),

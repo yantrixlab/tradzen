@@ -32,6 +32,7 @@ from .edgelab import EdgeLab
 from .contrib import Contributions
 from .leases import Leases
 from .live_session import Sessions
+from .zonepaper import ZonePaper
 from .research import ResearchRunner
 from .sweep import SweepRunner
 from .spec import validate_spec
@@ -136,6 +137,7 @@ class Engine:
         self._load_events()
         self._load()
         self.sessions = Sessions(self)               # live sessions: the admin sends signals by hand, users watch (live_session.py); settled by the candles below
+        self.zonepaper = ZonePaper(self)             # evening-window paper test of the zone rule on the broker's own candles (zonepaper.py): read-only, no orders, no alerts
 
     # ------------------------------------------------------------------ users: private data per user
     def set_primary(self, uid: int) -> None:

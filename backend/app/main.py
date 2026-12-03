@@ -83,6 +83,10 @@ async def _research_scheduler() -> None:
         except Exception:             # noqa: BLE001
             pass
         try:
+            engine.zonepaper.tick()   # evening-window paper test (zonepaper.py): payout survey every 5 min, trades found and settled in the window (about a second a minute, only in the window)
+        except Exception:             # noqa: BLE001
+            pass
+        try:
             engine.users_gc()         # close the private databases of users who have not been seen for hours
         except Exception:             # noqa: BLE001
             pass
@@ -1196,6 +1200,12 @@ async def data_market() -> dict:
 async def data_market_refresh() -> dict:
     """Fetch the missing real-market candles now (runs in the background; poll GET /api/data/market)."""
     return {"started": marketdata.start(), **marketdata.status()}
+
+
+@app.get("/api/zonepaper")
+async def zonepaper_status() -> dict:
+    """The evening-window paper test (PLAN-PAPER-TEST.md): payout survey, trades, win rate against the kill lines. Admin only (a route not listed in auth.py is admin-only)."""
+    return engine.zonepaper.stats()
 
 
 @app.get("/api/platform-admin/crypto")

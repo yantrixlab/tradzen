@@ -24,6 +24,7 @@ import Sweeps from './pages/Sweeps';
 import Research from './pages/Research';
 import AI from './pages/AI';
 import EdgeLab from './pages/EdgeLab';
+import ZonePaper from './pages/ZonePaper';
 import DataPage from './pages/DataPage';
 import Plans from './pages/Plans';
 import Markets from './pages/Markets';
@@ -57,7 +58,7 @@ const NAV: [string, string, string, 'trader' | 'editor' | 'admin', string][] = [
   ['/trades', 'My trades', '$', 'trader', 'menu.trades'], ['/moneymgmt', 'Money management', '⚖', 'trader', 'menu.moneymgmt'], ['/guard', 'Trading guard', '🛡', 'trader', 'menu.guard'], ['/style', 'My style', '✎', 'trader', 'menu.style'],
   ['/signals', 'Signal history', '≣', 'trader', 'menu.signals'], ['/library', 'Strategy library', '❖', 'trader', 'menu.library'], ['/strategies', 'Strategies', '⚙', 'trader', 'menu.strategies'],
   ['/backtests', 'Backtest lab', '↺', 'trader', 'menu.backtests'],
-  ['/sweeps', 'Sweeps', '⇄', 'editor', 'menu.sweeps'], ['/research', 'Research', '◎', 'admin', 'menu.research'], ['/edgelab', 'Edge Lab', '⌖', 'admin', 'menu.edgelab'],
+  ['/sweeps', 'Sweeps', '⇄', 'editor', 'menu.sweeps'], ['/research', 'Research', '◎', 'admin', 'menu.research'], ['/edgelab', 'Edge Lab', '⌖', 'admin', 'menu.edgelab'], ['/zonepaper', 'Paper test', '☾', 'admin', 'menu.zonepaper'],
   ['/ai', 'AI advisor', '✧', 'admin', 'menu.ai'], ['/clinic', 'Clinic', '✚', 'editor', 'menu.clinic'], ['/data', 'Data', '▤', 'editor', 'menu.data'],
   ['/alerts', 'Alerts', '♪', 'editor', 'menu.alerts'], ['/system', 'System', '⌘', 'admin', 'menu.system'], ['/users', 'Users', '👥', 'admin', 'menu.users'],
   ['/features', 'Features', '☰', 'admin', 'menu.features'], ['/payments', 'Payments', '₹', 'admin', 'menu.payments'], ['/plans', 'Plans', '★', 'trader', 'menu.plans'], ['/account', 'My account', '☺', 'trader', 'menu.account'],
@@ -203,6 +204,7 @@ function Shell({ me }: { me: Me }) {
             <Route path="/sweeps" element={gate('editor', <Sweeps />)} />
             <Route path="/research" element={gate('admin', <Research />)} />
             <Route path="/edgelab" element={gate('admin', <EdgeLab />)} />
+            <Route path="/zonepaper" element={gate('admin', <ZonePaper />)} />
             <Route path="/ai" element={gate('admin', <AI />)} />
             <Route path="/clinic" element={gate('editor', <Clinic />)} />
             <Route path="/data" element={gate('editor', <DataPage />)} />

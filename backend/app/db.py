@@ -338,9 +338,24 @@ def m023_terms_and_chain(conn: sqlite3.Connection) -> None:
     _add_column(conn, "pay_orders", "chain_check", "TEXT")
 
 
+def m024_zone_paper(conn: sqlite3.Connection) -> None:
+    """The evening-window paper test (see zonepaper.py, PLAN-PAPER-TEST.md): the broker's payout / open state of the 8 live pairs every 5 minutes, and the paper trades of the
+    zone rule recorded and settled from the broker's own candles. Read-only for everything else: nothing here places an order or sends an alert."""
+    conn.executescript("""
+    CREATE TABLE IF NOT EXISTS payout_log (
+        ts INTEGER NOT NULL, symbol TEXT NOT NULL, payout REAL, open INTEGER, seen REAL, PRIMARY KEY (ts, symbol)) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS paper_zone_trades (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, lane TEXT NOT NULL DEFAULT 'evening15', symbol TEXT NOT NULL, side INTEGER NOT NULL, touch_ts INTEGER NOT NULL,
+        zone_near REAL NOT NULL, zone_far REAL, level REAL, entry_ts INTEGER, entry REAL, exit REAL, move REAL, result TEXT NOT NULL DEFAULT 'pending',
+        payout REAL, payout_ok INTEGER NOT NULL DEFAULT 0, created REAL, settled_at REAL,
+        UNIQUE (lane, symbol, side, touch_ts, zone_near));
+    CREATE INDEX IF NOT EXISTS ix_pzt_touch ON paper_zone_trades(lane, touch_ts);
+    """)
+
+
 MIGRATIONS = [(1, m001_foundation), (2, m002_backtests), (3, m003_settings), (4, m004_manual_trades), (5, m005_sweeps), (6, m006_research),
               (7, m007_broker_trades), (8, m008_broker_trades_hidden), (9, m009_guard_alerts), (10, m010_style), (11, m011_style_step), (12, m012_accounts), (13, m013_features), (14, m014_strategy_owner),
-              (15, m015_quotex_link), (16, m016_contrib), (17, m017_live_feed), (18, m018_panel_session), (19, m019_live_sessions), (20, m020_user_prefs), (21, m021_signal_entry), (22, m022_payments), (23, m023_terms_and_chain)]
+              (15, m015_quotex_link), (16, m016_contrib), (17, m017_live_feed), (18, m018_panel_session), (19, m019_live_sessions), (20, m020_user_prefs), (21, m021_signal_entry), (22, m022_payments), (23, m023_terms_and_chain), (24, m024_zone_paper)]
 
 
 def schema_version(conn: sqlite3.Connection) -> int:
