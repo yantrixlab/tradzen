@@ -112,6 +112,8 @@ def parse_currency(v) -> dict | None:
 SYMBOL_CODES = {"₹": "INR", "€": "EUR", "£": "GBP", "R$": "BRL", "¥": "JPY", "₽": "RUB", "₺": "TRY", "₦": "NGN", "₴": "UAH", "₸": "KZT", "฿": "THB", "₫": "VND",
                 "₱": "PHP", "৳": "BDT", "Rp": "IDR", "RM": "MYR", "zł": "PLN", "Kč": "CZK", "₪": "ILS", "₩": "KRW", "Rs": "PKR"}
 DOLLAR_CODES = {"USD", "CAD", "AUD", "NZD", "MXN", "SGD", "HKD", "ARS", "CLP", "COP"}
+# the currencies you can pick yourself when the detected one is wrong -> the sign stored with each
+CHOICES = {**{code: sign for sign, code in SYMBOL_CODES.items()}, **{code: "$" for code in sorted(DOLLAR_CODES)}}
 
 
 def _deals(d) -> list[tuple[dict, bool]]:
@@ -142,7 +144,7 @@ class BrokerTrades:
         stored = control.get_setting(db, "account", None) or {}
         # balances by account (live / demo) with the time they were seen, and the account currency
         self.account: dict = {"live": stored.get("live"), "demo": stored.get("demo"), "live_at": stored.get("live_at"), "demo_at": stored.get("demo_at"),
-                              "currency": stored.get("currency"), "updated": stored.get("updated")}
+                              "currency": stored.get("currency"), "chosen": stored.get("chosen"), "updated": stored.get("updated")}
 
     # ------------------------------------------------------------------ account balance + currency
     def _set_balance(self, which: str, value, ts: float) -> bool:
@@ -198,8 +200,18 @@ class BrokerTrades:
             self.account["updated"] = ts
             self._control.set_setting(self.db, "account", self.account)
 
+    def choose_currency(self, code: str | None) -> None:
+        """Your own pick of the account currency (None = follow what Quotex shows). It only changes the sign amounts are written with, never the numbers."""
+        code = (code or "").strip().upper() or None
+        if code is not None and code not in CHOICES:
+            raise ValueError("unknown currency")
+        self.account["chosen"] = code
+        self._control.set_setting(self.db, "account", self.account)
+
     def account_info(self) -> dict:
-        return dict(self.account)
+        """currency = your own pick when you made one, else what was detected (also returned as `detected`)."""
+        chosen, detected = self.account.get("chosen"), self.account.get("currency")
+        return {**self.account, "currency": {"code": chosen, "symbol": CHOICES[chosen]} if chosen in CHOICES else detected, "detected": detected}
 
     # ------------------------------------------------------------------ intake
     def on_item(self, item: dict, now: float | None = None) -> None:

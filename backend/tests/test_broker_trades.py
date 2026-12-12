@@ -155,6 +155,22 @@ def test_currency_follows_what_the_quotex_page_shows():
     assert b.account_info()["currency"]["symbol"] == "X$" and b.account_info()["currency"]["code"] is None
 
 
+def test_your_own_currency_pick_wins_over_the_detected_one():
+    db, b = fresh()
+    b.on_balance({"k": "b", "n": "page:currency", "dir": "in", "ts": T, "d": {"currency": {"symbol": "$"}, "page": True}})
+    b.choose_currency("inr")
+    b.on_balance({"k": "b", "n": "page:currency", "dir": "in", "ts": T + 5, "d": {"currency": {"symbol": "$"}, "page": True}})
+    a = bt.BrokerTrades(db).account_info()
+    assert a["currency"] == {"code": "INR", "symbol": "₹"} and a["chosen"] == "INR" and a["detected"]["code"] == "USD"
+    try:
+        b.choose_currency("XXX")
+        raise AssertionError("an unknown code must be refused")
+    except ValueError:
+        pass
+    b.choose_currency(None)
+    assert b.account_info()["currency"]["code"] == "USD" and b.account_info()["chosen"] is None
+
+
 def test_trade_detail_has_candles_position_and_cycle():
     db, b = fresh()
     base = T - T % 60

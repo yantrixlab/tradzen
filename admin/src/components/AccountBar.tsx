@@ -1,8 +1,8 @@
 import { Link } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
 import { ago } from '../format';
-import { useAccount, useAmountsVisible, useMe, useMoney } from '../hooks';
+import { currencySymbol, useAccount, useAmountsVisible, useMe, useMoney, type Account } from '../hooks';
 import { theme, type MoneyMgmt } from '../lib/moneyMgmt';
 
 const Eye = ({ off }: { off: boolean }) => (
@@ -49,6 +49,25 @@ function GetExtension() {
   );
 }
 
+const CURRENCIES = ['INR', 'USD', 'EUR', 'GBP', 'PKR', 'BDT', 'BRL', 'IDR', 'MYR', 'THB', 'VND', 'PHP', 'TRY', 'NGN', 'RUB', 'UAH', 'KZT', 'PLN', 'CZK', 'JPY', 'KRW', 'ILS', 'CAD', 'AUD', 'NZD', 'SGD', 'HKD', 'MXN', 'ARS', 'CLP', 'COP'];
+
+/** The currency amounts are written in: what Quotex shows ("auto"), or your own pick when that was read wrong. Only the sign changes, nothing is converted. */
+function CurrencyPicker({ account }: { account: Account }) {
+  const qc = useQueryClient();
+  const pick = useMutation({
+    mutationFn: (code: string | null) => api<Account>('/api/account/currency', { method: 'PUT', body: { code } }),
+    onSuccess: (next) => { qc.setQueryData(['account'], next); qc.invalidateQueries({ queryKey: ['guard'] }); qc.invalidateQueries({ queryKey: ['moneymgmt'] }); },
+  });
+  const label = (code: string) => `${code} ${currencySymbol({ code, symbol: null })}`.trim();
+  return (
+    <select value={account.chosen ?? ''} onChange={(e) => pick.mutate(e.target.value || null)} disabled={pick.isPending}
+      className="chip cursor-pointer border-line bg-panel2 text-mut" aria-label="Currency of the amounts" title="Currency of the amounts. Pick yours if this shows the wrong one (nothing is converted).">
+      <option value="">{account.detected?.code ? `${label(account.detected.code)} (auto)` : 'Currency: auto'}</option>
+      {CURRENCIES.map((c) => <option key={c} value={c}>{label(c)}</option>)}
+    </select>
+  );
+}
+
 /** Slim bar on top of every page: the Quotex account balances in the account's own currency. */
 export default function AccountBar() {
   const { data } = useAccount();
@@ -57,7 +76,6 @@ export default function AccountBar() {
   const money = useMoney();
   const [visible, toggle] = useAmountsVisible();
   const seen = !!data && (data.live !== null || data.demo !== null);
-  const code = data?.currency?.code;
   const eye = (
     <button type="button" onClick={toggle} aria-pressed={visible} aria-label={visible ? 'Hide amounts' : 'Show amounts'} title={visible ? 'Hide balance and amounts' : 'Show balance and amounts'}
       className="-my-1.5 grid h-11 w-11 place-items-center self-center rounded-md text-mut transition hover:bg-panel2 hover:text-fg lg:my-0 lg:h-auto lg:w-auto lg:p-1"><Eye off={!visible} /></button>
@@ -73,7 +91,7 @@ export default function AccountBar() {
               {eye}</span>
             <span className="flex items-baseline gap-2" title="Your Quotex demo account"><span className="text-[11px] font-semibold uppercase tracking-wide text-mut">Demo balance</span>
               <b className="tabular-nums text-mut">{money(data!.demo)}</b></span>
-            {code && <span className="chip border-line bg-panel2 text-mut" title="Currency of the account">{code}</span>}
+            <CurrencyPicker account={data!} />
             {stakeOn && <StakeChip />}
             <GuardChip />
             <span className="note ml-auto">seen {ago(at)}</span>

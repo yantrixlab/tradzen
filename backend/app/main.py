@@ -1093,6 +1093,21 @@ async def account(request: Request) -> dict:
     return _ctx(request).trades.account_info()
 
 
+class CurrencyChoice(BaseModel):
+    code: str | None = None          # None = follow what Quotex shows
+
+
+@app.put("/api/account/currency")
+async def account_currency(body: CurrencyChoice, request: Request) -> dict:
+    """Pick the currency amounts are shown in when the detected one is wrong. Only the sign changes: nothing is converted."""
+    trades = _ctx(request).trades
+    try:
+        trades.choose_currency(body.code)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+    return trades.account_info()
+
+
 @app.get("/api/trades/raw")
 async def my_trades_raw(request: Request, limit: int = 60) -> dict:
     """The last raw order events the extension forwarded (whitelisted fields only), newest first: what the parser works from."""

@@ -107,7 +107,7 @@ export const streamingCount = (symbols: LiveState['symbols'], market: 'OTC' | 'L
 export const strategyName = (list: Strategy[] | undefined, id: number | null | undefined): string => list?.find((s) => s.id === id)?.name ?? (id ? `#${id}` : '–');
 
 // ---- account balance + currency (as the extension last saw them on Quotex) and money formatting that follows the account's own currency ----
-export interface Account { live: number | null; demo: number | null; live_at: number | null; demo_at: number | null; currency: { code: string | null; symbol: string | null } | null; updated: number | null }
+export interface Account { live: number | null; demo: number | null; live_at: number | null; demo_at: number | null; currency: { code: string | null; symbol: string | null } | null; detected: { code: string | null; symbol: string | null } | null; chosen: string | null; updated: number | null }
 export const useAccount = () => useQuery({ queryKey: ['account'], queryFn: () => api<Account>('/api/account'), refetchInterval: 4000 });
 
 /** ₹ for INR, $ for USD, R$ for BRL ...: from the ISO code when there is one, else the symbol the broker sent; '' while the currency is not known yet */
