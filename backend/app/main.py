@@ -1107,7 +1107,7 @@ async def bot_setup(request: Request, account: str = "demo", tz: int = 0) -> dic
     strategies = [{"id": sid, "name": engine.names.get(sid, str(sid)), "status": m["status"], "own": m["owner"] == u["id"]} for sid, m in engine.strategy_meta.items()
                   if m.get("bot") and m["status"] in ("live", "paper") and access.receives(u, sid)]
     mine = engine.user_sel.get(int(u["id"]))
-    chart = {"symbol": mine["symbol"], "tf": mine["period"], "age": round(time.time() - mine["at"], 1)} if mine else None
+    chart = {"symbol": mine["symbol"], "tf": mine.get("shown", mine["period"]), "age": round(time.time() - mine["at"], 1)} if mine else None      # tf: what the chart really shows (15 s too); signals exist only for 1, 5 and 15 minutes
     guard = advice = None
     try:
         g = _ctx(request).guard.status(tz_min=tz)
@@ -1116,7 +1116,15 @@ async def bot_setup(request: Request, account: str = "demo", tz: int = 0) -> dic
         advice = {"stake": a.get("stake"), "status": a.get("status"), "headline": a.get("headline")}
     except Exception:                                          # no balance yet / no data: the bot treats a missing answer as "no advice"
         pass
-    return {"now": time.time(), "strategies": sorted(strategies, key=lambda s: s["name"].lower()), "chart": chart, "guard": guard, "advice": advice}
+    # what the server really made for each of them lately: tells "the strategy has not fired" apart from "the bot skipped it"
+    now = time.time()
+    activity: dict[str, dict] = {}
+    for e in engine.bot_log:
+        if now - e["t"] <= 1800 and any(s["id"] == e["strategy_id"] for s in strategies):
+            a = activity.setdefault(str(e["strategy_id"]), {"last": 0.0, "n": 0})
+            a["n"] += 1
+            a["last"] = max(a["last"], e["t"])
+    return {"now": now, "strategies": sorted(strategies, key=lambda s: s["name"].lower()), "chart": chart, "guard": guard, "advice": advice, "activity": activity}
 
 
 @app.get("/api/bot")

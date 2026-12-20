@@ -52,6 +52,8 @@ The Bot tab shows whether prices are reaching the server. With no prices the ser
 ## Timeframe follows your chart
 The server knows which timeframe your own Quotex chart is on (the Tradzen Sniffer reports it). With **Follow my chart's timeframe** on (the default, in Settings → Strategies) the bot only trades signals for that timeframe, and a fixed expiry uses it too. Change the chart from 1 to 5 minutes and the bot follows within seconds; a 1 minute signal is then skipped with the reason "Signal is for another chart timeframe". If the chart's timeframe is not known yet (the Sniffer is not running), nothing is filtered and the Bot tab says "not known yet". Needs the Sniffer extension open on the same Quotex tab.
 
+**Signals exist only for 1, 5 and 15 minute candles**, whatever candle size your chart shows. A chart on 15 seconds (or any other period) has no signals of its own, so the bot does not filter by it: the 1 minute signals still come and are traded as usual, and the Bot tab says so. The Bot tab also shows what the server itself made for your strategy in the last 30 minutes and how many signals reached the bot, so "nothing happens" can be told apart: the strategy has not fired, no prices reach the server, or the bot skipped what arrived (see the Log tab).
+
 ## What the token can reach
 Your access token works only on the signal feed and the bot's own routes: `/api/bot/signals`, `/api/bot/setup` (strategies available to you, chart timeframe, guard and money-management advice) and `/api/bot/report`. It cannot read your strategies, trades or settings, or change anything but the bot's own report.
 

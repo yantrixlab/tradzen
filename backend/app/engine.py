@@ -498,7 +498,7 @@ class Engine:
                         per = int(item.get("period") or 60)
                     except (TypeError, ValueError):
                         per = 60
-                    self.user_sel[uid] = {"symbol": str(item["asset"])[:40], "period": per if per in TFS else 60, "at": time.time()}
+                    self.user_sel[uid] = {"symbol": str(item["asset"])[:40], "period": per if per in TFS else 60, "shown": per if per > 0 else 60, "at": time.time()}
                     if feeder:
                         self.selected = {"symbol": item["asset"], "period": int(item.get("period") or 60)}
             elif k == "ev":

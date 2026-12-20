@@ -28,7 +28,7 @@ async function start({ cfg = {}, pageOpts = {} } = {}) {
   const state = { armedUntil: 0, killed: null, reports: [], reportOk: true };
   const bg = (m) => {
     if (m.t === 'report') { if (state.reportOk) state.reports.push(m); return { ok: state.reportOk, err: state.reportOk ? '' : 'HTTP 500' }; }
-    if (m.t === 'strategies') return { ok: true, chart: { tf: 60, symbol: 'USDDZD_otc', age: 4 }, list: [{ id: '7', name: 'Zone reversal', status: 'live', source: 'own' }, { id: '9', name: 'Scalper', status: 'live', source: 'library' }] };
+    if (m.t === 'strategies') return { ok: true, now: NOW(), activity: { 7: { last: NOW() - 100, n: 3 } }, chart: { tf: 60, symbol: 'USDDZD_otc', age: 4 }, list: [{ id: '7', name: 'Zone reversal', status: 'live', source: 'own' }, { id: '9', name: 'Scalper', status: 'live', source: 'library' }] };
     if (m.t === 'poll') return { ok: true, err: '', skew: 0, armedUntil: state.armedUntil, killed: state.killed, events: [], seq: 1, ctx: null };
     if (m.t === 'kill') { state.killed = m.why; state.armedUntil = 0; return { ok: true }; }
     if (m.t === 'resume') { state.killed = null; return { ok: true }; }
@@ -91,6 +91,9 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
   await t.bot.handleSignal(signal({ id: 773, strategy_id: 9, strategy: 'Scalper', bot: false })); assert.strictEqual(t.bot.S.decisions.at(-1).code, 'strategy-not-bot', 'ticked but not made available to the bot by its owner');
   t.bot.S.busyExec = false; t.bot.S.pending = null;
   t.bot.S.ui.tab = 'bot'; t.bot.render(true); assert(/Chart timeframe: following 1 min/.test(root1().getElementById('c').textContent), root1().getElementById('c').textContent);
+  t.bot.S.ui.tab = 'set'; t.bot.render(true); await tick('7', true); t.bot.S.ui.tab = 'bot'; t.bot.render(true);
+  assert(/made 3 signals in the last 30 min/.test(root1().getElementById('c').textContent), root1().getElementById('c').textContent); assert(/Reached the bot: \d+ signal/.test(root1().getElementById('c').textContent));
+  t.bot.S.ui.tab = 'set'; t.bot.render(true); await tick('9', true);
 
   // ---- 1d. the timeframe follows the chart the trader has open
   t.bot.S.ctx = { ...t.bot.S.ctx, chart: { tf: 300, age: 3 } }; await t.bot.handleSignal(signal({ id: 781, strategy_id: 9, strategy: 'Scalper', tf: 60 }));

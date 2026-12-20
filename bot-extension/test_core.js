@@ -180,6 +180,8 @@ assert.deepStrictEqual(C.parseOrders('balance/update', { liveBalance: 5 }), []);
   const onChart = (tf, over = {}) => run({ ev: sig({ tf: 60 }), chart: tf === null ? null : { tf, age: 5 }, ...over });
   assert.strictEqual(onChart(60).action, 'trade', 'a 1 minute signal on a 1 minute chart trades');
   let r = onChart(300); assert.strictEqual(r.code, 'timeframe'); assert(/1 minute chart.*5 minute/.test(r.why), r.why);
+  assert.strictEqual(onChart(15).action, 'trade', 'a 15 second chart has no signals of its own: it filters nothing');
+  assert.strictEqual(run({ ev: sig({ tf: 300 }), cfg: cfgOf('demo', { expiry: 'fixed', expirySec: 45 }), chart: { tf: 15, age: 5 } }).expirySec, 45, 'and does not set the expiry either');
   assert.strictEqual(onChart(null).action, 'trade', 'the chart timeframe is unknown: nothing to compare with, so no filter');
   assert.strictEqual(run({ ev: sig({ tf: 60 }), cfg: cfgOf('demo', { followChart: false }), chart: { tf: 300, age: 5 } }).action, 'trade', 'switched off: any timeframe');
   const fixed = run({ ev: sig({ tf: 300 }), cfg: cfgOf('demo', { expiry: 'fixed', expirySec: 60 }), chart: { tf: 300, age: 5 } });

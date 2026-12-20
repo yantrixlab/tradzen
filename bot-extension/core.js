@@ -143,6 +143,8 @@
   // ------------------------------------------------------------------ the decision
   const SKIP = (code, why, extra) => ({ action: 'skip', code, why, ...extra });
   const names = (s) => String(s || '').split(/[,\s;]+/).map((x) => x.trim().toLowerCase()).filter(Boolean);
+  /** The server makes signals on 1, 5 and 15 minute candles only. A chart on 15 seconds (or any other period) has no signals of its own, so nothing is filtered by it. */
+  const SIGNAL_TFS = [60, 300, 900];
   const tfName = (s) => ({ 60: '1 minute', 300: '5 minute', 900: '15 minute' })[s] || (s + ' s');
   const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 
@@ -174,7 +176,7 @@
     if (ev.bot !== true) return SKIP('strategy-not-bot', `"${ev.strategy || 'This strategy'}" has not been made available to the bot by its owner (Strategies page > Bot switch), so it is not traded.`);
     if (kind === 'live' && ev.mode === 'paper') return SKIP('paper-live', `"${ev.strategy || 'This strategy'}" is a paper strategy (still being tested, not live), so the bot will not use it with real money. Use the demo account, or set it to live on the Strategies page once it has proven itself.`);
     if (kind === 'live' && ev.muted === true) return SKIP('muted-live', `"${ev.strategy || 'This strategy'}" is muted: its last settled signals are clearly below break-even, so the bot will not use it with real money.`);
-    if (a.followChart && chart && chart.tf && ev.tf && ev.tf !== chart.tf) return SKIP('timeframe', `This signal is for the ${tfName(ev.tf)} chart but your chart is on ${tfName(chart.tf)}. The bot follows the timeframe of your own chart.`);
+    if (a.followChart && chart && SIGNAL_TFS.includes(chart.tf) && ev.tf && ev.tf !== chart.tf) return SKIP('timeframe', `This signal is for the ${tfName(ev.tf)} chart but your chart is on ${tfName(chart.tf)}. The bot follows the timeframe of your own chart.`);
     const market = ev.market === 'OTC' ? 'otc' : 'live';
     if (!a[market]) return SKIP('market', `${market === 'otc' ? 'OTC' : 'Real-market'} pairs are switched off for this account.`);
     const key = [ev.symbol, ev.name].map(norm), has = (list) => names(list).some((n) => key.some((k) => k.includes(norm(n))));
@@ -219,7 +221,7 @@
     if (bal && stake > bal) return SKIP('stake-balance', 'The stake is larger than the balance.', { explain: ex });
     // (a stake may carry the day past the loss limit by itself: the limit stops the NEXT trade, and the stake cap is what bounds a single loss)
 
-    const expirySec = a.expiry === 'fixed' ? (a.followChart && chart && chart.tf ? chart.tf : a.expirySec) : Math.max(5, Math.floor((ev.expire_t || now + (ev.tf || 60)) - now));
+    const expirySec = a.expiry === 'fixed' ? (a.followChart && chart && SIGNAL_TFS.includes(chart.tf) ? chart.tf : a.expirySec) : Math.max(5, Math.floor((ev.expire_t || now + (ev.tf || 60)) - now));
     return { action: 'trade', side: ex.side, stake, expirySec, payout, explain: ex, why: [`${ex.short}`, `Stake ${money(stake)} (${a.stakeKind === 'fixed' ? 'fixed' : a.stakeKind === 'percent' ? a.stakePct + '% of balance' : 'Money management advice'}, cap ${money(cap)}), expiry ${expirySec} s, payout ${payout.toFixed(0)}%.`] };
   }
 

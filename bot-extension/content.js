@@ -19,7 +19,7 @@
   const S = {
     cfg: C.normalizeConfig(null), ledger: [], decisions: [], ui: { x: 24, y: 150, min: false, tab: 'bot' },
     conn: { ok: null, err: '' }, skew: 0, armedUntil: 0, killed: null, bal: { live: null, demo: null },
-    status: { tone: 'idle', text: 'Loading…' }, current: null, awaiting: null, pending: null, busyExec: false, result: null, check: null, ctx: { guard: null, advice: null, chart: null }, feedAge: undefined,
+    status: { tone: 'idle', text: 'Loading…' }, current: null, awaiting: null, pending: null, busyExec: false, result: null, check: null, ctx: { guard: null, advice: null, chart: null }, feedAge: undefined, rx: { n: 0, mine: 0, last: 0 }, activity: {}, activityAt: 0,
     seen: new Set(), lastSeq: null, known: {}, knownAt: 0,
   };
   let page = PG.create(document, window, S.cfg.selectors);
@@ -49,12 +49,21 @@
     if (!r) return;
     if (r.ok) { S.known = {}; for (const x of r.list) S.known[x.id] = { name: x.name, status: x.status }; saveKnown(); S.settingsDirty = true; S.listErr = ''; }
     else S.listErr = r.err || 'no answer';
-    if (r.ok) { S.ctx = { ...S.ctx, chart: r.chart || null }; }
+    if (r.ok) { S.ctx = { ...S.ctx, chart: r.chart || null }; S.activity = r.activity || {}; S.activityAt = nowS(); }
     render(true);
   }
   const followed = () => acct().strategies.map((k) => (S.known[k] && S.known[k].name) || k + ' (not available)');
   /** Is the server getting prices? Without prices it makes no signals at all, whatever the bot does. */
   const feedText = () => (S.feedAge === undefined ? 'checking…' : S.feedAge === null ? '<b class="tone-bad">the server has not received any prices yet, so it cannot make signals</b>' : S.feedAge > 90 ? `<b class="tone-bad">no prices reached the server for ${Math.round(S.feedAge / 60)} min, so no new signals until the Sniffer sends prices</b>` : 'prices are reaching the server');
+  const ago = (t) => { const s = Math.max(0, Math.round(nowS() - t)); return s < 90 ? s + ' s ago' : Math.round(s / 60) + ' min ago'; };
+  /** What the server itself made for the strategy you picked: tells "the strategy has not fired" apart from "the bot skipped it". */
+  const serverSaw = () => {
+    const k = acct().strategies[0];
+    if (!k) return '';
+    if (!S.activityAt) return 'Server: checking what your strategy made…';
+    const x = S.activity[k], name = (S.known[k] && S.known[k].name) || 'your strategy';
+    return x && x.n ? `Server: ${esc(name)} made ${x.n} signal${x.n === 1 ? '' : 's'} in the last 30 min (last ${ago(x.last + S.skew)})` : `<b class="tone-ask">Server: ${esc(name)} has made no signal in the last 30 min, so there is nothing for the bot to do yet</b>`;
+  };
   const tfLabel = (s) => ({ 60: '1 min', 300: '5 min', 900: '15 min' })[s] || (s ? s + ' s' : '');
 
   // ------------------------------------------------------------------ decisions
@@ -76,6 +85,7 @@
 
   async function handleSignal(ev) {
     if (!ev || ev.kind !== 'signal' || S.seen.has(String(ev.id))) return;
+    S.rx.n++; S.rx.last = nowS(); if (acct().strategies.includes(C.strategyKey(ev))) S.rx.mine++;
     learn(ev);
     const snap = snapshot();
     if (S.busyExec || S.awaiting) { S.seen.add(String(ev.id)); logDecision(ev, { action: 'skip', code: 'busy', why: 'Still working on the previous signal.' }); return; }
@@ -380,7 +390,7 @@
     h += `<div style="margin:6px 0 8px" class="${pa === kind ? 'ok' : 'no'}">${pa === kind ? `✓ This page is on the ${kind.toUpperCase()} account` : pa ? `✗ This page is on the ${pa.toUpperCase()} account` : '✗ Cannot tell which account this page is on'}${snap.balance !== null ? ` <span class="mut">· balance ${C.money(snap.balance)}</span>` : ''}</div>`;
     if (pa !== kind) { const u = page.otherAccountUrl(kind); if (u) h += `<button class="btn stop" style="margin-bottom:8px" data-a="goto" data-v="${esc(u)}">Open the ${kind.toUpperCase()} account page</button>`; }
     const st = S.status;
-    h += `<div class="card"><div class="big tone-${st.tone}">${esc(st.text)}</div>${S.cfg.enabled ? `<div class="mut" style="margin-top:4px">${a.mode === 'auto' ? 'Automatic' : 'Asks you for each trade'} · stake ${a.stakeKind === 'fixed' ? C.money(a.stake) : a.stakeKind === 'percent' ? a.stakePct + '%' : 'advice'} (cap ${C.money(a.maxStake)}) · proof: ${a.proof}</div>` : ''}<div class="mut" style="margin-top:4px">Strategy: ${a.strategies.length ? esc(followed().join(', ')) : '<b class="tone-ask">none picked: the bot will not trade</b>'}</div><div class="mut" style="margin-top:2px">Chart timeframe: ${S.ctx.chart && S.ctx.chart.tf ? (a.followChart ? 'following ' : 'seen ') + tfLabel(S.ctx.chart.tf) : 'not known yet (open the Tradzen Sniffer on this tab)'}</div><div class="mut" style="margin-top:2px">Signal feed: ${feedText()}</div></div>`;
+    h += `<div class="card"><div class="big tone-${st.tone}">${esc(st.text)}</div>${S.cfg.enabled ? `<div class="mut" style="margin-top:4px">${a.mode === 'auto' ? 'Automatic' : 'Asks you for each trade'} · stake ${a.stakeKind === 'fixed' ? C.money(a.stake) : a.stakeKind === 'percent' ? a.stakePct + '%' : 'advice'} (cap ${C.money(a.maxStake)}) · proof: ${a.proof}</div>` : ''}<div class="mut" style="margin-top:4px">Strategy: ${a.strategies.length ? esc(followed().join(', ')) : '<b class="tone-ask">none picked: the bot will not trade</b>'}</div><div class="mut" style="margin-top:2px">Chart timeframe: ${S.ctx.chart && S.ctx.chart.tf ? ([60, 300, 900].includes(S.ctx.chart.tf) ? (a.followChart ? 'following ' : 'seen ') + tfLabel(S.ctx.chart.tf) : tfLabel(S.ctx.chart.tf) + ' (the server makes signals for 1, 5 and 15 minute candles only, so the chart is not used to filter)') : 'not known yet (open the Tradzen Sniffer on this tab)'}</div><div class="mut" style="margin-top:2px">Signal feed: ${feedText()}</div><div class="mut" style="margin-top:2px">${serverSaw()}</div><div class="mut" style="margin-top:2px">Reached the bot: ${S.rx.n} signal${S.rx.n === 1 ? '' : 's'}${S.rx.n ? ' (last ' + ago(S.rx.last) + '), of your strategy: ' + S.rx.mine : ''}</div></div>`;
     if (S.awaiting) {
       const left = Math.max(0, Math.ceil(S.awaiting.until - nowS())), p = S.awaiting.plan;
       h += `<button class="btn go" data-a="take">Take trade ${p.d.side} · ${C.money(p.stake)} · ${p.sec}s  (${left}s left)</button><button class="btn stop" style="margin:6px 0 8px" data-a="drop">Skip this one</button>`;

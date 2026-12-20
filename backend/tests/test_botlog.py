@@ -201,10 +201,16 @@ def _setup_route_checks():
     chart = ext.get("/api/bot/setup", headers=tok).json()["chart"]
     assert chart["tf"] == 300 and chart["symbol"] == "EURUSD_otc" and 3 <= chart["age"] < 30
 
+    # a 15 second chart is reported as it is (signals exist only for 1, 5 and 15 minutes; the bot does not filter by it)
+    main.engine.user_sel[uid]["shown"] = 15
+    assert ext.get("/api/bot/setup", headers=tok).json()["chart"]["tf"] == 15
+    assert ext.get("/api/bot/setup", headers=tok).json()["activity"] == {}, "nothing made yet: the panel can say the strategy has not fired"
+
     # the bot's signal feed is reachable with the token, and nobody else's strategies are in it
     main.engine._bot_feed([_sig(sid)])
     feed = ext.get("/api/bot/signals?after=0", headers=tok).json()
     assert [x["strategy_id"] for x in feed["events"]] == [sid] and feed["seq"] == 1 and "feed_age" in feed
+    assert ext.get("/api/bot/setup", headers=tok).json()["activity"][str(sid)]["n"] == 1, "what the server made lately, per strategy"
     assert tr.get("/api/bot/signals").status_code == 200 and ext.get("/api/bot/signals").status_code == 401
 
     # withdrawing it takes it off the list again
