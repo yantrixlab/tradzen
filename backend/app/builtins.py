@@ -51,6 +51,26 @@ def _cover_reversal() -> dict:
                             "If the next candle turns green with a real body and closes higher than this one, the CALL signal follows."}}}
 
 
+def _supertrend_sr() -> dict:
+    """Supertrend(10, 3) + support / resistance. A trend-continuation bounce: ALL three must agree on the candle that just closed (min_agree 3).
+      1. TREND   Supertrend points the trade's way (up for a CALL, down for a PUT).
+      2. LEVEL   price touched a support (a demand zone) / resistance (a supply zone) on this candle or the one before. Zones are the tracked supply / demand bands (zones.py):
+                 a tight base followed by a strong departure, followed through their visits, breaks and role flips, so a broken support becomes resistance.
+      3. BOUNCE  the candle that just closed rejected the level: a real-bodied candle (at least 30 % of its range) in the trade's colour that closed back above the support's top
+                 (below the resistance's bottom), with at least 1 ATR of room before the next zone the other way.
+    Sizes are in ATR, so it fits any pair and timeframe. None of this is presumed profitable: it ships in paper mode to be measured like the others."""
+    ind = [{"id": "st", "type": "supertrend", "n": 10, "mult": 3.0}, {"id": "zn", "type": "zones"}]
+    return {"engine": "spec/1", "kind": "factors", "timeframes": ALL_TFS, "indicators": ind,
+            "factors": [
+                {"id": "trend", "name": "Supertrend points the trade's way", "weight": 34, "kind": "expr", "call": "st.dir == 1", "put": "st.dir == -1"},
+                {"id": "level", "name": "Price touched a support (demand zone) / resistance (supply zone)", "weight": 33, "kind": "expr",
+                 "call": "zn.dz_lo > 0 and zn.dz_since <= 1", "put": "zn.sz_lo > 0 and zn.sz_since <= 1"},
+                {"id": "bounce", "name": "A decisive candle rejected the level, with room to run", "weight": 33, "kind": "expr",
+                 "call": "green and close > zn.dz_hi and body >= 0.3 * range and zn.room_up >= 1",
+                 "put": "red and close < zn.sz_lo and -body >= 0.3 * range and zn.room_dn >= 1"}],
+            "gates": {"min_candles": 60, "min_agree": 3}, "filters": [], "expiry_candles": 1}
+
+
 BUILTINS: list[dict] = [
     {"key": DEFAULT_KEY, "name": "Confluence 5-Factor", "status": "live", "tags": ["confluence", "reversal"],
      "description": "Bollinger bounce (30), RSI divergence (25), Stochastic cross (20), CCI reversal (15) and candlestick pattern (10) vote; "
@@ -152,6 +172,18 @@ BUILTINS: list[dict] = [
                     "and then a decisive red candle closes back = PUT on that close. The mirror with a hammer (long lower wick) and its weak low = CALL. Before the signal, a 'get ready' alert "
                     "names the pair, the expected direction and the level as soon as price runs toward the level. Sizes are in ATR, so it fits any pair and timeframe.",
      "spec": _cover_reversal()},
+
+    {"key": "supertrend-sr", "name": "Supertrend + Support/Resistance", "status": "paper", "tags": ["trend", "price action", "support resistance"],
+     "description": "A trend-continuation bounce. Supertrend(10, 3) gives the direction; price must touch a support (demand zone) in an up-trend or a resistance (supply zone) in a down-trend, "
+                    "and the candle that just closed must reject it: a decisive candle in the trade's colour closing back off the level, with at least 1 ATR of room. "
+                    "All three must agree. Sizes are in ATR, so it fits any pair and timeframe. Ships in paper mode to be measured, not assumed to work.",
+     "spec": _supertrend_sr()},
+
+    {"key": "macd-sma8", "name": "MACD Cross + SMA 8", "status": "paper", "tags": ["trend", "momentum"],
+     "description": "MACD(12, 26, 9) with the 8-candle simple moving average as the trend filter. CALL: the MACD line (green) crosses above its signal line (red) and the candle that just closed "
+                    "is above the SMA 8 (up-trend). PUT: the MACD line crosses below the signal line and the candle closed below the SMA 8 (down-trend). A cross against the SMA 8 is ignored.",
+     "spec": _single([{"id": "macd", "type": "macd", "fast": 12, "slow": 26, "signal": 9}, {"id": "sma8", "type": "sma", "n": 8}],
+                     "cross_above(macd.line, macd.signal) and close > sma8", "cross_below(macd.line, macd.signal) and close < sma8", "MACD cross with the SMA 8 trend", min_candles=60)},
 
     {"key": "consensus-3", "name": "Consensus (3 strategies agree)", "status": "paper", "tags": ["meta"],
      "description": "Signals only when at least 3 active strategies point the same way on the same candle and none disagree.",
