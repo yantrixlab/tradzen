@@ -110,6 +110,9 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     const before = c.querySelector('[data-strat]'); before.focus(); t.bot.S.status = { tone: 'idle', text: 'changed while the list is open' }; t.bot.render();
     assert.strictEqual(c.querySelector('[data-strat]'), before, 'the strategy list is not redrawn while it has focus'); before.blur(); t.bot.render(true); }
 
+  { const keep = t.bot.S.ctx; t.bot.S.ctx = { ...keep, chart: { tf: 15, age: 2 } }; t.bot.render(true); const c = root1().getElementById('c');
+    assert(/Candle · 15 s/.test(c.textContent), 'a 15 second chart shows a 15 second candle: ' + c.textContent.slice(0, 200)); t.bot.paintLive(); assert(/^0:\d\d$/.test(c.querySelector('[data-live="cleft"]').textContent) && +c.querySelector('[data-live="cleft"]').textContent.slice(2) <= 15, 'time left is within the 15 s candle'); t.bot.S.ctx = keep; t.bot.render(true); }
+
   // ---- 1d. the timeframe follows the chart the trader has open
   t.bot.S.ctx = { ...t.bot.S.ctx, chart: { tf: 300, age: 3 } }; await t.bot.handleSignal(signal({ id: 781, strategy_id: 9, strategy: 'Scalper', tf: 60 }));
   assert.strictEqual(t.bot.S.decisions.at(-1).code, 'timeframe'); assert(/5 minute/.test(t.bot.S.decisions.at(-1).why), t.bot.S.decisions.at(-1).why);

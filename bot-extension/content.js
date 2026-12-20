@@ -69,7 +69,7 @@
     const p = S.probe[k];
     return p ? `<div class="mut">The server last asked it ${agoSpan(p.t)} (${esc(p.sym)}, ${tfLabel(p.tf)}); ${p.n} evaluations since the server started. Its answer: ${esc(p.dir)}${p.reason ? ' - ' + esc(p.reason) : ''}</div>` : '<div class="mut">The server has not asked this strategy about any candle since it started: it has no finished 1, 5 or 15 minute candles for it to look at yet.</div>';
   };
-  const tfLabel = (s) => ({ 60: '1 min', 300: '5 min', 900: '15 min' })[s] || (s ? s + ' s' : '');
+  const tfLabel = (s) => ({ 60: '1 min', 300: '5 min', 900: '15 min' })[s] || (s >= 3600 && s % 3600 === 0 ? s / 3600 + ' h' : s >= 60 && s % 60 === 0 ? s / 60 + ' min' : s ? s + ' s' : '');
 
   // ------------------------------------------------------------------ decisions
   let snapAt = 0, snapMemo = null;
@@ -429,7 +429,7 @@
   const det = (key, title, inner, dflt, cls = '') => `<details class="${cls}" data-d="${esc(key)}" ${isOpen(key, dflt) ? 'open' : ''}><summary>${title}</summary><div>${inner}</div></details>`;
   /** a time that keeps counting without redrawing the panel: painted every second by paintLive() */
   const agoSpan = (t) => `<span data-ago="${+t || 0}"></span>`;
-  const candleTf = () => { const t = S.ctx.chart && S.ctx.chart.tf; return [60, 300, 900].includes(t) ? t : 60; };
+  const candleTf = () => { const t = S.ctx.chart && S.ctx.chart.tf; return t >= 5 && t <= 86400 ? t : 60; };           // the candle really on the chart (15 s, 1 min, ...); 1 min until the chart is known
   const mmss = (s) => { s = Math.max(0, Math.ceil(s)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 
   function statsHtml() {
