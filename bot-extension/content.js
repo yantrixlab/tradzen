@@ -127,7 +127,7 @@
     if (!st.ok) return { ok: false, step: 'stake', why: st.why };
     const sec = d.expirySec, tm = await page.setSeconds(sec);
     if (!tm.ok) return { ok: false, step: 'time', why: tm.why };
-    return { ok: true, d, stake: d.stake, sec };
+    return { ok: true, d, stake: d.stake, sec: tm.sec || sec };
   }
 
   function readiness(ev, plan) {
@@ -161,6 +161,7 @@
       plan.d = d; plan.stake = d.stake; plan.sec = d.expirySec;
       const a = await page.setStake(plan.stake); if (!a.ok) return fail(ev, { step: 'stake', why: a.why });
       const b = await page.setSeconds(plan.sec); if (!b.ok) return fail(ev, { step: 'time', why: b.why });
+      plan.sec = b.sec || plan.sec;
     }
     if (nowS() - (ev.target_t || nowS()) > acct().maxLate) return fail(ev, { step: 'late', why: `Too slow: more than ${acct().maxLate} s passed since the entry moment.` });
     const bad = readiness(ev, plan);
