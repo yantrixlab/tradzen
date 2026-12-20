@@ -21,6 +21,7 @@ const { build } = require('./test_fixture.js');
   assert.strictEqual(build().page.chartSeconds(), 15, 'the chart period is read from the toolbar label'); assert.strictEqual(build().page.snapshot().tf, 15);
   assert.strictEqual(build({ chartLabels: ['5m'] }).page.chartSeconds(), 300); assert.strictEqual(build({ chartLabels: ['1h'] }).page.chartSeconds(), 3600);
   assert.strictEqual(build({ chartLabels: ['5s', '10s', '15s', '1m'] }).page.chartSeconds(), null, 'the open period menu lists many: nothing is claimed'); assert.strictEqual(build({ chartLabels: [] }).page.chartSeconds(), null);
+  { const b = build({ chartLabels: [] }), el = b.w.document.createElement('div'); el.setAttribute('data-r', '12,520,60,30'); el.innerHTML = '<span data-r="12,520,40,30">15s<i data-r="40,520,20,30">x</i></span>'; b.w.document.body.appendChild(el); assert.strictEqual(b.page.chartSeconds(), 15, 'extra text inside the label element does not break the reading'); }
   assert.strictEqual(build({ path: '/en/trade', label: 'LIVE ACCOUNT' }).page.account().account, 'live');
   assert.strictEqual(build({ path: '/en/trade', label: 'REAL ACCOUNT' }).page.account().account, 'live');
   let a = build({ path: '/en/trade', label: 'DEMO ACCOUNT' }).page.account(); assert.strictEqual(a.account, null, 'address says real, label says demo: unknown, never trade'); assert(/says/.test(a.why));

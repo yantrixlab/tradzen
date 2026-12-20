@@ -202,12 +202,18 @@
 
     /** The timeframe of the chart as the page shows it: the one short label like "15s" or "5m" in the toolbar left of the chart. Read from the page itself, so it needs neither the Sniffer nor
      *  the server. While the period menu is open the whole list shows (several labels), and then nothing is claimed. Seconds, or null. */
-    function chartSeconds() {
+    function chartSeconds() { try { return chartSeconds0(); } catch (_) { return null; } }
+    function chartSeconds0() {
       const W = win.innerWidth || 1280, found = new Set();
-      for (const el of leaves((t) => /^\d{1,2}\s?[smhd]$/i.test(t.trim()), 5)) {
+      const RE = /^(\d{1,2})\s?([smhd])$/i;
+      for (const el of leaves((t) => RE.test(t), 8)) {
         if (!visible(el)) continue;
         const r = rect(el); if (r.left > Math.min(300, W * 0.2) || r.top < 90) continue;
-        const m = /^(\d{1,2})\s?([smhd])$/i.exec(txt(el)); found.add(+m[1] * { s: 1, m: 60, h: 3600, d: 86400 }[m[2].toLowerCase()]);
+        // the element's own text nodes (its textContent may hold more than the label); a page change must never throw here
+        for (const n of Array.from(el.childNodes)) {
+          const m = n.nodeType === 3 ? RE.exec((n.nodeValue || '').replace(/[\s\u00a0]+/g, ' ').trim()) : null;
+          if (m) found.add(+m[1] * { s: 1, m: 60, h: 3600, d: 86400 }[m[2].toLowerCase()]);
+        }
       }
       return found.size === 1 ? [...found][0] : null;
     }
