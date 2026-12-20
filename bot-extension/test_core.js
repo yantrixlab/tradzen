@@ -1,0 +1,135 @@
+// Offline tests for core.js (the bot's decision logic). Run: node test_core.js
+const assert = require('assert');
+const C = require('./core.js');
+
+const NOW = 1_800_000_000;
+const sig = (o = {}) => ({
+  kind: 'signal', id: 1, symbol: 'EURUSD_otc', name: 'EUR/USD (OTC)', market: 'OTC', tf: 60, direction: 'CALL', tier: 'A', strength: 0.7, score: 0.6, agree: 3,
+  target_t: NOW - 2, expire_t: NOW + 58, payout: 85, breakeven: 1 / 1.85, strategy: 'Zone reversal',
+  factors: [{ name: 'Demand zone', vote: 1, note: 'price touched a fresh demand zone' }, { name: 'RSI', vote: 0.8, note: 'RSI 27, oversold' }, { name: 'Trend', vote: -0.5, note: 'down-trend on 5 min' }],
+  tier_stats: { n: 400, wins: 240, losses: 160, acc: 0.6, lo: 0.552, hi: 0.646 }, pair_stats: { n: 40, wins: 24, losses: 16, acc: 0.6, lo: 0.45, hi: 0.73 }, ...o,
+});
+const cfgOf = (kind, over = {}, global = {}) => C.normalizeConfig({ enabled: true, account: kind, [kind]: over, ...global });
+const run = (o = {}) => C.decide({
+  ev: sig(), cfg: cfgOf('demo'), page: { account: 'demo', payout: 85, balance: 1000 }, now: NOW, seen: new Set(), today: C.todayStats([], 'demo', NOW, 0),
+  armedUntil: null, guard: null, advice: null, killed: null, ...o,
+});
+
+// ---- the happy path and its explanation
+let d = run();
+assert.strictEqual(d.action, 'trade'); assert.strictEqual(d.side, 'CALL'); assert.strictEqual(d.stake, 1);
+assert.strictEqual(d.expirySec, 58, 'expiry follows the candle the signal measured, not a fixed number');
+const ex = d.explain;
+assert(/Bullish bias/.test(ex.headline) && /ABOVE/.test(ex.headline));
+assert(ex.because.length === 2 && ex.against.length === 1 && ex.against[0].name === 'Trend', 'factors split into for / against the side');
+assert(/Demand zone - price touched/.test(ex.text) && /1 against \(Trend\)/.test(ex.text));
+assert(/not a forecast/.test(ex.text) && /54\.1%/.test(ex.text), 'every explanation states the break-even and that a bias is not a forecast');
+assert.strictEqual(ex.proof.level, 'proven');
+assert(/PUT/.test(C.explain(sig({ direction: 'PUT', factors: [{ name: 'RSI', vote: -1, note: 'overbought' }] }), 85).headline) && /Bearish/.test(C.explain(sig({ direction: 'PUT' }), 85).bias));
+
+// ---- proof levels
+const be = C.breakEven(85);
+assert.strictEqual(C.proofOf(C.recordOf({ n: 400, acc: 0.6, lo: 0.552, hi: 0.646 }), be).level, 'proven');
+assert.strictEqual(C.proofOf(C.recordOf({ n: 100, acc: 0.56, lo: 0.46, hi: 0.65 }), be).level, 'breakeven');
+assert.strictEqual(C.proofOf(C.recordOf({ n: 100, acc: 0.50, lo: 0.40, hi: 0.60 }), be).level, 'below');
+assert.strictEqual(C.proofOf(C.recordOf({ n: 3000, acc: 0.50, lo: 0.48, hi: 0.52 }), be).level, 'losing');
+assert.strictEqual(C.proofOf(C.recordOf(null), be).level, 'none');
+const r = C.recordOf({ n: 100, wins: 55 }); assert(r.lo > 0.44 && r.lo < 0.46 && r.hi > 0.64 && r.hi < 0.65, 'range recomputed when the server sends none');
+assert.strictEqual(C.recordOf({ n: 10, acc: 60, lo: 30, hi: 90 }).acc, 0.6, 'percent values are read as fractions');
+
+// ---- the proof gate: demo may be off, live is strict by default
+const weak = sig({ tier_stats: { n: 100, wins: 56, losses: 44, acc: 0.56, lo: 0.46, hi: 0.65 } });
+assert.strictEqual(run({ ev: weak }).action, 'trade', 'demo defaults to proof off: it is for testing the mechanics');
+assert.strictEqual(run({ ev: weak, cfg: cfgOf('demo', { proof: 'proven' }) }).code, 'proof');
+assert.strictEqual(run({ ev: weak, cfg: cfgOf('demo', { proof: 'breakeven' }) }).action, 'trade');
+assert.strictEqual(run({ ev: sig({ tier_stats: { n: 100, wins: 50, losses: 50, acc: 0.5, lo: 0.4, hi: 0.6 } }), cfg: cfgOf('demo', { proof: 'breakeven' }) }).code, 'proof');
+assert.strictEqual(run({ ev: sig({ tier_stats: { n: 20, wins: 18, losses: 2, acc: 0.9, lo: 0.7, hi: 0.97 } }), cfg: cfgOf('demo', { proof: 'proven', minSample: 100 }) }).code, 'proof-sample', 'a great record over few trades is not enough');
+assert.strictEqual(run({ ev: weak, cfg: cfgOf('live'), page: { account: 'live', payout: 85, balance: 1000 }, armedUntil: NOW + 600 }).code, 'proof', 'live defaults to proven only');
+
+// ---- account safety
+assert.strictEqual(run({ page: { account: null, payout: 85, balance: 1000 } }).code, 'account-unknown');
+assert.strictEqual(run({ page: { account: 'live', payout: 85, balance: 1000 } }).code, 'account-mismatch', 'bot set to demo, page on live: never trade');
+assert.strictEqual(run({ cfg: cfgOf('live'), page: { account: 'demo', payout: 85, balance: 1000 } }).code, 'account-mismatch');
+const liveOk = { cfg: cfgOf('live', { proof: 'off' }), page: { account: 'live', payout: 85, balance: 1000 } };
+assert.strictEqual(run({ ...liveOk }).code, 'not-armed', 'live is locked until armed');
+assert.strictEqual(run({ ...liveOk, armedUntil: NOW - 1 }).code, 'not-armed', 'an arm that ran out locks again');
+assert.strictEqual(run({ ...liveOk, armedUntil: NOW + 60 }).action, 'trade');
+assert.strictEqual(run({ ...liveOk, armedUntil: NOW + 60, killed: 'manual' }).code, 'killed');
+assert.strictEqual(run({ cfg: C.normalizeConfig({ enabled: false }) }).code, 'stopped');
+
+// ---- signal checks
+assert.strictEqual(run({ seen: new Set(['1']) }).code, 'duplicate');
+assert.strictEqual(run({ ev: sig({ target_t: NOW - 30 }) }).code, 'late');
+assert.strictEqual(run({ ev: sig({ target_t: NOW - 30, expire_t: NOW + 30 }), cfg: cfgOf('demo', { maxLate: 60 }) }).action, 'trade');
+assert.strictEqual(run({ ev: sig({ expire_t: NOW + 3 }) }).code, 'expired');
+assert.strictEqual(run({ ev: sig({ target_t: NOW + 30, expire_t: NOW + 90 }) }).code, 'early', 'never trade before the candle the signal is about');
+assert.strictEqual(run({ ev: sig({ direction: 'SKIP' }) }).code, 'no-side');
+assert.strictEqual(run({ ev: sig({ kind: 'result' }) }).code, 'not-signal');
+assert.strictEqual(run({ ev: sig({ tier: 'B' }), cfg: cfgOf('demo', { tiers: 'A' }) }).code, 'tier');
+assert.strictEqual(run({ cfg: cfgOf('demo', { otc: false }) }).code, 'market');
+assert.strictEqual(run({ ev: sig({ market: 'LIVE' }), cfg: cfgOf('demo', { live: false }) }).code, 'market');
+assert.strictEqual(run({ cfg: cfgOf('demo', { block: 'eurusd' }) }).code, 'blocked');
+assert.strictEqual(run({ cfg: cfgOf('demo', { allow: 'GBP/JPY, usd/inr' }) }).code, 'not-allowed');
+assert.strictEqual(run({ cfg: cfgOf('demo', { allow: 'EUR/USD' }) }).action, 'trade');
+assert.strictEqual(run({ page: { account: 'demo', payout: 60, balance: 1000 } }).code, 'payout', 'the page payout, not the old one in the signal, decides');
+assert.strictEqual(run({ page: { account: 'demo', payout: 0, balance: 1000 }, ev: sig({ payout: null }) }).code, 'no-payout');
+
+// ---- day limits
+const T = (status, net, ts = NOW - 100, account = 'demo') => ({ id: Math.random(), ts, account, status, net, amount: 1 });
+const today = (rows) => C.todayStats(rows, 'demo', NOW, 0);
+assert.strictEqual(run({ today: today([T('open', null)]) }).code, 'busy');
+assert.strictEqual(run({ today: today([T('loss', -1), T('loss', -1)]), cfg: cfgOf('demo', { maxLosses: 2 }) }).code, 'max-losses');
+assert.strictEqual(run({ today: today([T('loss', -1), T('win', 0.85), T('loss', -1)]), cfg: cfgOf('demo', { maxLosses: 2 }) }).action, 'trade', 'a win resets the losing streak');
+assert.strictEqual(run({ today: today([T('win', 5), T('win', 5)]), cfg: cfgOf('demo', { maxTrades: 2 }) }).code, 'max-trades');
+assert.strictEqual(run({ today: today([T('loss', -3), T('win', 1), T('loss', -2)]), cfg: cfgOf('demo', { dailyLoss: 4 }) }).code, 'daily-loss');
+assert.strictEqual(run({ today: today([T('win', 10)]), cfg: cfgOf('demo', { dailyTarget: 10 }) }).code, 'daily-target');
+assert.strictEqual(run({ today: today([T('win', 1, NOW - 20)]), cfg: cfgOf('demo', { cooldown: 60 }) }).code, 'cooldown');
+assert.strictEqual(run({ today: today([T('win', 1, NOW - 90)]), cfg: cfgOf('demo', { cooldown: 60 }) }).action, 'trade');
+const t2 = C.todayStats([T('win', 1), T('loss', -1, NOW - 100, 'live'), T('win', 1, NOW - 3 * 86400)], 'demo', NOW, 0);
+assert.strictEqual(t2.trades, 1, 'only today and only this account counts');
+assert.strictEqual(C.dayKey(NOW, 0), new Date(NOW * 1000).toISOString().slice(0, 10));
+assert.notStrictEqual(C.dayKey(1_799_971_200 + 20 * 3600, 0), C.dayKey(1_799_971_200 + 20 * 3600, 330), 'India (UTC+5:30) is already on the next day at 20:00 UTC');
+
+// ---- guard and money management
+assert.strictEqual(run({ guard: { state: 'stop', headline: 'Daily loss limit reached' } }).code, 'guard');
+assert.strictEqual(run({ guard: { state: 'ok' } }).action, 'trade');
+assert.strictEqual(run({ guard: { state: 'target' }, cfg: cfgOf('demo', { followGuard: false }) }).action, 'trade', 'the guard can be set aside');
+
+// ---- stake
+assert.strictEqual(run({ cfg: cfgOf('demo', { stake: 50, maxStake: 10 }) }).stake, 50, 'a fixed stake above the cap raises the cap with it (cap follows the stake)');
+assert.strictEqual(run({ cfg: cfgOf('demo', { stakeKind: 'percent', stakePct: 5, maxStake: 100, maxStakePct: 100 }) }).stake, 50);
+assert.strictEqual(run({ cfg: cfgOf('demo', { stakeKind: 'percent', stakePct: 5, maxStake: 30 }) }).stake, 30, 'the amount cap wins over the percentage');
+assert.strictEqual(run({ cfg: cfgOf('demo', { stakeKind: 'percent', stakePct: 50, maxStake: 1000, maxStakePct: 2 }) }).stake, 20, 'the percent-of-balance cap wins too');
+assert.strictEqual(run({ cfg: cfgOf('demo', { stakeKind: 'percent', stakePct: 5 }), page: { account: 'demo', payout: 85, balance: null } }).code, 'no-balance');
+assert.strictEqual(run({ cfg: cfgOf('demo', { stakeKind: 'percent', stakePct: 0.01, maxStake: 5 }), page: { account: 'demo', payout: 85, balance: 100 } }).code, 'stake-small');
+assert.strictEqual(run({ cfg: cfgOf('demo', { stakeKind: 'advice' }), advice: { stake: 7.5, status: 'go' } }).stake, 7.5);
+assert.strictEqual(run({ cfg: cfgOf('demo', { stakeKind: 'advice' }), advice: { stake: 0, status: 'stop', headline: 'Target reached' } }).code, 'advice-stop');
+assert.strictEqual(run({ cfg: cfgOf('demo', { stakeKind: 'advice' }), advice: null }).code, 'no-advice');
+assert.strictEqual(run({ cfg: cfgOf('demo', { stake: 5000, maxStake: 5000, maxStakePct: 100 }), page: { account: 'demo', payout: 85, balance: 100 } }).stake, 100, 'balance-based cap');
+assert.strictEqual(run({ cfg: cfgOf('demo', { expiry: 'fixed', expirySec: 15 }) }).expirySec, 15);
+
+// ---- settings can never be made unsafe by a bad stored value
+const bad = C.normalizeConfig({ enabled: 'yes', account: 'bank', demo: { stake: -5, maxStake: 'abc', proof: 'whatever', mode: 'turbo', maxLate: 9999, tiers: 'Z' }, live: { stake: 1e12 } });
+assert.strictEqual(bad.enabled, false); assert.strictEqual(bad.account, 'demo');
+assert.strictEqual(bad.demo.stake, 0.01); assert.strictEqual(bad.demo.maxStake, 10); assert.strictEqual(bad.demo.proof, 'off'); assert.strictEqual(bad.demo.mode, 'auto'); assert.strictEqual(bad.demo.maxLate, 60); assert.strictEqual(bad.demo.tiers, 'AB');
+assert.strictEqual(bad.live.mode, 'confirm', 'live defaults to confirm-each-trade'); assert.strictEqual(bad.live.proof, 'proven'); assert(bad.live.stake <= 100000);
+assert.deepStrictEqual(C.normalizeConfig(null).live.dailyLoss, 5);
+assert.deepStrictEqual(C.normalizeConfig(C.normalizeConfig({ account: 'live' })), C.normalizeConfig({ account: 'live' }), 'normalizing twice changes nothing');
+
+// ---- reading the broker's order messages
+assert.deepStrictEqual(C.settle(10, 18.5, null, null), { net: 8.5, status: 'win' }, 'whole return');
+assert.deepStrictEqual(C.settle(10, 8.5, null, null), { net: 8.5, status: 'win' }, 'net gain');
+assert.deepStrictEqual(C.settle(10, 10, null, null), { net: 0, status: 'draw' });
+assert.deepStrictEqual(C.settle(10, 0, 1.1, 1.0), { net: -10, status: 'loss' });
+assert.deepStrictEqual(C.settle(10, 0, 1.1, 1.1), { net: 0, status: 'draw' });
+assert.deepStrictEqual(C.settle(10, -10, null, null), { net: -10, status: 'loss' });
+assert.deepStrictEqual(C.settle(null, 5, null, null), { net: null, status: 'open' });
+let o = C.parseOrders('s_orders/open', { id: 77, asset: 'EURUSD_otc', amount: 5, command: 0, isDemo: 1, openTimestamp: NOW });
+assert.strictEqual(o.length, 1); assert.deepStrictEqual([o[0].id, o[0].side, o[0].demo, o[0].closed, o[0].status], ['77', 'CALL', true, false, 'open']);
+o = C.parseOrders('orders/closed/list', [{ id: 5, asset: 'A', amount: 2, profit: 3.7, isDemo: 0, command: 1 }]);
+assert.deepStrictEqual([o[0].closed, o[0].status, o[0].net, o[0].demo, o[0].side], [true, 'win', 1.7, false, 'PUT']);
+o = C.parseOrders('s_orders/close', { deals: [{ id: 9, amount: 1, profit: 0, openPrice: 1, closePrice: 2 }, { id: 10, amount: 1, profit: 1.85 }] });
+assert.deepStrictEqual(o.map((x) => x.status), ['loss', 'win']);
+assert.deepStrictEqual(C.parseOrders('balance/update', { liveBalance: 5 }), []);
+
+console.log('core tests passed');

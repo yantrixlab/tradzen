@@ -1,0 +1,262 @@
+/* Tradzen Bot - decision logic. Pure functions only: no DOM, no chrome.*, no network, so every rule here is covered by test_core.js.
+ *
+ * What it does: takes ONE Tradzen signal event plus what the page and the ledger say right now, and answers "trade or skip", with the reasons, the stake
+ * and the expiry. It also writes the plain-language "why this trade" (the bias explanation) from the numbers the signal carries - it never invents a reason.
+ *
+ * What it does not do: predict anything. A bias is a reading of recent candles; the only evidence that a strategy works is its measured record, and that
+ * record is shown next to every explanation together with the break-even win rate. There is no martingale / stake-doubling anywhere in this bot, on purpose.
+ */
+(function (root) {
+  'use strict';
+
+  // ------------------------------------------------------------------ settings
+  const PROOF = ['off', 'breakeven', 'proven'];                 // how good a strategy's measured record must be before the bot may trade it
+  const MODES = ['confirm', 'auto'];                           // confirm = you press Take trade; auto = the bot presses it
+  const STAKE_KINDS = ['fixed', 'percent', 'advice'];          // fixed amount, % of the balance, or what Tradzen's Money management page advises
+
+  const DEFAULT_ACCOUNT = {
+    demo: {
+      mode: 'auto', stakeKind: 'fixed', stake: 1, stakePct: 1, maxStake: 10, maxStakePct: 100,
+      proof: 'off', minSample: 30, minPayout: 70, tiers: 'AB', otc: true, live: true, allow: '', block: '',
+      maxTrades: 50, maxLosses: 5, dailyLoss: 0, dailyTarget: 0, cooldown: 0, maxLate: 8, followGuard: true, expiry: 'candle', expirySec: 60,
+    },
+    live: {
+      mode: 'confirm', stakeKind: 'fixed', stake: 1, stakePct: 1, maxStake: 2, maxStakePct: 2,
+      proof: 'proven', minSample: 100, minPayout: 80, tiers: 'A', otc: true, live: true, allow: '', block: '',
+      maxTrades: 10, maxLosses: 2, dailyLoss: 5, dailyTarget: 0, cooldown: 60, maxLate: 6, followGuard: true, expiry: 'candle', expirySec: 60,
+    },
+  };
+  const DEFAULT_GLOBAL = { enabled: false, account: 'demo', selectors: {}, armMinutes: 120 };
+
+  const num = (v, d, lo, hi) => { const n = typeof v === 'string' ? parseFloat(v) : v; return typeof n === 'number' && Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
+  const oneOf = (v, list, d) => (list.includes(v) ? v : d);
+  const bool = (v, d) => (typeof v === 'boolean' ? v : d);
+  const text = (v, d) => (typeof v === 'string' ? v.slice(0, 400) : d);
+
+  /** Every stored setting goes through here, so a bad or hand-edited value can never make the bot riskier than its limits say. */
+  function normalizeAccount(raw, kind) {
+    const d = DEFAULT_ACCOUNT[kind === 'live' ? 'live' : 'demo'], r = raw && typeof raw === 'object' ? raw : {};
+    const out = {
+      mode: oneOf(r.mode, MODES, d.mode), stakeKind: oneOf(r.stakeKind, STAKE_KINDS, d.stakeKind),
+      stake: num(r.stake, d.stake, 0.01, 100000), stakePct: num(r.stakePct, d.stakePct, 0.01, 100), maxStake: num(r.maxStake, d.maxStake, 0.01, 100000), maxStakePct: num(r.maxStakePct, d.maxStakePct, 0.01, 100),
+      proof: oneOf(r.proof, PROOF, d.proof), minSample: num(r.minSample, d.minSample, 1, 100000), minPayout: num(r.minPayout, d.minPayout, 0, 100),
+      tiers: oneOf(r.tiers, ['A', 'AB'], d.tiers), otc: bool(r.otc, d.otc), live: bool(r.live, d.live), allow: text(r.allow, d.allow), block: text(r.block, d.block),
+      maxTrades: Math.round(num(r.maxTrades, d.maxTrades, 0, 10000)), maxLosses: Math.round(num(r.maxLosses, d.maxLosses, 0, 1000)),
+      dailyLoss: num(r.dailyLoss, d.dailyLoss, 0, 1e9), dailyTarget: num(r.dailyTarget, d.dailyTarget, 0, 1e9), cooldown: Math.round(num(r.cooldown, d.cooldown, 0, 86400)),
+      maxLate: num(r.maxLate, d.maxLate, 1, 60), followGuard: bool(r.followGuard, d.followGuard), expiry: oneOf(r.expiry, ['candle', 'fixed'], d.expiry), expirySec: Math.round(num(r.expirySec, d.expirySec, 5, 3600)),
+    };
+    if (out.maxStake < out.stake && out.stakeKind === 'fixed') out.maxStake = out.stake;      // a stake above its own cap would be silently cut: make the cap follow instead
+    return out;
+  }
+  function normalizeConfig(raw) {
+    const r = raw && typeof raw === 'object' ? raw : {};
+    return {
+      enabled: bool(r.enabled, false), account: oneOf(r.account, ['demo', 'live'], 'demo'), armMinutes: Math.round(num(r.armMinutes, DEFAULT_GLOBAL.armMinutes, 5, 480)),
+      selectors: r.selectors && typeof r.selectors === 'object' ? Object.fromEntries(Object.entries(r.selectors).filter(([k, v]) => typeof k === 'string' && typeof v === 'string').slice(0, 12).map(([k, v]) => [k, v.slice(0, 200)])) : {},
+      demo: normalizeAccount(r.demo, 'demo'), live: normalizeAccount(r.live, 'live'),
+    };
+  }
+
+  // ------------------------------------------------------------------ small maths
+  const pct = (x, dp = 1) => (x === null || x === undefined || Number.isNaN(x) ? '-' : (x * 100).toFixed(dp) + '%');
+  const money = (x) => (Math.round(x * 100) / 100).toFixed(2);
+  const breakEven = (payoutPct) => (payoutPct > 0 ? 1 / (1 + payoutPct / 100) : null);
+  /** 95% Wilson range of a win rate - the honest "how sure are we" for a record of w wins in n trades. */
+  function wilson(w, n, z = 1.96) {
+    if (!n) return [0, 1];
+    const p = w / n, z2 = z * z, den = 1 + z2 / n, c = p + z2 / (2 * n), m = z * Math.sqrt((p * (1 - p) + z2 / (4 * n)) / n);
+    return [Math.max(0, (c - m) / den), Math.min(1, (c + m) / den)];
+  }
+  const frac = (v) => (typeof v === 'number' && Number.isFinite(v) ? (v > 1 ? v / 100 : v) : null);
+
+  /** {n, acc, lo, hi} of a record the server sent ({n, wins, acc, lo, hi}); lo / hi are recomputed when missing. */
+  function recordOf(st) {
+    if (!st || !st.n) return { n: 0, acc: null, lo: null, hi: null };
+    const acc = frac(st.acc) ?? (st.wins !== undefined ? st.wins / st.n : null);
+    let lo = frac(st.lo), hi = frac(st.hi);
+    if ((lo === null || hi === null) && acc !== null) [lo, hi] = wilson(Math.round(acc * st.n), st.n);
+    return { n: st.n, acc, lo, hi };
+  }
+
+  /** What a record says about the strategy: the verdict the proof gate uses, in words. */
+  function proofOf(rec, be) {
+    if (!rec.n || rec.acc === null || be === null) return { level: 'none', text: 'No settled record yet, so nothing is known about this strategy.' };
+    const rng = `${pct(rec.lo)} to ${pct(rec.hi)}`;
+    if (rec.lo >= be) return { level: 'proven', text: `Measured ${pct(rec.acc)} over ${rec.n} settled trades (95% range ${rng}), above the ${pct(be)} break-even even at the low end.` };
+    if (rec.hi < be) return { level: 'losing', text: `Measured ${pct(rec.acc)} over ${rec.n} settled trades (95% range ${rng}): below the ${pct(be)} break-even. Trading this loses money.` };
+    if (rec.acc >= be) return { level: 'breakeven', text: `Measured ${pct(rec.acc)} over ${rec.n} settled trades, above the ${pct(be)} break-even, but the 95% range (${rng}) still includes break-even: not proven, could be luck.` };
+    return { level: 'below', text: `Measured ${pct(rec.acc)} over ${rec.n} settled trades, under the ${pct(be)} break-even (95% range ${rng}).` };
+  }
+
+  // ------------------------------------------------------------------ the bias explanation
+  /**
+   * The plain-language reason behind a signal, built only from what the signal carries: the factors that voted, how many agreed, the tier and the strategy's record.
+   * `payout` = the payout on the page right now (falls back to the one in the signal).
+   */
+  function explain(ev, payout) {
+    const side = ev.direction === 'PUT' ? 'PUT' : 'CALL', up = side === 'CALL';
+    const pay = payout || ev.payout || null, be = breakEven(pay);
+    const factors = Array.isArray(ev.factors) ? ev.factors : [];
+    const dirVote = (f) => (f.vote > 0 ? 'CALL' : 'PUT');
+    const because = factors.filter((f) => dirVote(f) === side).map((f) => ({ name: f.name, note: f.note || '', vote: f.vote }));
+    const against = factors.filter((f) => dirVote(f) !== side).map((f) => ({ name: f.name, note: f.note || '', vote: f.vote }));
+    const rec = recordOf(ev.tier_stats), pair = recordOf(ev.pair_stats), proof = proofOf(rec, be);
+    const lines = [];
+    lines.push(`${up ? 'Bullish' : 'Bearish'} bias: ${ev.strategy || 'the strategy'} reads ${ev.name || ev.symbol} as more likely to finish ${up ? 'ABOVE' : 'BELOW'} where it opened (${side}).`);
+    if (because.length) lines.push('Why: ' + because.map((f) => (f.note ? `${f.name} - ${f.note}` : f.name)).join('; ') + '.');
+    else lines.push('Why: the strategy\'s rule fired; it listed no individual factors.');
+    if (ev.agree) lines.push(`${ev.agree} factor${ev.agree === 1 ? ' agrees' : 's agree'}; ${against.length ? `${against.length} against (${against.map((f) => f.name).join(', ')})` : 'none against'}. Tier ${ev.tier || '?'}.`);
+    lines.push(proof.text);
+    if (pair.n >= 10) lines.push(`On this pair: ${pct(pair.acc)} over ${pair.n} settled trades.`);
+    lines.push('A bias is a reading of recent candles, not a forecast. ' + (be ? `A win pays ${Math.round(pay)}% and a loss costs the whole stake, so the trade needs to win ${pct(be)} of the time just to break even.` : 'A loss costs the whole stake.'));
+    return {
+      side, bias: up ? 'Bullish' : 'Bearish', headline: lines[0], because, against, record: rec, pairRecord: pair, proof, breakEven: be, payout: pay,
+      short: `${up ? '▲' : '▼'} ${side} - ${because.slice(0, 3).map((f) => f.name).join(' + ') || ev.strategy || 'rule fired'}`, lines, text: lines.join('\n'),
+    };
+  }
+
+  // ------------------------------------------------------------------ time
+  /** local calendar day of a time (seconds), as 'YYYY-MM-DD'; tzMin = minutes east of UTC (the browser's own offset by default). */
+  function dayKey(ts, tzMin) {
+    const off = tzMin === undefined ? -new Date(ts * 1000).getTimezoneOffset() : tzMin;
+    return new Date((ts + off * 60) * 1000).toISOString().slice(0, 10);
+  }
+
+  // ------------------------------------------------------------------ the ledger of the bot's own trades
+  /** today's numbers for one account kind ('demo' | 'live') from the bot's own trades ({id, ts, account, status, net, amount}). Open trades count as trades, not as results. */
+  function todayStats(trades, account, now, tzMin) {
+    const key = dayKey(now, tzMin), rows = trades.filter((t) => t.account === account && dayKey(t.ts, tzMin) === key).sort((a, b) => a.ts - b.ts);
+    const done = rows.filter((t) => t.status === 'win' || t.status === 'loss' || t.status === 'draw');
+    let streak = 0;
+    for (let i = done.length - 1; i >= 0 && done[i].status === 'loss'; i--) streak++;
+    const wins = done.filter((t) => t.status === 'win').length, losses = done.filter((t) => t.status === 'loss').length;
+    return {
+      trades: rows.length, open: rows.filter((t) => t.status === 'open').length, wins, losses, draws: done.length - wins - losses,
+      net: Math.round(done.reduce((s, t) => s + (t.net || 0), 0) * 100) / 100, losingStreak: streak, winRate: wins + losses ? wins / (wins + losses) : null,
+      lastOpenAt: rows.length ? rows[rows.length - 1].ts : null,
+    };
+  }
+
+  // ------------------------------------------------------------------ the decision
+  const SKIP = (code, why, extra) => ({ action: 'skip', code, why, ...extra });
+  const names = (s) => String(s || '').split(/[,\s;]+/).map((x) => x.trim().toLowerCase()).filter(Boolean);
+  const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+
+  /**
+   * trade or skip for one signal.
+   * in: { ev, cfg (the normalized global config), page: { account: 'demo'|'live'|null, payout, balance }, now (server seconds), seen: Set of signal ids already handled,
+   *       today: todayStats(...), armedUntil (seconds, live only), guard: { state, headline } | null, advice: { stake, status, headline } | null, killed: string | null }
+   * out: { action: 'trade', side, stake, expirySec, why: [...] } or { action: 'skip', code, why }
+   * The first failing check wins; the order is "can it trade at all" -> "is this signal fresh and allowed" -> "is it good enough" -> "are the day's limits intact".
+   */
+  function decide(inp) {
+    const { ev, cfg, page, now, seen, today, armedUntil, guard, advice, killed } = inp;
+    const kind = cfg.account, a = cfg[kind];
+    if (!ev || ev.kind !== 'signal') return SKIP('not-signal', 'Not a signal.');
+    if (killed) return SKIP('killed', `Kill switch is on (${killed}). Press Resume bot after checking why.`);
+    if (!cfg.enabled) return SKIP('stopped', 'The bot is stopped (press Start).');
+    if (!page || page.account === null || page.account === undefined) return SKIP('account-unknown', 'Cannot tell whether this Quotex page is on the demo or the real account, so it will not trade.');
+    if (page.account !== kind) return SKIP('account-mismatch', `The bot is set to the ${kind.toUpperCase()} account but this Quotex page is on the ${page.account.toUpperCase()} account. Switch the page or the bot.`);
+    if (kind === 'live' && !(armedUntil && armedUntil > now)) return SKIP('not-armed', 'Live trading is locked. Arm it in the panel first (it unlocks for a limited time only).');
+    if (seen && seen.has(String(ev.id))) return SKIP('duplicate', 'Already handled this signal.');
+    const age = now - (ev.target_t || ev.t || now);
+    if (age > a.maxLate) return SKIP('late', `Too late: the entry moment was ${Math.round(age)} s ago (limit ${a.maxLate} s), so the trade would not match what the strategy measured.`);
+    if (age < -5) return SKIP('early', `The entry moment is ${Math.round(-age)} s away: trading now would be on the wrong candle.`);
+    if (ev.expire_t && ev.expire_t - now < 5) return SKIP('expired', 'The candle this signal is about is already over.');
+    if (ev.direction !== 'CALL' && ev.direction !== 'PUT') return SKIP('no-side', 'The signal says SKIP: no side to take.');
+    if (ev.tier === 'B' && a.tiers === 'A') return SKIP('tier', 'A tier-B signal; this account is set to tier A only.');
+    const market = ev.market === 'OTC' ? 'otc' : 'live';
+    if (!a[market]) return SKIP('market', `${market === 'otc' ? 'OTC' : 'Real-market'} pairs are switched off for this account.`);
+    const key = [ev.symbol, ev.name].map(norm), has = (list) => names(list).some((n) => key.some((k) => k.includes(norm(n))));
+    if (names(a.block).length && has(a.block)) return SKIP('blocked', `${ev.name || ev.symbol} is on the block list.`);
+    if (names(a.allow).length && !has(a.allow)) return SKIP('not-allowed', `${ev.name || ev.symbol} is not on the allow list.`);
+
+    const payout = page.payout || ev.payout || 0;
+    if (!payout) return SKIP('no-payout', 'The payout of this pair is not known, so the break-even cannot be worked out.');
+    if (payout < a.minPayout) return SKIP('payout', `Payout ${payout.toFixed(0)}% is under your minimum of ${a.minPayout}%: break-even would be ${pct(breakEven(payout))}.`);
+
+    const ex = explain(ev, payout), be = ex.breakEven;
+    const strictest = a.proof;
+    if (strictest !== 'off') {
+      const rec = ex.record, lvl = ex.proof.level;
+      if (rec.n < a.minSample) return SKIP('proof-sample', `Only ${rec.n} settled trades behind this strategy (you require ${a.minSample}). ${ex.proof.text}`, { explain: ex });
+      if (strictest === 'proven' && lvl !== 'proven') return SKIP('proof', `Not proven: ${ex.proof.text}`, { explain: ex });
+      if (strictest === 'breakeven' && lvl !== 'proven' && lvl !== 'breakeven') return SKIP('proof', `Below break-even: ${ex.proof.text}`, { explain: ex });
+    }
+
+    if (a.followGuard && guard && ['stop', 'target', 'cooldown', 'overtrading'].includes(guard.state)) return SKIP('guard', `Trading guard says ${guard.state}: ${guard.headline || ''}`.trim(), { explain: ex });
+    const t = today || { trades: 0, open: 0, losses: 0, wins: 0, net: 0, losingStreak: 0, lastOpenAt: null };
+    if (t.open > 0) return SKIP('busy', 'A trade of the bot is still open; it takes one at a time.', { explain: ex });
+    if (a.maxTrades && t.trades >= a.maxTrades) return SKIP('max-trades', `Daily limit of ${a.maxTrades} trades reached.`, { explain: ex });
+    if (a.maxLosses && t.losingStreak >= a.maxLosses) return SKIP('max-losses', `${t.losingStreak} losses in a row (limit ${a.maxLosses}). The bot stays off for today; stop and review.`, { explain: ex });
+    if (a.dailyLoss && -t.net >= a.dailyLoss) return SKIP('daily-loss', `Today's loss ${money(-t.net)} reached your limit of ${money(a.dailyLoss)}.`, { explain: ex });
+    if (a.dailyTarget && t.net >= a.dailyTarget) return SKIP('daily-target', `Today's profit ${money(t.net)} reached your target of ${money(a.dailyTarget)}. Keep the win.`, { explain: ex });
+    if (a.cooldown && t.lastOpenAt && now - t.lastOpenAt < a.cooldown) return SKIP('cooldown', `Cooling down: ${Math.ceil(a.cooldown - (now - t.lastOpenAt))} s until the next trade is allowed.`, { explain: ex });
+
+    // stake: what you chose, never above either cap, never below the broker's minimum of 1
+    const bal = page.balance;
+    let stake;
+    if (a.stakeKind === 'percent') { if (!bal) return SKIP('no-balance', 'The balance is not known, so a percentage stake cannot be worked out.', { explain: ex }); stake = bal * a.stakePct / 100; }
+    else if (a.stakeKind === 'advice') {
+      if (!advice || advice.stake === null || advice.stake === undefined) return SKIP('no-advice', 'Money management has no stake advice yet (open its page once, and make sure the Tradzen extension has read your balance).', { explain: ex });
+      if (advice.status === 'stop' || !advice.stake) return SKIP('advice-stop', `Money management says stop: ${advice.headline || ''}`.trim(), { explain: ex });
+      stake = advice.stake;
+    } else stake = a.stake;
+    let cap = a.maxStake;
+    if (bal) cap = Math.min(cap, bal * a.maxStakePct / 100);
+    stake = Math.floor(Math.min(stake, cap) * 100) / 100;
+    if (stake < 1) return SKIP('stake-small', `The stake would be ${money(stake)}, under the broker's minimum of 1 (cap ${money(cap)}). Raise the cap or the stake.`, { explain: ex });
+    if (bal && stake > bal) return SKIP('stake-balance', 'The stake is larger than the balance.', { explain: ex });
+    // (a stake may carry the day past the loss limit by itself: the limit stops the NEXT trade, and the stake cap is what bounds a single loss)
+
+    const expirySec = a.expiry === 'fixed' ? a.expirySec : Math.max(5, Math.floor((ev.expire_t || now + (ev.tf || 60)) - now));
+    return { action: 'trade', side: ex.side, stake, expirySec, payout, explain: ex, why: [`${ex.short}`, `Stake ${money(stake)} (${a.stakeKind === 'fixed' ? 'fixed' : a.stakeKind === 'percent' ? a.stakePct + '% of balance' : 'Money management advice'}, cap ${money(cap)}), expiry ${expirySec} s, payout ${payout.toFixed(0)}%.`] };
+  }
+
+  // ------------------------------------------------------------------ orders seen on the page
+  const CLOSE_RE = /clos|settle|history/i;
+  /** profit -> (net, 'win' | 'loss' | 'draw'), the same reading the Tradzen backend uses for the broker's `profit` field (whole return, net gain or net result). */
+  function settle(amount, profit, openPrice, closePrice) {
+    if (amount === null || amount === undefined || profit === null || profit === undefined) return { net: null, status: 'open' };
+    let net;
+    if (profit > amount * 1.0001) net = profit - amount;
+    else if (Math.abs(profit - amount) <= 1e-9 * Math.max(1, amount)) return { net: 0, status: 'draw' };
+    else if (profit > 0) net = profit;
+    else if (profit === 0) { if (openPrice !== null && closePrice !== null && openPrice === closePrice) return { net: 0, status: 'draw' }; net = -amount; }
+    else net = profit;
+    net = Math.round(net * 10000) / 10000;
+    return { net, status: net > 0 ? 'win' : net < 0 ? 'loss' : 'draw' };
+  }
+  const n = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : typeof v === 'string' && v.trim() !== '' && Number.isFinite(+v) ? +v : null);
+  const tsOf = (v) => { const x = n(v); return x === null || x <= 0 ? null : x > 1e11 ? x / 1000 : x; };
+  function sideOf(o) {
+    const c = o.command !== undefined ? o.command : o.action !== undefined ? o.action : o.direction;
+    if (typeof c === 'string') { const s = c.toLowerCase(); return ['call', 'buy', 'up', 'higher', '0'].includes(s) ? 'CALL' : ['put', 'sell', 'down', 'lower', '1'].includes(s) ? 'PUT' : null; }
+    return c === 0 ? 'CALL' : c === 1 ? 'PUT' : null;
+  }
+  /** order events the hook forwarded -> [{id, asset, amount, side, demo, closed, status, net, openAt}] (one per deal inside the message). */
+  function parseOrders(name, d) {
+    const out = [];
+    const deals = (x, inList) => {
+      if (Array.isArray(x)) x.forEach((y) => deals(y, inList));
+      else if (x && typeof x === 'object') {
+        if (Array.isArray(x.deals)) x.deals.forEach((y) => deals(y, true));
+        else if (x.id !== undefined || x.ticket !== undefined) one(x, inList);
+      }
+    };
+    const one = (o, inList) => {
+      const amount = n(o.amount), profit = n(o.profit), st = String(o.status || o.result || '').toLowerCase();
+      const closeAt = tsOf(o.closeTimestamp) || tsOf(o.closeTime);
+      const closed = CLOSE_RE.test(name) || inList || ['closed', 'win', 'loss', 'won', 'lost', 'draw'].includes(st) || (profit !== null && closeAt !== null && closeAt <= Date.now() / 1000 + 1 && !/open|creat|pending/i.test(name));
+      const r = closed ? settle(amount, profit, n(o.openPrice), n(o.closePrice)) : { net: null, status: 'open' };
+      let status = r.status;
+      if (closed && status === 'open' && ['win', 'won', 'loss', 'lost', 'draw'].includes(st)) status = ({ won: 'win', lost: 'loss' })[st] || st;
+      out.push({ id: String(o.id !== undefined ? o.id : o.ticket), asset: o.asset || null, amount, side: sideOf(o), demo: o.isDemo === undefined || o.isDemo === null ? null : !!o.isDemo, closed, status, net: r.net, openAt: tsOf(o.openTimestamp) || tsOf(o.openTime) });
+    };
+    deals(d, false);
+    return out;
+  }
+
+  const api = { DEFAULT_ACCOUNT, DEFAULT_GLOBAL, PROOF, MODES, STAKE_KINDS, normalizeAccount, normalizeConfig, breakEven, wilson, recordOf, proofOf, explain, dayKey, todayStats, decide, settle, parseOrders, pct, money, norm };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.TZB_CORE = api;
+})(typeof window !== 'undefined' ? window : globalThis);

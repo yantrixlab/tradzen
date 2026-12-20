@@ -1,0 +1,57 @@
+// Tests for page.js against a fake Quotex-like page (header, pair tabs, a right-hand trade panel). Needs jsdom, which is not a dependency of the project:
+//   JSDOM_PATH=<folder with node_modules/jsdom> node test_page.js      (skipped with a note when jsdom is not available)
+const assert = require('assert');
+let JSDOM;
+try { ({ JSDOM } = require(process.env.JSDOM_PATH ? require('path').join(process.env.JSDOM_PATH, 'node_modules', 'jsdom') : 'jsdom')); } catch (_) { console.log('page tests skipped (jsdom not installed; set JSDOM_PATH)'); process.exit(0); }
+const P = require('./page.js');
+const { build } = require('./test_fixture.js');
+
+(async () => {
+  // ---- reading
+  let { page, d, log } = build();
+  assert.strictEqual(page.account().account, 'demo');
+  assert.strictEqual(page.balance(), 493.6);
+  assert.deepStrictEqual([page.pair().name, page.pair().payoutHeader], ['NZD/CHF (OTC)', 83]);
+  assert.strictEqual(page.stakeNow(), 20); assert.strictEqual(page.timeNow(), 15);
+  assert.strictEqual(page.payout(), 83, 'payout = 36.60 / 20 - 1');
+  assert(page.selfTest().every((r) => r.ok), JSON.stringify(page.selfTest().filter((r) => !r.ok)));
+  assert.strictEqual(page.button('CALL').id, 'buy'); assert.strictEqual(page.button('PUT').id, 'sell');
+
+  // ---- the account: address and label must agree, the real account needs the label
+  assert.strictEqual(build({ path: '/en/trade', label: 'LIVE ACCOUNT' }).page.account().account, 'live');
+  assert.strictEqual(build({ path: '/en/trade', label: 'REAL ACCOUNT' }).page.account().account, 'live');
+  let a = build({ path: '/en/trade', label: 'DEMO ACCOUNT' }).page.account(); assert.strictEqual(a.account, null, 'address says real, label says demo: unknown, never trade'); assert(/says/.test(a.why));
+  a = build({ path: '/en/demo-trade', label: 'LIVE ACCOUNT' }).page.account(); assert.strictEqual(a.account, null);
+  a = build({ path: '/en/trade', label: 'Balance' }).page.account(); assert.strictEqual(a.account, null, 'real-money address without a label is not trusted as the real account');
+  assert.strictEqual(build({ path: '/en/demo-trade', label: 'Balance' }).page.account().account, 'demo', 'a demo address alone is enough for demo');
+  assert.strictEqual(build({ path: '/en/demo-trade' }).page.otherAccountUrl('live'), 'https://quotex.com/en/trade');
+  assert.strictEqual(build({ path: '/en/trade', label: 'LIVE ACCOUNT' }).page.otherAccountUrl('demo'), 'https://quotex.com/en/demo-trade');
+  assert.strictEqual(build().page.otherAccountUrl('demo'), null);
+
+  // ---- setting values, read back
+  assert.deepStrictEqual(await page.setStake(5), { ok: true }); assert.strictEqual(page.stakeNow(), 5); assert.strictEqual(d.getElementById('stake').value, '5 $');
+  assert.deepStrictEqual(await page.setSeconds(58), { ok: true }); assert.strictEqual(d.getElementById('time').value, '00:00:58');
+  assert.deepStrictEqual(await page.setSeconds(300), { ok: true }); assert.strictEqual(d.getElementById('time').value, '00:05:00');
+  d.getElementById('stake').addEventListener('change', (e) => { e.target.value = '1 $'; });          // a box that refuses the value: the step must FAIL, not pretend
+  const bad = await page.setStake(7); assert.strictEqual(bad.ok, false); assert(/shows 1/.test(bad.why));
+
+  // ---- pressing the button
+  page.press(page.button('CALL')); assert.strictEqual(log.buy, 1); assert.strictEqual(log.sell, 0);
+  page.press(page.button('PUT')); assert.strictEqual(log.sell, 1);
+  assert.strictEqual(build({ noSell: true }).page.button('PUT'), null);
+  assert.strictEqual(build({ noSell: true }).page.selfTest().find((r) => r.id === 'sell').ok, false);
+
+  // ---- choosing the pair
+  ({ page, d } = build());
+  assert.deepStrictEqual(await page.selectPair('NZD/CHF (OTC)'), { ok: true, how: 'already' });
+  let r = await page.selectPair('USD/DZD (OTC)'); assert.deepStrictEqual([r.ok, r.how], [true, 'tab']); assert.strictEqual(page.pair().name, 'USD/DZD (OTC)');
+  r = await page.selectPair('GBP/JPY (OTC)'); assert.deepStrictEqual([r.ok, r.how], [true, 'search']); assert.strictEqual(page.pair().name, 'GBP/JPY (OTC)');
+  r = await page.selectPair('EUR/AUD (OTC)'); assert.strictEqual(r.ok, false); assert(/not in the search results/.test(r.why));
+  assert(page.sameName('EUR/USD (OTC)', 'eurusd otc') && !page.sameName('EUR/USD (OTC)', 'EUR/USD') && page.sameName('EUR/USD', 'EURUSD'));
+
+  // ---- your own selector wins
+  const x = build(); x.d.getElementById('buy').className = 'weird'; x.d.getElementById('buy').textContent = '↑';
+  assert.strictEqual(x.page.button('CALL'), null, 'a button without the word Buy is not found by text...');
+  assert.strictEqual(P.create(x.d, x.w, { buy: 'button.weird' }).button('CALL').id, 'buy', '...but a selector from the settings finds it');
+  console.log('page tests passed');
+})().catch((e) => { console.error(e); process.exit(1); });

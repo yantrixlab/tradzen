@@ -1,0 +1,132 @@
+// End-to-end test of the real content script (core.js + page.js + content.js) on a fake Quotex page with a mocked chrome API.
+//   JSDOM_PATH=<folder with node_modules/jsdom> node test_flow.js
+const assert = require('assert');
+const fs = require('fs');
+const { build, JSDOM } = require('./test_fixture.js');
+if (!JSDOM) { console.log('flow tests skipped (jsdom not installed; set JSDOM_PATH)'); process.exit(0); }
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const code = ['core.js', 'page.js', 'content.js'].map((f) => fs.readFileSync(__dirname + '/' + f, 'utf8'));
+
+const NOW = () => Date.now() / 1000;
+const signal = (o = {}) => ({
+  kind: 'signal', id: Math.floor(Math.random() * 1e6), symbol: 'USDDZD_otc', name: 'USD/DZD (OTC)', market: 'OTC', tf: 60, direction: 'CALL', tier: 'A', strength: 0.7, agree: 3, payout: 83,
+  target_t: NOW() - 1, expire_t: NOW() + 59, strategy: 'Zone reversal', factors: [{ name: 'Demand zone', vote: 1, note: 'fresh demand zone touched' }],
+  tier_stats: { n: 400, wins: 240, acc: 0.6, lo: 0.552, hi: 0.646 }, pair_stats: { n: 30, wins: 18, acc: 0.6, lo: 0.4, hi: 0.77 }, ...o,
+});
+
+/** a page with the bot loaded; `cfg` is what is in storage when the page loads */
+async function start({ cfg = {}, pageOpts = {} } = {}) {
+  const { w, d, log, page } = build(pageOpts);
+  const mem = { cfg: cfg.__raw || { account: 'demo', demo: { mode: 'auto', proof: 'off', maxLate: 8 }, ...cfg } }, sent = [];
+  const realST = w.setTimeout.bind(w);
+  w.setTimeout = (f, ms, ...a) => realST(f, ms >= 8000 ? 80 : ms, ...a);        // the 8 s "broker did not confirm" wait, shortened
+  w.chrome = {
+    storage: { local: { get: (k, cb) => cb(JSON.parse(JSON.stringify(mem))), set: (o, cb) => { Object.assign(mem, JSON.parse(JSON.stringify(o))); cb && cb(); } }, onChanged: { addListener() {} } },
+    runtime: { lastError: null, sendMessage: (m, cb) => { sent.push(m); const r = bg(m); cb && cb(r); } },
+  };
+  const state = { armedUntil: 0, killed: null };
+  const bg = (m) => {
+    if (m.t === 'poll') return { ok: true, err: '', skew: 0, armedUntil: state.armedUntil, killed: state.killed, events: [], seq: 1, ctx: null };
+    if (m.t === 'kill') { state.killed = m.why; state.armedUntil = 0; return { ok: true }; }
+    if (m.t === 'resume') { state.killed = null; return { ok: true }; }
+    if (m.t === 'arm') { state.armedUntil = Math.floor(NOW()) + m.minutes * 60; return { ok: true, armedUntil: state.armedUntil }; }
+    if (m.t === 'disarm') { state.armedUntil = 0; return { ok: true }; }
+    return null;
+  };
+  for (const c of code) w.eval(c);
+  await sleep(60);
+  return { w, d, log, page, bot: w.__tzb, mem, sent, state };
+}
+const openMsg = (ev, o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/open', d: { id: 555, asset: ev.symbol, amount: 1, command: 0, isDemo: 1, ...o } });
+const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d: { deals: [{ id: 555, amount: 1, profit: 1.83, ...o }] } });
+
+(async () => {
+  // ---- 1. demo, automatic: signal -> pair switched, stake and time set, Buy pressed, broker confirms, result recorded
+  let t = await start();
+  assert.strictEqual(t.bot.S.cfg.enabled, false, 'a page load never starts trading by itself');
+  await t.bot.setEnabled(true); assert.strictEqual(t.bot.S.cfg.enabled, true);
+  let ev = signal();
+  await t.bot.handleSignal(ev);
+  assert.strictEqual(t.log.buy, 1, 'Buy pressed for a CALL'); assert.strictEqual(t.log.sell, 0);
+  assert.strictEqual(t.page.pair().name, 'USD/DZD (OTC)', 'the pair was switched to the signal pair');
+  assert.strictEqual(t.page.stakeNow(), 1); assert(t.page.timeNow() >= 55 && t.page.timeNow() <= 59, 'expiry = until the signal candle ends: ' + t.page.timeNow());
+  assert.strictEqual(t.bot.S.ledger.length, 1); assert.strictEqual(t.bot.S.ledger[0].status, 'open');
+  const dec = t.bot.S.decisions[t.bot.S.decisions.length - 1]; assert.strictEqual(dec.action, 'trade'); assert(/Bullish bias/.test(dec.explain) && /break even/.test(dec.explain), 'the explanation is stored with the trade');
+  t.bot.onHook(openMsg(ev)); assert.strictEqual(t.bot.S.ledger[0].confirmed, true); assert.strictEqual(t.bot.S.ledger[0].id, '555'); assert.strictEqual(t.bot.S.killed, null);
+  t.bot.onHook(closeMsg()); const row = t.bot.S.ledger[0];
+  assert.strictEqual(row.status, 'win'); assert.strictEqual(row.net, 0.83);
+  assert.strictEqual(t.mem.ledger.length, 1, 'the ledger is saved');
+  await t.bot.handleSignal(ev); assert.strictEqual(t.log.buy, 1, 'the same signal is never traded twice');
+  // the next signal while a trade is still open is refused
+  ev = signal({ id: 2 }); await t.bot.handleSignal(ev); assert.strictEqual(t.log.buy, 2, 'after the result, the next signal trades');
+  const ev2 = signal({ id: 3 }); await t.bot.handleSignal(ev2); assert.strictEqual(t.log.buy, 2, 'one trade at a time'); assert(/open/.test(t.bot.S.decisions.at(-1).why));
+
+  // ---- 2. the order opened on the OTHER account: the bot stops itself
+  t = await start(); await t.bot.setEnabled(true); ev = signal();
+  await t.bot.handleSignal(ev); t.bot.onHook(openMsg(ev, { isDemo: 0 }));
+  assert.strictEqual(t.bot.S.cfg.enabled, false); assert(/REAL account while the bot was set to DEMO/.test(t.bot.S.killed), t.bot.S.killed); await sleep(30); assert.strictEqual(t.state.killed, t.bot.S.killed, 'the background worker is told too');
+  await t.bot.setEnabled(true); assert.strictEqual(t.bot.S.cfg.enabled, false, 'cannot start while the kill switch is on');
+
+  // ---- 3. the broker never confirms: stops
+  t = await start(); await t.bot.setEnabled(true); ev = signal();
+  await t.bot.handleSignal(ev); assert.strictEqual(t.log.buy, 1); await sleep(300);
+  assert(/did not confirm/.test(t.bot.S.killed)); assert.strictEqual(t.bot.S.ledger[0].status, 'unconfirmed');
+
+  // ---- 4. confirm mode: prepared, nothing pressed until you press Take trade
+  t = await start({ cfg: { account: 'demo', demo: { mode: 'confirm', proof: 'off', maxLate: 30 } } }); await t.bot.setEnabled(true); ev = signal({ target_t: NOW() - 3 });
+  await t.bot.handleSignal(ev);
+  assert.strictEqual(t.log.buy, 0); assert(t.bot.S.awaiting, 'waiting for the user'); assert.strictEqual(t.page.pair().name, 'USD/DZD (OTC)');
+  const btn = t.w.document.getElementById('tzb-host').shadowRoot.querySelector('[data-a="take"]'); assert(btn, 'a Take trade button is shown');
+  btn.dispatchEvent(new t.w.MouseEvent('click', { bubbles: true })); await sleep(300);
+  assert.strictEqual(t.log.buy, 1); assert.strictEqual(t.bot.S.awaiting, null);
+  // ...and a signal nobody confirmed in time expires
+  t = await start({ cfg: { account: 'demo', demo: { mode: 'confirm', proof: 'off', maxLate: 2 } } }); await t.bot.setEnabled(true);
+  await t.bot.handleSignal(signal({ target_t: NOW() - 0.5 })); assert(t.bot.S.awaiting); await sleep(2700);
+  assert.strictEqual(t.bot.S.awaiting, null); assert.strictEqual(t.log.buy, 0); assert(/did not press/.test(t.bot.S.decisions.at(-1).why));
+
+  // ---- 5. refusals that must never press anything
+  t = await start(); await t.bot.setEnabled(true);
+  await t.bot.handleSignal(signal({ target_t: NOW() - 60, expire_t: NOW() + 1, id: 11 }));
+  await t.bot.handleSignal(signal({ id: 12, direction: 'SKIP' }));
+  assert.strictEqual(t.log.buy + t.log.sell, 0);
+  t = await start({ cfg: { account: 'demo', demo: { mode: 'auto', proof: 'off', minPayout: 90 } } }); await t.bot.setEnabled(true);
+  await t.bot.handleSignal(signal({ id: 13, payout: 99 })); assert.strictEqual(t.log.buy, 0, 'the payout ON THE PAGE (83%) is what counts, not the 99% in the signal'); assert(/Payout 83%/.test(t.bot.S.decisions.at(-1).why));
+  t = await start({ cfg: { account: 'demo', demo: { proof: 'proven' } } }); await t.bot.setEnabled(true);
+  await t.bot.handleSignal(signal({ id: 21, tier_stats: { n: 100, wins: 52, acc: 0.52, lo: 0.42, hi: 0.62 } }));
+  assert.strictEqual(t.log.buy, 0); assert(/Not proven/.test(t.bot.S.decisions.at(-1).why) || /settled trades/.test(t.bot.S.decisions.at(-1).why));
+  t = await start(); await t.bot.setEnabled(true); t.page.setStake; t.bot.S.cfg.demo.block = 'dzd';
+  await t.bot.handleSignal(signal({ id: 31 })); assert.strictEqual(t.log.buy, 0); assert(/block list/.test(t.bot.S.decisions.at(-1).why));
+
+  // ---- 6. a PUT presses Sell
+  t = await start(); await t.bot.setEnabled(true); await t.bot.handleSignal(signal({ direction: 'PUT', factors: [{ name: 'RSI', vote: -1, note: 'overbought' }] }));
+  assert.strictEqual(t.log.sell, 1); assert.strictEqual(t.log.buy, 0);
+
+  // ---- 7. account safety on the real-money side
+  t = await start({ cfg: { account: 'live' } });          // page is on DEMO, bot on LIVE
+  await t.bot.setEnabled(true); assert.strictEqual(t.bot.S.cfg.enabled, false, 'cannot start on the wrong account page');
+  t = await start({ pageOpts: { path: '/en/trade', label: 'LIVE ACCOUNT' }, cfg: { account: 'live', live: { mode: 'auto', proof: 'off' } } });
+  assert.strictEqual(t.bot.S.cfg.account, 'live'); await t.bot.setEnabled(true); assert.strictEqual(t.bot.S.cfg.enabled, true, 'page and bot agree on the real account');
+  await t.bot.handleSignal(signal({ id: 41 })); assert.strictEqual(t.log.buy, 0, 'LOCKED: a real-account page and a live bot still cannot trade until armed');
+  assert(/locked/i.test(t.bot.S.decisions.at(-1).why));
+  t.state.armedUntil = Math.floor(NOW()) + 600; t.bot.S.armedUntil = t.state.armedUntil;
+  await t.bot.handleSignal(signal({ id: 42 })); assert.strictEqual(t.log.buy, 1, 'armed: trades');
+  assert.strictEqual(t.bot.S.ledger[0].account, 'live');
+  t.bot.onHook(openMsg(signal({ id: 42 }), { isDemo: 1 }));
+  assert(/DEMO account while the bot was set to LIVE/.test(t.bot.S.killed) && t.bot.S.cfg.enabled === false, 'a demo order while on live stops it too');
+  await sleep(30); assert.strictEqual(t.state.armedUntil, 0, 'the kill switch also disarms');
+  // arming ran out while running -> stops by itself
+  t = await start({ pageOpts: { path: '/en/trade', label: 'LIVE ACCOUNT' }, cfg: { account: 'live', live: { mode: 'auto', proof: 'off' } } });
+  t.state.armedUntil = Math.floor(NOW()) + 600; t.bot.S.armedUntil = t.state.armedUntil; await t.bot.setEnabled(true);
+  t.bot.S.armedUntil = Math.floor(NOW()) - 5; t.bot.tick(); assert.strictEqual(t.bot.S.cfg.enabled, false, 'expired arm stops the bot');
+  // switching account always stops and relocks
+  t = await start(); await t.bot.setEnabled(true); await t.bot.chooseAccount('live');
+  assert.strictEqual(t.bot.S.cfg.account, 'live'); assert.strictEqual(t.bot.S.cfg.enabled, false);
+  assert(t.sent.some((m) => m.t === 'disarm'));
+
+  // ---- 8. the panel itself renders the account and the reasons
+  t = await start({ cfg: { account: 'demo', demo: { mode: 'auto', proof: 'off', minPayout: 90 } } }); await t.bot.setEnabled(true); await t.bot.handleSignal(signal({ id: 51 }));
+  const html = t.w.document.getElementById('tzb-host').shadowRoot.getElementById('c').innerHTML;
+  assert(/DEMO/.test(html) && /REAL MONEY/.test(html) && /Not traded|Skipped/.test(html + t.bot.S.status.text), 'panel shows both account choices and the reason for a skip');
+  console.log('flow tests passed');
+  process.exit(0);
+})().catch((e) => { console.error(e); process.exit(1); });

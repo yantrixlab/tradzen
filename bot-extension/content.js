@@ -1,0 +1,397 @@
+/* Tradzen Bot - the panel and the engine that run on the Quotex page.
+ *
+ * Flow: background fetches Tradzen's signals -> handleSignal() asks core.decide() -> if "trade": prepare() picks the pair, stake and time on the page and READS THEM BACK ->
+ * fire() re-checks everything and presses Buy / Sell -> the broker's own order message (bot-hook.js) confirms the trade, says which account it opened on, and later its result.
+ * Anything that does not check out stops the trade and says why; the kill switch stops everything. Nothing here writes to a server except through the background worker.
+ */
+(() => {
+  'use strict';
+  if (window.__tzbLoaded) return;
+  window.__tzbLoaded = true;
+  const C = window.TZB_CORE, PG = window.TZB_PAGE;
+
+  const send = (m) => new Promise((res) => { try { chrome.runtime.sendMessage(m, (r) => { void chrome.runtime.lastError; res(r || null); }); } catch (_) { res(null); } });
+  const store = { get: (k) => new Promise((r) => { try { chrome.storage.local.get(k, (v) => r(v || {})); } catch (_) { r({}); } }), set: (o) => new Promise((r) => { try { chrome.storage.local.set(o, () => r()); } catch (_) { r(); } }) };
+  const esc = (s) => String(s === null || s === undefined ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  // ------------------------------------------------------------------ state
+  const S = {
+    cfg: C.normalizeConfig(null), ledger: [], decisions: [], ui: { x: 24, y: 150, min: false, tab: 'bot' },
+    conn: { ok: null, err: '' }, skew: 0, armedUntil: 0, killed: null, bal: { live: null, demo: null },
+    status: { tone: 'idle', text: 'Loading…' }, current: null, awaiting: null, pending: null, busyExec: false, result: null, check: null, ctx: { guard: null, advice: null },
+    seen: new Set(), lastSeq: null,
+  };
+  let page = PG.create(document, window, S.cfg.selectors);
+  const nowS = () => Date.now() / 1000 + S.skew;                    // the server's clock
+  const acct = () => S.cfg[S.cfg.account];
+
+  const saveCfg = () => store.set({ cfg: S.cfg });
+  const saveLedger = () => { S.ledger = S.ledger.slice(-1000); return store.set({ ledger: S.ledger }); };
+  const saveDecisions = () => { S.decisions = S.decisions.slice(-200); return store.set({ decisions: S.decisions }); };
+  function setStatus(tone, text) { S.status = { tone, text }; render(); }
+
+  // ------------------------------------------------------------------ decisions
+  let snapAt = 0, snapMemo = null;
+  function snapshot(fresh = true) {
+    if (!fresh && snapMemo && Date.now() - snapAt < 1000) return snapMemo;
+    snapMemo = readSnapshot(); snapAt = Date.now(); return snapMemo;
+  }
+  function readSnapshot() { const s = page.snapshot(); const b = s.account === 'live' ? S.bal.live : s.account === 'demo' ? S.bal.demo : null; return { ...s, balance: s.balance ?? b }; }
+  function decideNow(ev, snap, useSeen = true) {
+    const today = C.todayStats(S.ledger.filter((t) => t.status !== 'unknown'), S.cfg.account, nowS());
+    return C.decide({ ev, cfg: S.cfg, page: { account: snap.account, payout: snap.payout, balance: snap.balance }, now: nowS(), seen: useSeen ? S.seen : null, today, armedUntil: S.armedUntil + S.skew, guard: S.ctx.guard, advice: S.ctx.advice, killed: S.killed });
+  }
+  function logDecision(ev, d, extra) {
+    const ex = d.explain || C.explain(ev, ev.payout);
+    S.decisions.push({ ts: nowS(), sig: ev.id, name: ev.name || ev.symbol, side: ev.direction, action: d.action, code: d.code || 'trade', why: d.why, explain: ex.text, account: S.cfg.account, ...extra });
+    saveDecisions();
+  }
+
+  async function handleSignal(ev) {
+    if (!ev || ev.kind !== 'signal' || S.seen.has(String(ev.id))) return;
+    const snap = snapshot();
+    if (S.busyExec || S.awaiting) { S.seen.add(String(ev.id)); logDecision(ev, { action: 'skip', code: 'busy', why: 'Still working on the previous signal.' }); return; }
+    const d = decideNow(ev, snap);
+    if (d.code === 'late' || d.code === 'expired' || d.code === 'duplicate') { S.seen.add(String(ev.id)); if (d.code !== 'duplicate') logDecision(ev, d); return; }
+    S.seen.add(String(ev.id));
+    S.current = { ev, d, at: nowS() };
+    if (d.action !== 'trade') { logDecision(ev, d); setStatus('skip', `Skipped ${ev.name || ev.symbol}: ${d.why}`); return; }
+    setStatus('work', `${d.side} ${ev.name || ev.symbol}: preparing the page…`);
+    S.busyExec = true;
+    try {
+      const plan = await prepare(ev);
+      if (!plan.ok) { fail(ev, plan); return; }
+      if (acct().mode === 'confirm') {
+        const until = (ev.target_t || nowS()) + acct().maxLate;
+        S.awaiting = { ev, plan, until };
+        S.busyExec = false;
+        logDecision(ev, plan.d, { note: 'waiting for you to press Take trade' });
+        setStatus('ask', `${plan.d.side} ${ev.name || ev.symbol} is ready. Press Take trade.`);
+        return;
+      }
+      await fire(ev, plan, false);
+    } catch (e) { fail(ev, { why: 'Unexpected error: ' + (e && e.message || e), step: 'error' }); }
+    finally { S.busyExec = false; render(); }
+  }
+
+  /** pair -> fresh decision with the page's real payout -> stake -> time, each read back. Nothing is pressed here. */
+  async function prepare(ev) {
+    const sel = await page.selectPair(ev.name || ev.symbol);
+    if (!sel.ok) return { ok: false, step: 'pair', why: sel.why };
+    const d = decideNow(ev, snapshot(), false);
+    if (d.action !== 'trade') return { ok: false, step: 'decision', why: d.why, d };
+    const st = await page.setStake(d.stake);
+    if (!st.ok) return { ok: false, step: 'stake', why: st.why };
+    const sec = d.expirySec, tm = await page.setSeconds(sec);
+    if (!tm.ok) return { ok: false, step: 'time', why: tm.why };
+    return { ok: true, d, stake: d.stake, sec };
+  }
+
+  function readiness(ev, plan) {
+    const s = snapshot();
+    if (s.account !== S.cfg.account) return `The page is on the ${(s.account || 'unknown').toUpperCase()} account, the bot is set to ${S.cfg.account.toUpperCase()}.`;
+    if (!page.sameName(s.pair, ev.name || ev.symbol)) return `The chart shows ${s.pair || 'no pair'}, not ${ev.name}.`;
+    if (s.stake === null || Math.abs(s.stake - plan.stake) > 0.005) return `The stake box shows ${s.stake}, expected ${plan.stake}.`;
+    if (s.seconds !== plan.sec) return `The time box shows ${s.seconds} s, expected ${plan.sec} s.`;
+    return null;
+  }
+
+  async function fire(ev, plan, refresh) {
+    if (refresh) {                                                   // after a confirm click: the clock moved, so re-decide and re-set the time
+      const d = decideNow(ev, snapshot(), false);
+      if (d.action !== 'trade') return fail(ev, { step: 'decision', why: d.why, d });
+      plan.d = d; plan.stake = d.stake; plan.sec = d.expirySec;
+      const a = await page.setStake(plan.stake); if (!a.ok) return fail(ev, { step: 'stake', why: a.why });
+      const b = await page.setSeconds(plan.sec); if (!b.ok) return fail(ev, { step: 'time', why: b.why });
+    }
+    if (nowS() - (ev.target_t || nowS()) > acct().maxLate) return fail(ev, { step: 'late', why: `Too slow: more than ${acct().maxLate} s passed since the entry moment.` });
+    const bad = readiness(ev, plan);
+    if (bad) return fail(ev, { step: 'verify', why: bad });
+    const side = plan.d.side, btn = page.button(side);
+    if (!btn) return fail(ev, { step: 'button', why: `The ${side === 'CALL' ? 'Buy' : 'Sell'} button was not found.` });
+    const entry = { id: 'p' + ev.id, ts: nowS(), account: S.cfg.account, symbol: ev.symbol, name: ev.name, side, stake: plan.stake, payout: plan.d.payout, status: 'open', net: null, sig: ev.id, strategy: ev.strategy,
+                    why: plan.d.explain.short, expireAt: nowS() + plan.sec, confirmed: false };
+    S.ledger.push(entry); saveLedger();
+    S.pending = { entry, at: Date.now() };
+    page.press(btn);
+    logDecision(ev, plan.d, { note: `pressed ${side === 'CALL' ? 'Buy' : 'Sell'} at ${plan.stake}` });
+    setStatus('work', `${side} ${ev.name} placed: waiting for the broker to confirm…`);
+    setTimeout(() => {
+      if (S.pending && S.pending.entry === entry && !entry.confirmed) {
+        entry.status = 'unconfirmed'; S.pending = null; saveLedger();
+        kill(`The broker did not confirm the ${side} on ${ev.name} within 8 s. Check Quotex's Trades list before resuming.`);
+      }
+    }, 8000);
+  }
+
+  function fail(ev, p) {
+    S.failures = (S.failures || 0) + 1;
+    logDecision(ev, { action: 'skip', code: 'failed-' + (p.step || 'x'), why: p.why, explain: p.d && p.d.explain }, { note: 'not placed' });
+    S.busyExec = false; S.awaiting = null;
+    if (p.step === 'decision') { S.failures = 0; setStatus('skip', `Not placed: ${p.why}`); }
+    else if (S.failures >= 3) kill(`3 failed attempts in a row (${p.why}). The page may have changed; run the Page check.`);
+    else setStatus('bad', `Not placed (${p.step}): ${p.why}`);
+    return false;
+  }
+
+  // ------------------------------------------------------------------ orders seen on the page
+  function onHook(m) {
+    if (m.kind === 'balance' && m.d && typeof m.d === 'object') {
+      const d = m.d;
+      if (typeof d.liveBalance === 'number') S.bal.live = d.liveBalance;
+      if (typeof d.demoBalance === 'number') S.bal.demo = d.demoBalance;
+      if (typeof d.balance === 'number' && d.isDemo !== undefined) S.bal[d.isDemo ? 'demo' : 'live'] = d.balance;
+      return;
+    }
+    if (m.kind !== 'order' || m.dir !== 'in') return;
+    for (const o of C.parseOrders(m.n, m.d)) {
+      if (!o.closed) {
+        const p = S.pending;
+        if (p && !p.entry.confirmed && o.asset === p.entry.symbol && o.amount !== null && Math.abs(o.amount - p.entry.stake) < 0.005 && (!o.side || o.side === p.entry.side) && Date.now() - p.at < 20000) {
+          p.entry.confirmed = true; p.entry.id = o.id; S.pending = null;
+          if (o.demo !== null && o.demo !== (p.entry.account === 'demo')) { saveLedger(); kill(`A trade opened on the ${o.demo ? 'DEMO' : 'REAL'} account while the bot was set to ${p.entry.account.toUpperCase()}. Stopped.`); return; }
+          saveLedger();
+          setStatus('open', `Trade open: ${p.entry.side} ${p.entry.name}, ${C.money(p.entry.stake)}`);
+        }
+      } else {
+        const e = S.ledger.find((t) => String(t.id) === o.id && (t.status === 'open' || t.status === 'unknown'));
+        if (e && o.status !== 'open') {
+          e.status = o.status; e.net = o.net; e.closedAt = nowS(); saveLedger();
+          S.result = { ...e, until: Date.now() + 12000 };
+          setStatus(o.status === 'win' ? 'win' : o.status === 'loss' ? 'bad' : 'idle', `${o.status.toUpperCase()} ${o.net >= 0 ? '+' : ''}${C.money(o.net || 0)} on ${e.name}`);
+        }
+      }
+    }
+  }
+  window.addEventListener('message', (e) => { if (e.source === window && e.data && e.data.__tzb === 1) { try { onHook(e.data); } catch (_) { /* ignore */ } } });
+
+  // ------------------------------------------------------------------ switches
+  async function kill(why) {
+    S.cfg.enabled = false; S.killed = why; S.awaiting = null; S.armedUntil = 0; S.busyExec = false;
+    await saveCfg(); await send({ t: 'kill', why });
+    setStatus('bad', 'STOPPED: ' + why);
+  }
+  async function setEnabled(on) {
+    if (on) {
+      if (S.killed) return setStatus('bad', 'Press "Resume" first, after checking why the bot was stopped.');
+      const s = snapshot();
+      if (s.account !== S.cfg.account) return setStatus('bad', `Cannot start: this page is on the ${(s.account || 'unknown').toUpperCase()} account but the bot is set to ${S.cfg.account.toUpperCase()}.`);
+    }
+    S.cfg.enabled = on; await saveCfg();
+    setStatus(on ? 'idle' : 'idle', on ? `Running on the ${S.cfg.account.toUpperCase()} account. Waiting for a signal…` : 'Stopped.');
+  }
+  async function chooseAccount(kind) {
+    if (kind === S.cfg.account) return;
+    S.cfg.account = kind; S.cfg.enabled = false; S.armedUntil = 0; await saveCfg(); await send({ t: 'disarm' });      // switching accounts always stops the bot and re-locks live
+    S.settingsDirty = true; setStatus('idle', `Set to the ${kind.toUpperCase()} account. Stopped: press Start when the page is on it too.`);
+  }
+  async function arm() {
+    const test = page.selfTest(), bad = test.filter((r) => ['account', 'pair', 'payout', 'stake', 'time', 'buy', 'sell'].includes(r.id) && !r.ok);
+    S.check = test;
+    if (S.cfg.account !== 'live') return;
+    if (snapshot().account !== 'live') return setStatus('bad', 'The page must be on the real account before live trading can be armed.');
+    if (bad.length) return setStatus('bad', 'Page check failed (' + bad.map((r) => r.label).join(', ') + '). Fix it before arming live.');
+    const a = S.cfg.live, minutes = S.cfg.armMinutes;
+    const typed = window.prompt(`REAL MONEY.\n\nThe bot will place trades on your REAL account for ${minutes} minutes (or until you stop it / restart the browser).\nStake ${a.stakeKind === 'fixed' ? C.money(a.stake) : a.stakeKind}, hard cap ${C.money(a.maxStake)} per trade, stop after ${a.maxLosses} losses in a row or a loss of ${C.money(a.dailyLoss)} today.\nMode: ${a.mode === 'auto' ? 'AUTOMATIC (no confirmation per trade)' : 'you confirm each trade'}.\n\nType LIVE to arm.`);
+    if (typed !== 'LIVE') return setStatus('idle', 'Live was not armed.');
+    const r = await send({ t: 'arm', minutes });
+    S.armedUntil = (r && r.armedUntil) || 0;
+    setStatus('idle', `Live armed for ${minutes} minutes. Press Start.`);
+  }
+
+  // ------------------------------------------------------------------ the loop
+  async function poll() {
+    const r = await send({ t: 'poll', enabled: S.cfg.enabled, account: S.cfg.account, wantAdvice: acct().stakeKind === 'advice', wantGuard: acct().followGuard, after: S.lastSeq });
+    if (!r) return;
+    S.conn = { ok: r.ok, err: r.err || '' };
+    if (typeof r.skew === 'number') S.skew = r.skew;
+    S.armedUntil = r.armedUntil || 0; S.killed = r.killed || null;
+    if (typeof r.seq === 'number') S.lastSeq = r.seq;
+    if (r.ctx) S.ctx = r.ctx;
+    for (const ev of r.events || []) { try { await handleSignal(ev); } catch (e) { /* one bad signal must not stop the loop */ } }
+    render();
+  }
+  function tick() {                                                  // once a second: confirm window, lost trades, page drift, result banner
+    const t = nowS();
+    if (S.awaiting && t > S.awaiting.until) { const ev = S.awaiting.ev; S.awaiting = null; logDecision(ev, { action: 'skip', code: 'unconfirmed-by-user', why: 'You did not press Take trade in time.' }); setStatus('skip', 'Not taken: the entry moment passed.'); }
+    for (const e of S.ledger) if (e.status === 'open' && e.confirmed && t > (e.expireAt || 0) + 120) { e.status = 'unknown'; saveLedger(); }
+    if (S.cfg.enabled && S.cfg.account === 'live' && !(S.armedUntil + S.skew > t)) { S.cfg.enabled = false; saveCfg(); setStatus('bad', 'Live arming ran out: the bot stopped. Arm again to continue.'); }
+    if (S.cfg.enabled && S.cfg.account === 'live' && !S.busyExec) { const a = snapshot(false).account; if (a !== 'live') kill('The page is no longer on the real account.'); }
+    if (S.result && Date.now() > S.result.until) { S.result = null; if (S.status.tone === 'win' || S.status.tone === 'bad' && !S.killed) setStatus('idle', S.cfg.enabled ? 'Waiting for a signal…' : 'Stopped.'); }
+    render();
+  }
+
+  // ------------------------------------------------------------------ the panel
+  const CSS = `
+  :host{all:initial} *{box-sizing:border-box;font-family:Inter,system-ui,Segoe UI,Arial,sans-serif}
+  .w{position:fixed;z-index:2147483000;width:312px;max-height:86vh;overflow:auto;background:#0f1218;color:#e6e9ef;border:1px solid #2b3340;border-radius:14px;box-shadow:0 10px 40px #000a;font-size:12px}
+  .w.live{border-color:#e5484d;box-shadow:0 0 0 1px #e5484d55,0 10px 40px #000a}
+  .h{display:flex;align-items:center;gap:8px;padding:9px 10px;cursor:move;border-bottom:1px solid #222a36;position:sticky;top:0;background:#0f1218;z-index:2}
+  .h b{font-size:13px}.chip{padding:2px 7px;border-radius:999px;font-size:10px;font-weight:700;letter-spacing:.04em}
+  .demo{background:#2a2410;color:#f5c542;border:1px solid #6b5a1a}.livec{background:#3a1416;color:#ff6b70;border:1px solid #8a2a2e}
+  .sp{flex:1}.ib{all:unset;cursor:pointer;padding:2px 6px;border-radius:6px;color:#9aa4b5}.ib:hover{background:#1c2330;color:#fff}
+  .tabs{display:flex;gap:2px;padding:6px 8px 0}.tab{all:unset;cursor:pointer;padding:5px 10px;border-radius:7px 7px 0 0;color:#8b95a7;font-weight:600}.tab.on{background:#1a212d;color:#fff}
+  .b{padding:10px;background:#131923;border-radius:0 0 12px 12px}.card{background:#0f1218;border:1px solid #232c3a;border-radius:10px;padding:9px;margin-bottom:8px}
+  .seg{display:flex;background:#0c1017;border:1px solid #232c3a;border-radius:9px;overflow:hidden}.seg button{all:unset;flex:1;text-align:center;padding:6px 0;cursor:pointer;font-weight:700;color:#8b95a7}
+  .seg button.on.d{background:#3a3010;color:#f5c542}.seg button.on.l{background:#4a1a1d;color:#ff6b70}
+  .big{font-size:14px;font-weight:700;line-height:1.3}.mut{color:#8b95a7}.row{display:flex;gap:8px;align-items:center;justify-content:space-between}
+  .tone-win{color:#35d07f}.tone-bad{color:#ff6b70}.tone-ask{color:#f5c542}.tone-open{color:#5aa9ff}.tone-skip{color:#b6bfce}
+  .btn{all:unset;cursor:pointer;text-align:center;padding:9px;border-radius:9px;font-weight:700;display:block;width:100%}
+  .go{background:#1f8f55;color:#fff}.stop{background:#2a3242;color:#fff}.dang{background:#b3262c;color:#fff}.warn{background:#8a6d12;color:#fff}.btn:disabled,.btn.off{opacity:.45;cursor:not-allowed}
+  .grid{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;text-align:center}.grid div b{display:block;font-size:14px}
+  .why{white-space:pre-wrap;line-height:1.45;color:#cfd6e4;max-height:210px;overflow:auto}.side{font-weight:800;font-size:15px}.up{color:#35d07f}.dn{color:#ff6b70}
+  label{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:3px 0}label span{color:#aeb7c7;flex:1}
+  input,select,textarea{background:#0c1017;color:#e6e9ef;border:1px solid #2b3340;border-radius:6px;padding:4px 6px;width:104px;font-size:12px}input[type=checkbox]{width:auto}textarea{width:100%}
+  h4{margin:10px 0 4px;font-size:11px;letter-spacing:.06em;color:#8b95a7;text-transform:uppercase}.ok{color:#35d07f}.no{color:#ff6b70}.log div{border-top:1px solid #222a36;padding:6px 0}.log small{color:#8b95a7;display:block}
+  .banner{padding:7px 9px;border-radius:8px;margin-bottom:8px;font-weight:600}.banner.bad{background:#3a1416;color:#ffb3b6;border:1px solid #8a2a2e}.banner.warn{background:#2d2610;color:#f5d57a;border:1px solid #6b5a1a}
+  details summary{cursor:pointer;color:#8b95a7;margin-top:4px}`;
+
+  let host, root, bodyEl;
+  function mount() {
+    if (host) return;
+    host = document.createElement('div'); host.id = 'tzb-host';
+    root = host.attachShadow({ mode: 'open' });
+    root.innerHTML = `<style>${CSS}</style><div class="w" id="w"><div class="h" id="h"><b>Tradzen Bot</b><span class="chip" id="chip"></span><span class="sp"></span><button class="ib" id="min" title="Minimise">▾</button></div><div id="c"></div></div>`;
+    document.documentElement.appendChild(host);
+    const w = root.getElementById('w'), h = root.getElementById('h');
+    w.style.left = S.ui.x + 'px'; w.style.top = S.ui.y + 'px';
+    let drag = null;
+    h.addEventListener('mousedown', (e) => { if (e.target.closest('button')) return; drag = { dx: e.clientX - w.offsetLeft, dy: e.clientY - w.offsetTop }; e.preventDefault(); });
+    window.addEventListener('mousemove', (e) => { if (drag) { S.ui.x = Math.max(0, Math.min(innerWidth - 80, e.clientX - drag.dx)); S.ui.y = Math.max(0, Math.min(innerHeight - 40, e.clientY - drag.dy)); w.style.left = S.ui.x + 'px'; w.style.top = S.ui.y + 'px'; } });
+    window.addEventListener('mouseup', () => { if (drag) { drag = null; store.set({ ui: S.ui }); } });
+    root.getElementById('min').addEventListener('click', () => { S.ui.min = !S.ui.min; store.set({ ui: S.ui }); render(true); });
+    bodyEl = root.getElementById('c');
+    bodyEl.addEventListener('click', onClick);
+    bodyEl.addEventListener('change', onChange);
+  }
+
+  const FIELDS = [
+    ['h', 'How it trades'], ['mode', 'Mode', 'sel', [['confirm', 'Ask me for each trade'], ['auto', 'Fully automatic']]],
+    ['stakeKind', 'Stake', 'sel', [['fixed', 'Fixed amount'], ['percent', '% of balance'], ['advice', 'Money management advice']]],
+    ['stake', 'Fixed stake', 'num'], ['stakePct', 'Stake % of balance', 'num'], ['maxStake', 'Hard cap per trade', 'num'], ['maxStakePct', 'Cap % of balance', 'num'],
+    ['expiry', 'Expiry', 'sel', [['candle', 'Until the signal candle ends'], ['fixed', 'Fixed seconds']]], ['expirySec', 'Fixed expiry (s)', 'num'], ['maxLate', 'Latest entry (s after signal)', 'num'],
+    ['h', 'Which signals'], ['proof', 'Proof needed', 'sel', [['off', 'None (testing only)'], ['breakeven', 'Record above break-even'], ['proven', 'Proven (low end above break-even)']]],
+    ['minSample', 'Min settled trades', 'num'], ['minPayout', 'Min payout %', 'num'], ['tiers', 'Tiers', 'sel', [['A', 'A only'], ['AB', 'A and B']]], ['otc', 'OTC pairs', 'bool'], ['live', 'Real-market pairs', 'bool'],
+    ['allow', 'Only these pairs (comma list)', 'text'], ['block', 'Never these pairs', 'text'],
+    ['h', 'Limits (per day, per account)'], ['maxTrades', 'Max trades (0 = off)', 'num'], ['maxLosses', 'Stop after losses in a row', 'num'], ['dailyLoss', 'Stop at loss of', 'num'], ['dailyTarget', 'Stop at profit of', 'num'],
+    ['cooldown', 'Seconds between trades', 'num'], ['followGuard', 'Obey the Trading guard', 'bool'],
+  ];
+
+  function statsHtml() {
+    const t = C.todayStats(S.ledger, S.cfg.account, nowS()), p = S.current && S.current.d && S.current.d.payout, be = C.breakEven(p || (S.current && S.current.ev && S.current.ev.payout) || 85);
+    return `<div class="card"><div class="grid"><div><span class="mut">Won / lost</span><b>${t.wins} / ${t.losses}</b></div><div><span class="mut">Win rate</span><b>${t.winRate === null ? '-' : C.pct(t.winRate, 0)}</b></div><div><span class="mut">Needs</span><b>${C.pct(be, 1)}</b></div><div><span class="mut">Today</span><b class="${t.net > 0 ? 'tone-win' : t.net < 0 ? 'tone-bad' : ''}">${t.net > 0 ? '+' : ''}${C.money(t.net)}</b></div></div>
+      <div class="mut" style="margin-top:6px">${t.trades} trade${t.trades === 1 ? '' : 's'} today on the ${S.cfg.account.toUpperCase()} account${t.open ? `, ${t.open} open` : ''}. Win rate needs to beat the "needs" figure just to break even; a few trades prove nothing.</div></div>`;
+  }
+
+  function botHtml() {
+    const kind = S.cfg.account, a = acct(), snap = snapshot(false), live = kind === 'live', armed = S.armedUntil + S.skew > nowS();
+    let h = '';
+    if (S.killed) h += `<div class="banner bad">STOPPED: ${esc(S.killed)}<button class="btn warn" style="margin-top:6px" data-a="resume">I have checked it: Resume bot</button></div>`;
+    if (!S.conn.ok && S.conn.ok !== null) h += `<div class="banner warn">Cannot reach Tradzen: ${esc(S.conn.err || 'no answer')}. Open the extension popup to set the address and token.</div>`;
+    if (document.hidden) h += '<div class="banner warn">This tab is in the background. The bot may be late; keep Quotex in front.</div>';
+    h += `<div class="seg"><button class="d ${kind === 'demo' ? 'on' : ''}" data-a="acct" data-v="demo">DEMO</button><button class="l ${kind === 'live' ? 'on' : ''}" data-a="acct" data-v="live">REAL MONEY</button></div>`;
+    const pa = snap.account;
+    h += `<div style="margin:6px 0 8px" class="${pa === kind ? 'ok' : 'no'}">${pa === kind ? `✓ This page is on the ${kind.toUpperCase()} account` : pa ? `✗ This page is on the ${pa.toUpperCase()} account` : '✗ Cannot tell which account this page is on'}${snap.balance !== null ? ` <span class="mut">· balance ${C.money(snap.balance)}</span>` : ''}</div>`;
+    if (pa !== kind) { const u = page.otherAccountUrl(kind); if (u) h += `<button class="btn stop" style="margin-bottom:8px" data-a="goto" data-v="${esc(u)}">Open the ${kind.toUpperCase()} account page</button>`; }
+    const st = S.status;
+    h += `<div class="card"><div class="big tone-${st.tone}">${esc(st.text)}</div>${S.cfg.enabled ? `<div class="mut" style="margin-top:4px">${a.mode === 'auto' ? 'Automatic' : 'Asks you for each trade'} · stake ${a.stakeKind === 'fixed' ? C.money(a.stake) : a.stakeKind === 'percent' ? a.stakePct + '%' : 'advice'} (cap ${C.money(a.maxStake)}) · proof: ${a.proof}</div>` : ''}</div>`;
+    if (S.awaiting) {
+      const left = Math.max(0, Math.ceil(S.awaiting.until - nowS())), p = S.awaiting.plan;
+      h += `<button class="btn go" data-a="take">Take trade ${p.d.side} · ${C.money(p.stake)} · ${p.sec}s  (${left}s left)</button><button class="btn stop" style="margin:6px 0 8px" data-a="drop">Skip this one</button>`;
+    }
+    if (S.current) {
+      const ex = (S.current.d.explain) || C.explain(S.current.ev, S.current.ev.payout), up = ex.side === 'CALL';
+      h += `<div class="card"><div class="row"><span class="side ${up ? 'up' : 'dn'}">${up ? '▲ CALL' : '▼ PUT'}</span><span>${esc(S.current.ev.name || S.current.ev.symbol)}</span></div>
+        <div class="mut" style="margin:2px 0 6px">${esc(S.current.ev.strategy || '')} · tier ${esc(S.current.ev.tier || '?')} · ${S.current.d.action === 'trade' ? 'TRADE' : 'SKIPPED'}</div>
+        <div class="why">${esc(S.current.d.action === 'trade' ? ex.text : `Not traded: ${S.current.d.why}\n\n${ex.text}`)}</div></div>`;
+    }
+    if (S.result) h += `<div class="card tone-${S.result.status === 'win' ? 'win' : 'bad'} big">${S.result.status.toUpperCase()} ${S.result.net >= 0 ? '+' : ''}${C.money(S.result.net || 0)} · ${esc(S.result.name)}</div>`;
+    h += statsHtml();
+    if (live) {
+      h += armed ? `<div class="banner warn">REAL MONEY armed until ${new Date((S.armedUntil) * 1000).toLocaleTimeString()}. <button class="ib" data-a="disarm">Disarm</button></div>` : '<div class="banner bad">Real-money trading is LOCKED. Arm it to allow trades.</div>';
+      if (!armed) h += '<button class="btn warn" data-a="arm" style="margin-bottom:8px">Arm real-money trading…</button>';
+    }
+    h += `<div class="row" style="gap:6px"><button class="btn ${S.cfg.enabled ? 'stop' : 'go'}" data-a="toggle" ${live && !armed && !S.cfg.enabled ? 'disabled' : ''}>${S.cfg.enabled ? 'Stop bot' : 'Start bot'}</button><button class="btn dang" style="width:auto;padding:9px 12px" data-a="kill" title="Stops everything immediately">KILL</button></div>`;
+    return h;
+  }
+
+  function logHtml() {
+    const rows = [...S.decisions].reverse().slice(0, 40);
+    if (!rows.length) return '<div class="mut">No signals handled yet.</div>';
+    return `<div class="log">${rows.map((r) => `<div><b class="${r.action === 'trade' ? 'tone-win' : 'tone-skip'}">${r.action === 'trade' ? 'TRADE' : 'SKIP'}</b> ${esc(r.side)} ${esc(r.name)} <small>${new Date(r.ts * 1000).toLocaleTimeString()} · ${esc(r.account)} · ${esc(r.action === 'trade' ? (r.note || '') : r.why)}</small><details><summary>why</summary><div class="why">${esc(r.explain)}</div></details></div>`).join('')}</div>
+      <h4>Trades</h4><div class="log">${[...S.ledger].reverse().slice(0, 25).map((t) => `<div>${esc(t.side)} ${esc(t.name)} · ${C.money(t.stake)} <b class="${t.status === 'win' ? 'tone-win' : t.status === 'loss' ? 'tone-bad' : ''}">${esc(t.status)}${t.net !== null && t.net !== undefined ? ' ' + (t.net >= 0 ? '+' : '') + C.money(t.net) : ''}</b><small>${new Date(t.ts * 1000).toLocaleString()} · ${esc(t.account)} · ${esc(t.why || '')}</small></div>`).join('') || '<div class="mut">None yet.</div>'}</div>`;
+  }
+
+  function settingsHtml() {
+    const kind = S.cfg.account, a = S.cfg[kind];
+    let h = `<div class="mut" style="margin-bottom:6px">Settings for the <b>${kind.toUpperCase()}</b> account (the other account has its own). Live defaults are strict on purpose.</div>`;
+    for (const f of FIELDS) {
+      if (f[0] === 'h') { h += `<h4>${f[1]}</h4>`; continue; }
+      const [k, label, type, opts] = f, v = a[k];
+      h += `<label><span>${label}</span>${type === 'sel' ? `<select data-k="${k}">${opts.map(([val, t]) => `<option value="${val}" ${val === v ? 'selected' : ''}>${t}</option>`).join('')}</select>` : type === 'bool' ? `<input type="checkbox" data-k="${k}" ${v ? 'checked' : ''}>` : `<input data-k="${k}" ${type === 'num' ? 'inputmode="decimal"' : ''} value="${esc(v)}">`}</label>`;
+    }
+    h += `<h4>Live arming</h4><label><span>Stay armed (minutes)</span><input data-g="armMinutes" value="${S.cfg.armMinutes}"></label>`;
+    h += `<h4>Page check</h4><button class="btn stop" data-a="check">Check this page now</button>`;
+    if (S.check) h += `<div style="margin-top:6px">${S.check.map((r) => `<div class="${r.ok ? 'ok' : 'no'}">${r.ok ? '✓' : '✗'} ${esc(r.label)} <span class="mut">${esc(r.detail || '')}</span></div>`).join('')}</div>`;
+    h += `<details><summary>Page selectors (only if a control is not found)</summary><div class="mut">CSS selector per control; leave empty to find it by its text.</div>${['buy', 'sell', 'stake', 'time', 'pair'].map((k) => `<label><span>${k}</span><input style="width:160px" data-s="${k}" value="${esc(S.cfg.selectors[k] || '')}"></label>`).join('')}</details>`;
+    h += `<details><summary>Reset this account's settings</summary><button class="btn stop" data-a="reset" style="margin-top:6px">Reset to defaults</button></details>`;
+    return h;
+  }
+
+  let lastTab = null, lastHtml = '';
+  function render(force) {
+    if (!host) mount();
+    const w = root.getElementById('w'), chip = root.getElementById('chip'), live = S.cfg.account === 'live';
+    w.classList.toggle('live', live);
+    chip.className = 'chip ' + (live ? 'livec' : 'demo'); chip.textContent = live ? 'REAL' : 'DEMO';
+    root.getElementById('min').textContent = S.ui.min ? '▸' : '▾';
+    if (S.ui.min) { bodyEl.innerHTML = ''; lastTab = null; return; }
+    const tab = S.ui.tab, keep = root.activeElement && bodyEl.contains(root.activeElement) && tab === 'set';
+    if (keep && !force && !S.settingsDirty) return;                    // never rebuild the settings while a field is being edited
+    const tabs = `<div class="tabs">${[['bot', 'Bot'], ['log', 'Log'], ['set', 'Settings']].map(([id, t]) => `<button class="tab ${tab === id ? 'on' : ''}" data-a="tab" data-v="${id}">${t}</button>`).join('')}</div>`;
+    const html = tabs + `<div class="b">${tab === 'bot' ? botHtml() : tab === 'log' ? logHtml() : settingsHtml()}</div>`;
+    if (html === lastHtml && !force) return;                          // nothing changed: do not rebuild (it would close the "why" sections you opened)
+    lastHtml = html; bodyEl.innerHTML = html;
+    S.settingsDirty = false; lastTab = tab;
+  }
+
+  async function onClick(e) {
+    const el = e.target.closest('[data-a]'); if (!el || el.disabled) return;
+    const a = el.dataset.a, v = el.dataset.v;
+    if (a === 'tab') { S.ui.tab = v; store.set({ ui: S.ui }); if (v === 'set') S.check = S.check; render(true); }
+    else if (a === 'acct') { await chooseAccount(v); render(true); }
+    else if (a === 'goto') { location.href = v; }
+    else if (a === 'toggle') await setEnabled(!S.cfg.enabled);
+    else if (a === 'kill') await kill('You pressed the kill switch.');
+    else if (a === 'resume') { S.killed = null; await send({ t: 'resume' }); setStatus('idle', 'Resumed. Press Start when you are ready.'); }
+    else if (a === 'arm') await arm();
+    else if (a === 'disarm') { await send({ t: 'disarm' }); S.armedUntil = 0; S.cfg.enabled = false; await saveCfg(); setStatus('idle', 'Live disarmed.'); }
+    else if (a === 'take') { const aw = S.awaiting; if (!aw) return; S.awaiting = null; S.busyExec = true; setStatus('work', 'Placing…'); try { await fire(aw.ev, aw.plan, true); } finally { S.busyExec = false; render(); } }
+    else if (a === 'drop') { if (S.awaiting) logDecision(S.awaiting.ev, { action: 'skip', code: 'user-skip', why: 'You skipped it.' }); S.awaiting = null; setStatus('skip', 'Skipped.'); }
+    else if (a === 'check') { S.check = page.selfTest(); S.settingsDirty = true; render(true); }
+    else if (a === 'reset') { S.cfg[S.cfg.account] = C.normalizeAccount(null, S.cfg.account); S.cfg.enabled = false; await saveCfg(); S.settingsDirty = true; render(true); }
+  }
+  async function onChange(e) {
+    const el = e.target, k = el.dataset.k, g = el.dataset.g, s = el.dataset.s;
+    if (k) { const kind = S.cfg.account, raw = { ...S.cfg[kind] }; raw[k] = el.type === 'checkbox' ? el.checked : el.value; const was = S.cfg[kind]; S.cfg[kind] = C.normalizeAccount(raw, kind); if (kind === 'live' && S.cfg.enabled && JSON.stringify(was) !== JSON.stringify(S.cfg.live)) { S.cfg.enabled = false; setStatus('idle', 'Live settings changed: the bot stopped. Press Start to continue.'); } }
+    else if (g) { S.cfg = C.normalizeConfig({ ...S.cfg, [g]: el.value }); }
+    else if (s) { S.cfg.selectors = { ...S.cfg.selectors, [s]: el.value.trim() }; page = PG.create(document, window, S.cfg.selectors); }
+    await saveCfg(); S.settingsDirty = true; render(true);
+  }
+
+  // ------------------------------------------------------------------ start
+  async function init() {
+    const v = await store.get(['cfg', 'ledger', 'decisions', 'ui']);
+    S.cfg = C.normalizeConfig(v.cfg); S.ledger = Array.isArray(v.ledger) ? v.ledger : []; S.decisions = Array.isArray(v.decisions) ? v.decisions : []; S.ui = { ...S.ui, ...(v.ui || {}) };
+    if (S.cfg.enabled) { S.cfg.enabled = false; await saveCfg(); }                   // a page load never resumes trading by itself: you press Start
+    page = PG.create(document, window, S.cfg.selectors);
+    setStatus('idle', 'Stopped. Choose the account, check the page, then press Start.');
+    try { chrome.storage.onChanged.addListener((ch, area) => { if (area === 'local' && ch.cfg && !S.busyExec) { const nv = C.normalizeConfig(ch.cfg.newValue); if (JSON.stringify(nv) !== JSON.stringify(S.cfg)) { S.cfg = nv; page = PG.create(document, window, S.cfg.selectors); S.settingsDirty = true; render(true); } } }); } catch (_) { /* ignore */ }
+    setInterval(() => { poll().catch(() => {}); }, 1500);
+    setInterval(tick, 1000);
+    window.__tzb = { S, decideNow, handleSignal, onHook, poll, tick, kill, setEnabled, chooseAccount, fire, prepare };      // for the tests and for debugging in the console
+    render(true);
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
+})();

@@ -1,0 +1,211 @@
+/* Tradzen Bot - the Quotex page, as a person sees it. DOM only: read what is on screen, set the pair / stake / time, press Buy or Sell.
+ *
+ * Quotex's markup is not documented and changes, so nothing here depends on a class name. Controls are found by what they SAY (Buy, Sell, "DEMO ACCOUNT", a pair name,
+ * a payout) and WHERE they are (the trade panel is the right-hand column). You can override any finder with a CSS selector in the panel (settings -> "Page selectors").
+ * Every value is READ BACK after it is set; if the page does not show what was asked for, the step fails and no trade is placed. selfTest() reports what could be
+ * found without clicking anything, and live trading cannot be armed until it is green.
+ */
+(function (root) {
+  'use strict';
+
+  const SIDE_WORDS = { CALL: ['buy', 'up', 'call', 'higher'], PUT: ['sell', 'down', 'put', 'lower'] };
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+
+  function create(doc, win, selectors) {
+    const sel = selectors || {};
+    const txt = (el) => (el && el.textContent ? el.textContent.replace(/[\s\u00a0]+/g, ' ').trim() : '');
+    const rect = (el) => el.getBoundingClientRect();
+    const visible = (el) => { const r = rect(el); return r.width > 0 && r.height > 0; };
+    const panelLeft = () => (win.innerWidth || 1280) * 0.62;                       // the trade panel is the right-hand column
+    const inPanel = (el) => rect(el).left >= panelLeft();
+    const all = (q) => Array.from(doc.querySelectorAll(q));
+    const custom = (key) => { if (!sel[key]) return null; try { return all(sel[key]).find(visible) || null; } catch (_) { return null; } };
+    /** elements whose OWN text passes `test`: a walk over text nodes, which costs no layout (measuring every element of a busy page every second would stutter the chart). */
+    function leaves(test, max = 60) {
+      const out = [], body = doc.body;
+      if (!body) return out;
+      const w = doc.createTreeWalker(body, 4 /* SHOW_TEXT */);
+      let n, seen = 0;
+      while ((n = w.nextNode()) && seen++ < 30000) {
+        const t = (n.nodeValue || '').replace(/[\s\u00a0]+/g, ' ').trim();
+        if (!t || t.length > 60 || !test(t)) continue;
+        const el = n.parentElement;
+        if (el && !out.includes(el)) { out.push(el); if (out.length >= max) break; }
+      }
+      return out;
+    }
+    /** the short text of an element or, failing a match, of its parent / grandparent (a label and its value are often siblings) */
+    function around(el, re, len = 60) {
+      for (let e = el, i = 0; e && i < 3; e = e.parentElement, i++) { const t = txt(e); if (t.length <= len && re.test(t)) return t; }
+      return null;
+    }
+    const waitFor = async (fn, ms = 3000, step = 100) => { const end = Date.now() + ms; for (;;) { const v = fn(); if (v) return v; if (Date.now() > end) return null; await sleep(step); } };
+
+    // ---------------------------------------------------------------- which account
+    /** 'demo' | 'live' | null. The address and the label in the header must agree; the real account additionally needs the label, never the address alone. */
+    const ACC_RE = /\b(demo|live|real)\s*account\b/i;
+    const accLabels = () => leaves((t) => ACC_RE.test(t), 6).filter((el) => rect(el).top < 100 && visible(el));
+    function account() {
+      const path = (win.location && win.location.pathname) || '';
+      const url = /\/demo-trade/i.test(path) ? 'demo' : /\/trade(\/|$)/i.test(path) ? 'live' : null;
+      const els = accLabels();
+      const label = els.length ? (/demo/i.test(ACC_RE.exec(txt(els[0]))[1]) ? 'demo' : 'live') : null;
+      if (url && label && url !== label) return { account: null, url, label, why: 'The address says ' + url + ' but the page label says ' + label + '.' };
+      if (label) return { account: label, url, label };
+      if (url === 'demo') return { account: 'demo', url, label };
+      return { account: null, url, label, why: url === 'live' ? 'The page is on the real-money address but no account label was found, so it is not treated as the real account.' : 'No account label found.' };
+    }
+
+    /** The balance shown in the header next to the account label, or null. */
+    function balance() {
+      for (const el of accLabels()) {
+        const t = around(el, /\d[\d,]*\.\d{2}/, 60), m = t && /(-?\d[\d,]*\.\d{2})/.exec(t);
+        if (m) return parseFloat(m[1].replace(/,/g, ''));
+      }
+      return null;
+    }
+
+    // ---------------------------------------------------------------- pair and payout
+    const PAIR_FULL = /^([A-Za-z]{3}\s?\/\s?[A-Za-z]{3}|[A-Za-z][A-Za-z .]{2,20})\s*\(OTC\)(?:\s*\+?(\d{2,3})\s?%)?$|^([A-Za-z]{3}\s?\/\s?[A-Za-z]{3})(?:\s*\+?(\d{2,3})\s?%)?$/;
+    function pair() {
+      const c = custom('pair');
+      if (c) return { name: txt(c), payoutHeader: null, via: 'selector' };
+      for (const el of leaves((t) => /[A-Za-z]{3}\s?\/\s?[A-Za-z]{3}|\(OTC\)/i.test(t), 20)) {
+        if (!visible(el) || !inPanel(el) || rect(el).top > 260) continue;
+        const t = around(el, PAIR_FULL, 40), m = t && PAIR_FULL.exec(t);
+        if (!m) continue;
+        const name = (m[1] ? m[1] + ' (OTC)' : m[3]).replace(/\s+/g, ' ');
+        const near = m[2] || m[4] || ((txt(el.parentElement).match(/\b(\d{2,3})\s?%/) || [])[1]);
+        return { name, payoutHeader: near ? +near : null };
+      }
+      return null;
+    }
+
+    // ---------------------------------------------------------------- inputs
+    const isTime = (v) => /^\d{1,2}:\d{2}(:\d{2})?$/.test(String(v || '').trim());
+    function inputs() {
+      const list = all('input').filter((el) => visible(el) && inPanel(el) && el.type !== 'checkbox' && el.type !== 'radio');
+      const time = custom('time') || list.find((el) => isTime(el.value)) || null;
+      const stake = custom('stake') || list.find((el) => el !== time && /^\s*[\d.,]+\s*[^\d\s]{0,3}\s*$/.test(el.value || '')) || null;
+      return { time, stake };
+    }
+    const numberOf = (v) => { const m = /[\d.,]+/.exec(String(v || '').replace(/\s/g, '')); return m ? parseFloat(m[0].replace(/,/g, '')) : null; };
+    const secondsOf = (v) => { const p = String(v || '').trim().split(':').map(Number); if (p.some((x) => !Number.isFinite(x)) || p.length < 2) return null; return p.length === 3 ? p[0] * 3600 + p[1] * 60 + p[2] : p[0] * 60 + p[1]; };
+    const stakeNow = () => { const i = inputs().stake; return i ? numberOf(i.value) : null; };
+    const timeNow = () => { const i = inputs().time; return i ? secondsOf(i.value) : null; };
+
+    /** Payout percentage from "Payout 36.60 $" against the stake in the box (that is what the broker will really pay), else the % next to the pair name. */
+    function payout() {
+      const st = stakeNow();
+      for (const el of leaves((t) => /^payout/i.test(t), 4)) {
+        if (!visible(el) || !inPanel(el)) continue;
+        const t = around(el, /payout\s*[\d.,]+/i, 40), m = t && /payout\s*([\d.,]+)/i.exec(t);
+        if (m && st) { const amt = parseFloat(m[1].replace(/,/g, '')); if (amt > st) return Math.round((amt / st - 1) * 1000) / 10; }
+      }
+      const p = pair();
+      return p && p.payoutHeader ? p.payoutHeader : null;
+    }
+
+    function setValue(el, value) {
+      el.focus && el.focus();
+      const desc = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value');
+      if (desc && desc.set) desc.set.call(el, value); else el.value = value;
+      el.dispatchEvent(new win.Event('input', { bubbles: true }));
+      el.dispatchEvent(new win.Event('change', { bubbles: true }));
+      el.blur && el.blur();
+    }
+    async function setStake(x) {
+      const i = inputs().stake;
+      if (!i) return { ok: false, why: 'The stake box was not found.' };
+      setValue(i, String(x));
+      const ok = await waitFor(() => Math.abs((stakeNow() ?? -1) - x) < 0.005, 1500);
+      return ok ? { ok: true } : { ok: false, why: `The stake box shows ${stakeNow()} instead of ${x}.` };
+    }
+    async function setSeconds(sec) {
+      const i = inputs().time;
+      if (!i) return { ok: false, why: 'The time box was not found (is it set to a duration and not a clock time?).' };
+      const three = (i.value.match(/:/g) || []).length === 2, h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60, p = (v) => String(v).padStart(2, '0');
+      setValue(i, three ? `${p(h)}:${p(m)}:${p(s)}` : `${p(h * 60 + m)}:${p(s)}`);
+      const ok = await waitFor(() => timeNow() === sec, 1500);
+      return ok ? { ok: true } : { ok: false, why: `The time box shows ${timeNow()} s instead of ${sec} s.` };
+    }
+
+    // ---------------------------------------------------------------- the buttons
+    function button(side) {
+      const c = custom(side === 'CALL' ? 'buy' : 'sell');
+      if (c) return c;
+      const words = SIDE_WORDS[side];
+      const found = leaves((t) => words.includes(t.toLowerCase()), 10).filter((el) => visible(el) && inPanel(el));
+      if (!found.length) return null;
+      const area = (el) => { const r = rect(el); return r.width * r.height; };
+      const btn = found.map((el) => el.closest('button,[role="button"],a') || el);
+      return btn.sort((a, b) => area(b) - area(a))[0];
+    }
+    function press(el) {
+      for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
+        const Ev = type.startsWith('pointer') && win.PointerEvent ? win.PointerEvent : win.MouseEvent;
+        el.dispatchEvent(new Ev(type, { bubbles: true, cancelable: true, view: win, button: 0 }));
+      }
+    }
+
+    // ---------------------------------------------------------------- choosing the pair
+    const sameName = (a, b) => { const x = norm(a), y = norm(b); return !!x && !!y && (x === y || x.replace('otc', '') === y.replace('otc', '') && (x.includes('otc') === y.includes('otc'))); };
+    /** make `name` (e.g. 'EUR/USD (OTC)') the pair on the chart: an open pair tab first, else the asset search. */
+    async function selectPair(name) {
+      const isNow = () => { const p = pair(); return p && sameName(p.name, name); };
+      if (isNow()) return { ok: true, how: 'already' };
+      const want = norm(name);
+      const tab = leaves((t) => norm(t).includes(want.replace(/otc$/, '')), 10).filter((el) => visible(el) && rect(el).top < 140).sort((a, b) => txt(a).length - txt(b).length)[0];
+      if (tab) {
+        press(tab.closest('button,[role="button"],a,[class*="tab" i]') || tab);
+        if (await waitFor(isNow, 3000)) return { ok: true, how: 'tab' };
+      }
+      const plus = leaves((t) => t === '+', 6).find((el) => visible(el) && rect(el).top < 140 && rect(el).left < 400);
+      if (!plus) return { ok: false, why: `${name} is not open in a tab and the "+" asset picker was not found.` };
+      press(plus);
+      const box = await waitFor(() => all('input').find((el) => visible(el) && /search|asset|find/i.test((el.placeholder || '') + (el.getAttribute('aria-label') || ''))) || null, 2000);
+      if (!box) return { ok: false, why: 'The asset picker opened without a search box.' };
+      setValue(box, name.replace(/\s*\(OTC\)/i, ''));
+      await sleep(700);
+      const hit = leaves((t) => sameName(t.replace(/\s*\d{2,3}\s?%.*$/, ''), name), 10).filter(visible)[0];
+      if (!hit) return { ok: false, why: `${name} was not in the search results.` };
+      press(hit.closest('button,[role="button"],li,a') || hit);
+      return (await waitFor(isNow, 3000)) ? { ok: true, how: 'search' } : { ok: false, why: `The chart did not switch to ${name}.` };
+    }
+
+    // ---------------------------------------------------------------- everything at once
+    function snapshot() {
+      const acc = account(), p = pair();
+      return { account: acc.account, accountWhy: acc.why || null, balance: balance(), pair: p ? p.name : null, payout: payout(), stake: stakeNow(), seconds: timeNow() };
+    }
+
+    /** what can be found right now, without clicking anything: the "Page check" in the panel */
+    function selfTest() {
+      const acc = account(), p = pair(), i = inputs(), buy = button('CALL'), sell = button('PUT'), po = payout();
+      const row = (id, label, ok, detail) => ({ id, label, ok: !!ok, detail });
+      return [
+        row('account', 'Account (demo or real)', acc.account, acc.account ? `${acc.account.toUpperCase()}${acc.url ? ' (address ' + acc.url + ')' : ''}` : acc.why),
+        row('balance', 'Balance', balance() !== null, balance() !== null ? String(balance()) : 'not found (not needed to trade, but needed for % stakes)'),
+        row('pair', 'Current pair', p, p ? p.name : 'not found'),
+        row('payout', 'Payout', po, po ? po + '%' : 'not found'),
+        row('stake', 'Stake box', i.stake, i.stake ? 'shows ' + i.stake.value : 'not found'),
+        row('time', 'Time box', i.time, i.time ? 'shows ' + i.time.value : 'not found (needs a duration like 00:01:00, not a clock time)'),
+        row('buy', 'Buy button', buy, buy ? 'found' : 'not found'),
+        row('sell', 'Sell button', sell, sell ? 'found' : 'not found'),
+      ];
+    }
+
+    /** the address of the same page on the other account */
+    function otherAccountUrl(kind) {
+      const l = win.location, path = l.pathname;
+      const to = kind === 'demo' ? path.replace(/\/trade(\/|$)/, '/demo-trade$1') : path.replace(/\/demo-trade(\/|$)/, '/trade$1');
+      return to === path ? null : l.origin + to + l.search;
+    }
+
+    return { account, balance, pair, payout, inputs, stakeNow, timeNow, setStake, setSeconds, button, press, selectPair, snapshot, selfTest, otherAccountUrl, sameName };
+  }
+
+  const api = { create, norm };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.TZB_PAGE = api;
+})(typeof window !== 'undefined' ? window : globalThis);

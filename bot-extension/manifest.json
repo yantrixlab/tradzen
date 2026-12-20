@@ -1,0 +1,27 @@
+{
+  "manifest_version": 3,
+  "name": "Tradzen Bot",
+  "version": "0.1.0",
+  "description": "Takes your Tradzen strategy signals on your own Quotex tab - demo or real account, with the reason for every trade, hard limits and a kill switch. You install it yourself; it is separate from the read-only Tradzen extension.",
+  "minimum_chrome_version": "116",
+  "permissions": ["storage"],
+  "host_permissions": ["http://127.0.0.1:8787/*", "http://localhost:8787/*"],
+  "optional_host_permissions": ["https://*/*"],
+  "background": { "service_worker": "background.js" },
+  "action": { "default_title": "Tradzen Bot", "default_popup": "popup.html" },
+  "content_scripts": [
+    {
+      "matches": ["https://*.quotex.com/*", "https://quotex.com/*", "https://*.qxbroker.com/*", "https://qxbroker.com/*", "https://*.quotex.io/*", "https://quotex.io/*", "https://*.market-qx.pro/*", "https://market-qx.pro/*"],
+      "js": ["bot-hook.js"],
+      "run_at": "document_start",
+      "world": "MAIN",
+      "all_frames": false
+    },
+    {
+      "matches": ["https://*.quotex.com/*", "https://quotex.com/*", "https://*.qxbroker.com/*", "https://qxbroker.com/*", "https://*.quotex.io/*", "https://quotex.io/*", "https://*.market-qx.pro/*", "https://market-qx.pro/*"],
+      "js": ["core.js", "page.js", "content.js"],
+      "run_at": "document_idle",
+      "all_frames": false
+    }
+  ]
+}
