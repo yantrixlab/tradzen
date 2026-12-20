@@ -18,6 +18,9 @@ const { build } = require('./test_fixture.js');
   assert.strictEqual(page.button('CALL').id, 'buy'); assert.strictEqual(page.button('PUT').id, 'sell');
 
   // ---- the account: address and label must agree, the real account needs the label
+  assert.strictEqual(build().page.chartSeconds(), 15, 'the chart period is read from the toolbar label'); assert.strictEqual(build().page.snapshot().tf, 15);
+  assert.strictEqual(build({ chartLabels: ['5m'] }).page.chartSeconds(), 300); assert.strictEqual(build({ chartLabels: ['1h'] }).page.chartSeconds(), 3600);
+  assert.strictEqual(build({ chartLabels: ['5s', '10s', '15s', '1m'] }).page.chartSeconds(), null, 'the open period menu lists many: nothing is claimed'); assert.strictEqual(build({ chartLabels: [] }).page.chartSeconds(), null);
   assert.strictEqual(build({ path: '/en/trade', label: 'LIVE ACCOUNT' }).page.account().account, 'live');
   assert.strictEqual(build({ path: '/en/trade', label: 'REAL ACCOUNT' }).page.account().account, 'live');
   let a = build({ path: '/en/trade', label: 'DEMO ACCOUNT' }).page.account(); assert.strictEqual(a.account, null, 'address says real, label says demo: unknown, never trade'); assert(/says/.test(a.why));

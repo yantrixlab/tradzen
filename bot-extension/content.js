@@ -80,7 +80,7 @@
   function readSnapshot() { const s = page.snapshot(); const b = s.account === 'live' ? S.bal.live : s.account === 'demo' ? S.bal.demo : null; return { ...s, balance: s.balance ?? b }; }
   function decideNow(ev, snap, useSeen = true) {
     const today = C.todayStats(S.ledger.filter((t) => t.status !== 'unknown'), S.cfg.account, nowS());
-    return C.decide({ ev, cfg: S.cfg, page: { account: snap.account, payout: snap.payout, balance: snap.balance, pair: snap.pair }, now: nowS(), seen: useSeen ? S.seen : null, today, armedUntil: S.armedUntil + S.skew, guard: S.ctx.guard, advice: S.ctx.advice, killed: S.killed, chart: S.ctx.chart });
+    return C.decide({ ev, cfg: S.cfg, page: { account: snap.account, payout: snap.payout, balance: snap.balance, pair: snap.pair }, now: nowS(), seen: useSeen ? S.seen : null, today, armedUntil: S.armedUntil + S.skew, guard: S.ctx.guard, advice: S.ctx.advice, killed: S.killed, chart: chartNow() ? { ...(S.ctx.chart || {}), tf: chartNow() } : S.ctx.chart });
   }
   function logDecision(ev, d, extra) {
     const ex = d.explain || C.explain(ev, ev.payout);
@@ -285,7 +285,7 @@
       const delta = C.reportDelta(S.ledger, S.decisions, sent);
       const a = S.cfg.account, s = snapshot(false);
       let version = ''; try { version = chrome.runtime.getManifest().version; } catch (_) { /* ignore */ }
-      const status = { enabled: S.cfg.enabled, account: a, mode: acct().mode, killed: S.killed, armed: S.armedUntil + S.skew > nowS(), version, text: S.status.text, page: s.account || '', chart: S.ctx.chart && S.ctx.chart.tf ? S.ctx.chart.tf : null, balance: S.bal[a === 'live' ? 'live' : 'demo'] };
+      const status = { enabled: S.cfg.enabled, account: a, mode: acct().mode, killed: S.killed, armed: S.armedUntil + S.skew > nowS(), version, text: S.status.text, page: s.account || '', chart: chartNow(), balance: S.bal[a === 'live' ? 'live' : 'demo'] };
       const r = await send({ t: 'report', trades: delta.trades, decisions: delta.decisions, status });
       S.reportOk = !!(r && r.ok);
       if (S.reportOk) delta.commit();
@@ -429,7 +429,9 @@
   const det = (key, title, inner, dflt, cls = '') => `<details class="${cls}" data-d="${esc(key)}" ${isOpen(key, dflt) ? 'open' : ''}><summary>${title}</summary><div>${inner}</div></details>`;
   /** a time that keeps counting without redrawing the panel: painted every second by paintLive() */
   const agoSpan = (t) => `<span data-ago="${+t || 0}"></span>`;
-  const candleTf = () => { const t = S.ctx.chart && S.ctx.chart.tf; return t >= 5 && t <= 86400 ? t : 60; };           // the candle really on the chart (15 s, 1 min, ...); 1 min until the chart is known
+  /** what the chart is on: read from the page (exact and live), else what the server saw the Sniffer report; null when neither is known */
+  const chartNow = () => { const p = snapshot(false).tf; if (p) return p; const c = S.ctx.chart; return c && c.tf ? c.tf : null; };
+  const candleTf = () => { const t = chartNow(); return t >= 5 && t <= 86400 ? t : 60; };           // the candle really on the chart (15 s, 1 min, ...); 1 min until the chart is known
   const mmss = (s) => { s = Math.max(0, Math.ceil(s)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 
   function statsHtml() {
@@ -459,7 +461,7 @@
   }
 
   function diagHtml(a) {
-    const chartTxt = S.ctx.chart && S.ctx.chart.tf ? ([60, 300, 900].includes(S.ctx.chart.tf) ? (a.followChart ? 'following ' : 'seen ') + tfLabel(S.ctx.chart.tf) : tfLabel(S.ctx.chart.tf) + ' (the server makes signals for 1, 5 and 15 minute candles only, so the chart is not used to filter)') : 'not known yet (open the Tradzen Sniffer on this tab)';
+    const ct = chartNow(), chartTxt = ct ? ([60, 300, 900].includes(ct) ? (a.followChart ? 'following ' : 'seen ') + tfLabel(ct) : tfLabel(ct) + ' (the server makes signals for 1, 5 and 15 minute candles only, so the chart is not used to filter)') : 'not known yet (open the Tradzen Sniffer on this tab)';
     const feedOk = S.feedAge !== undefined && S.feedAge !== null && S.feedAge <= 90;
     const k = a.strategies[0], x = k && S.activity[k];
     const dot = !S.activityAt && S.feedAge === undefined ? 'a' : !feedOk ? 'r' : (k && !(x && x.n)) ? 'a' : 'g';
@@ -516,7 +518,7 @@
     const kind = S.cfg.account, a = S.cfg[kind];
     const ctl = (k, type, opts, v) => (type === 'sel' ? `<select data-k="${k}">${opts.map(([val, t]) => `<option value="${val}" ${val === v ? 'selected' : ''}>${t}</option>`).join('')}</select>` : type === 'bool' ? `<input type="checkbox" data-k="${k}" ${v ? 'checked' : ''}>` : `<input data-k="${k}" ${type === 'num' ? 'inputmode="decimal"' : ''} value="${esc(v)}">`);
     let h = `<div class="mut sm" style="margin-bottom:4px">Settings for the <b>${kind.toUpperCase()}</b> account (the other account has its own). Live defaults are strict on purpose. Pick the strategy on the Bot tab.</div>`;
-    h += det('s:chart', 'Strategy list & chart', `<label><span>Follow my chart's timeframe <small class="mut">now: ${S.ctx.chart && S.ctx.chart.tf ? tfLabel(S.ctx.chart.tf) : 'unknown'}</small></span><input type="checkbox" data-k="followChart" ${a.followChart ? 'checked' : ''}></label><div class="mut sm">Only signals for the timeframe your own Quotex chart is on are traded, and it changes by itself when you change the chart.</div><button class="btn stop" style="margin-top:6px" data-a="strategies">Refresh the strategy list</button>`, true, 'sec');
+    h += det('s:chart', 'Strategy list & chart', `<label><span>Follow my chart's timeframe <small class="mut">now: ${chartNow() ? tfLabel(chartNow()) : 'unknown'}</small></span><input type="checkbox" data-k="followChart" ${a.followChart ? 'checked' : ''}></label><div class="mut sm">Only signals for the timeframe your own Quotex chart is on are traded, and it changes by itself when you change the chart.</div><button class="btn stop" style="margin-top:6px" data-a="strategies">Refresh the strategy list</button>`, true, 'sec');
     let title = null, body = '', first = true;
     const flush = () => { if (title !== null) { h += det('s:' + title, title, body, first, 'sec'); first = false; } };
     for (const f of FIELDS) {

@@ -16,7 +16,7 @@ const signal = (o = {}) => ({
 
 /** a page with the bot loaded; `cfg` is what is in storage when the page loads */
 async function start({ cfg = {}, pageOpts = {} } = {}) {
-  const { w, d, log, page } = build(pageOpts);
+  const { w, d, log, page } = build({ chartLabels: [], ...pageOpts });
   const mem = { cfg: cfg.__raw || { account: 'demo', demo: { mode: 'auto', proof: 'off', maxLate: 8 }, ...cfg } }, sent = [];
   const realST = w.setTimeout.bind(w);
   w.setTimeout = (f, ms, ...a) => realST(f, ms >= 8000 ? 80 : ms, ...a);        // the 8 s "broker did not confirm" wait, shortened
@@ -111,7 +111,12 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     assert.strictEqual(c.querySelector('[data-strat]'), before, 'the strategy list is not redrawn while it has focus'); before.blur(); t.bot.render(true); }
 
   { const keep = t.bot.S.ctx; t.bot.S.ctx = { ...keep, chart: { tf: 15, age: 2 } }; t.bot.render(true); const c = root1().getElementById('c');
-    assert(/Candle · 15 s/.test(c.textContent), 'a 15 second chart shows a 15 second candle: ' + c.textContent.slice(0, 200)); t.bot.paintLive(); assert(/^0:\d\d$/.test(c.querySelector('[data-live="cleft"]').textContent) && +c.querySelector('[data-live="cleft"]').textContent.slice(2) <= 15, 'time left is within the 15 s candle'); t.bot.S.ctx = keep; t.bot.render(true); }
+    assert(/Candle · 15 s/.test(c.textContent), 'a 15 second chart shows a 15 second candle: ' + c.textContent.slice(0, 200)); t.bot.paintLive(); assert(/^0:\d\d$/.test(c.querySelector('[data-live="cleft"]').textContent) && +c.querySelector('[data-live="cleft"]').textContent.slice(2) <= 15, 'time left is within the 15 s candle'); t.bot.S.ctx = keep; t.bot.render(true);
+    // the page's own toolbar label wins over what the server saw (the Sniffer may be late or silent)
+    const tfl = t.w.document.createElement('div'); tfl.setAttribute('data-r', '12,520,40,30'); tfl.innerHTML = '<span data-r="12,520,40,30">5m</span>'; t.w.document.body.appendChild(tfl);
+    t.bot.S.ctx = { ...keep, chart: { tf: 15, age: 2 } }; await sleep(1100); t.bot.render(true);
+    assert(/Candle · 5 min/.test(root1().getElementById('c').textContent), 'the chart label on the page (5m) beats the server reading (15 s): ' + root1().getElementById('c').textContent.slice(0, 160));
+    tfl.remove(); t.bot.S.ctx = keep; await sleep(1100); t.bot.render(true); }
 
   // ---- 1d. the timeframe follows the chart the trader has open
   t.bot.S.ctx = { ...t.bot.S.ctx, chart: { tf: 300, age: 3 } }; await t.bot.handleSignal(signal({ id: 781, strategy_id: 9, strategy: 'Scalper', tf: 60 }));

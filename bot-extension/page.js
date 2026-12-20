@@ -200,10 +200,22 @@
       return (await waitFor(isNow, 3000)) ? { ok: true, how: 'search' } : { ok: false, why: `The chart did not switch to ${name}.` };
     }
 
+    /** The timeframe of the chart as the page shows it: the one short label like "15s" or "5m" in the toolbar left of the chart. Read from the page itself, so it needs neither the Sniffer nor
+     *  the server. While the period menu is open the whole list shows (several labels), and then nothing is claimed. Seconds, or null. */
+    function chartSeconds() {
+      const W = win.innerWidth || 1280, found = new Set();
+      for (const el of leaves((t) => /^\d{1,2}\s?[smhd]$/i.test(t.trim()), 5)) {
+        if (!visible(el)) continue;
+        const r = rect(el); if (r.left > Math.min(300, W * 0.2) || r.top < 90) continue;
+        const m = /^(\d{1,2})\s?([smhd])$/i.exec(txt(el)); found.add(+m[1] * { s: 1, m: 60, h: 3600, d: 86400 }[m[2].toLowerCase()]);
+      }
+      return found.size === 1 ? [...found][0] : null;
+    }
+
     // ---------------------------------------------------------------- everything at once
     function snapshot() {
       const acc = account(), p = pair();
-      return { account: acc.account, accountWhy: acc.why || null, balance: balance(), pair: p ? p.name : null, payout: payout(), stake: stakeNow(), seconds: timeNow() };
+      return { account: acc.account, accountWhy: acc.why || null, balance: balance(), pair: p ? p.name : null, payout: payout(), stake: stakeNow(), seconds: timeNow(), tf: chartSeconds() };
     }
 
     /** what can be found right now, without clicking anything: the "Page check" in the panel */
@@ -229,7 +241,7 @@
       return to === path ? null : l.origin + to + l.search;
     }
 
-    return { account, balance, pair, payout, inputs, stakeNow, timeNow, setStake, setSeconds, button, press, selectPair, snapshot, selfTest, otherAccountUrl, sameName };
+    return { chartSeconds, account, balance, pair, payout, inputs, stakeNow, timeNow, setStake, setSeconds, button, press, selectPair, snapshot, selfTest, otherAccountUrl, sameName };
   }
 
   const api = { create, norm };
