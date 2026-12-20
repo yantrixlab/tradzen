@@ -58,15 +58,16 @@ async function strategies(m) {
 
 async function poll(m) {
   const st = await session.get(['armedUntil', 'killed']);
-  const out = { ok: lastOk, err: lastErr, skew, armedUntil: st.armedUntil || 0, killed: st.killed || null, events: [], seq: m.after, ctx: null };
+  const out = { ok: lastOk, err: lastErr, skew, armedUntil: st.armedUntil || 0, killed: st.killed || null, events: [], seq: m.after, ctx: null, feedAge: undefined };
   const now = Date.now();
   if (!m.enabled && now - lastStatusCheck < 15000) return out;           // stopped: just check that the server answers now and then
   lastStatusCheck = now;
   const c = await conn();
   try {
-    const j = await api('/api/events' + (m.after != null ? '?after=' + encodeURIComponent(m.after) : ''), c);
+    const j = await api('/api/bot/signals' + (m.after != null ? '?after=' + encodeURIComponent(m.after) : ''), c);
     lastOk = true; lastErr = ''; out.ok = true; out.err = ''; out.skew = skew;
     if (typeof j.seq === 'number') out.seq = j.seq;
+    out.feedAge = typeof j.feed_age === 'number' ? j.feed_age : null;
     if (!m.enabled) return out;
     const tsNow = Date.now() / 1000 + skew;
     out.events = (j.events || []).filter((e) => e && e.kind === 'signal' && tsNow - (e.t || 0) < SIGNAL_MAX_AGE);

@@ -84,6 +84,8 @@ class Engine:
         self.feed_events: list[dict] = []
         self.seq = 0                              # alert event sequence (signal issued / signal settled)
         self.notify_log: list[dict] = []
+        self.bot_log: list[dict] = []                   # every signal of the strategies made available to the Tradzen Bot (see _bot_feed)
+        self.bot_seq = 0
         self._atr: dict[int, float] = {}          # signal id -> ATR at signal time (for outcome margins)
         self._cbuf: list[tuple] = []              # write buffers, flushed in batches
         self._ebuf: list[tuple] = []
@@ -387,12 +389,18 @@ class Engine:
         return {"aud": "owner", "to": m["owner"]} if m["owner"] is not None else {"aud": m["audience"]}
 
     def _emit(self, kind: str, sig: dict, also: list[dict] | None = None) -> dict:
+        self.seq += 1
+        ev = self._event(kind, sig, also, self.seq)
+        self.notify_log.append(ev)
+        del self.notify_log[:-200]
+        return ev
+
+    def _event(self, kind: str, sig: dict, also: list[dict] | None, seq: int) -> dict:
         inst = self.instruments.get(sig["symbol"], {})
         payout = inst.get("payout")
         lt = self.last_tick.get(sig["symbol"])
         active = sorted((f for f in sig["factors"] if abs(f["vote"]) >= 0.3), key=lambda f: -abs(f["vote"]) * f["weight"])
-        self.seq += 1
-        ev = {"seq": self.seq, "kind": kind, **self._aud(sig["strategy_id"]), "bot": bool((self.strategy_meta.get(sig["strategy_id"]) or {}).get("bot")), "t": time.time(), "id": sig["id"], "symbol": sig["symbol"],
+        ev = {"seq": seq, "kind": kind, **self._aud(sig["strategy_id"]), "bot": bool((self.strategy_meta.get(sig["strategy_id"]) or {}).get("bot")), "t": time.time(), "id": sig["id"], "symbol": sig["symbol"],
               "name": inst.get("name", sig["symbol"]), "market": inst.get("market", ""), "tf": sig["tf"],
               "direction": sig["direction"], "tier": sig["tier"], "strength": sig["strength"], "score": sig["score"],
               "agree": sig["agree"], "status": sig["status"], "entry": sig["entry"], "exit": sig["exit"],
@@ -402,9 +410,8 @@ class Engine:
               "factors": [{"name": f["name"], "vote": f["vote"], "note": f["note"]} for f in active[:5]],
               "strategy": self.names.get(sig["strategy_id"], "?"), "strategy_id": sig["strategy_id"], "also": also or [],
               "tier_stats": self._brief(self.stats(tier=sig["tier"], strategy_id=sig["strategy_id"])),
-              "pair_stats": self._brief(self.stats(sig["symbol"], sig["tf"], strategy_id=sig["strategy_id"]))}
-        self.notify_log.append(ev)
-        del self.notify_log[:-200]
+              "pair_stats": self._brief(self.stats(sig["symbol"], sig["tf"], strategy_id=sig["strategy_id"])),
+              "mode": sig.get("mode", "live"), "muted": self.is_muted(sig["strategy_id"])}
         return ev
 
     @staticmethod
@@ -757,6 +764,7 @@ class Engine:
             sig = self._record(d, res, sym, tf, row, rows)
             if sig and sig["direction"] != "SKIP":
                 issued.append(sig)
+        self._bot_feed(issued)
         self._alert(issued)
         if not syn:
             self._heads_up(defs, results, sym, tf, row, rows)
@@ -833,6 +841,22 @@ class Engine:
             except Exception as e:                          # a feature bug must never block a live signal
                 self._log("feature-error", f"{sym} tf={tf}: {e}")
         return sig
+
+    def _bot_feed(self, issued: list[dict]) -> None:
+        """The Tradzen Bot's own signal feed. Unlike the alerts users get, it carries EVERY signal of every strategy that was made available to the bot: paper ones too, muted ones too,
+        and no grouping (an alert shows only the strongest strategy of a pair and lists the others as 'also', which would hide the one a user picked). Each user's bot picks its own
+        strategy; the event says whether it is paper or muted so the bot can refuse those with real money. Kept apart from the alert log, so nothing here makes a sound or a card."""
+        for s in issued:
+            if not (self.strategy_meta.get(s["strategy_id"]) or {}).get("bot"):
+                continue
+            self.bot_seq += 1
+            self.bot_log.append(self._event("signal", s, [], self.bot_seq))
+        del self.bot_log[:-300]
+
+    def bot_events_since(self, after: int | None) -> list[dict]:
+        if after is None or after > self.bot_seq:                    # first contact, or the backend restarted: no replay
+            return []
+        return [e for e in self.bot_log if e["seq"] > after][-60:]
 
     def _alert(self, issued: list[dict]) -> None:
         """One alert per (pair, timeframe, direction): the strongest live, un-muted signal; the others are listed as 'also'."""

@@ -201,6 +201,35 @@ def _setup_route_checks():
     chart = ext.get("/api/bot/setup", headers=tok).json()["chart"]
     assert chart["tf"] == 300 and chart["symbol"] == "EURUSD_otc" and 3 <= chart["age"] < 30
 
+    # the bot's signal feed is reachable with the token, and nobody else's strategies are in it
+    main.engine._bot_feed([_sig(sid)])
+    feed = ext.get("/api/bot/signals?after=0", headers=tok).json()
+    assert [x["strategy_id"] for x in feed["events"]] == [sid] and feed["seq"] == 1 and "feed_age" in feed
+    assert tr.get("/api/bot/signals").status_code == 200 and ext.get("/api/bot/signals").status_code == 401
+
     # withdrawing it takes it off the list again
     assert adm.put(f"/api/strategies/{sid}/bot", json={"on": False}, headers=H).status_code == 200
     assert ext.get("/api/bot/setup", headers=tok).json()["strategies"] == []
+
+
+def _sig(sid, sym="EURUSD_otc", direction="CALL", mode="live", n=1):
+    return {"id": 1000 + n, "strategy_id": sid, "symbol": sym, "tf": 60, "direction": direction, "tier": "A", "strength": 0.7, "score": 0.7, "agree": 3, "status": "pending", "entry": 1.1,
+            "exit": None, "basis_t": 100, "target_t": 160, "sentiment": None, "factors": [{"name": "rsi", "vote": 1.0, "weight": 1.0, "note": "oversold"}], "mode": mode}
+
+
+def test_the_bot_feed_carries_every_signal_of_the_strategies_made_available_to_it():
+    from app.engine import Engine
+    e = Engine(":memory:", seed_builtins=True)
+    a, b, c = [s["id"] for s in e.repo.list()][:3]
+    e.set_strategy_bot(a, True); e.set_strategy_bot(b, True)
+    e._bot_feed([_sig(a, n=1), _sig(b, mode="paper", n=2), _sig(c, n=3)])            # same pair and side: an alert would show only one of them, and c is not available to the bot
+    got = e.bot_events_since(0)
+    assert [x["strategy_id"] for x in got] == [a, b], "both, not only the strongest; the unavailable one never"
+    assert all(x["bot"] is True and x["kind"] == "signal" and x["also"] == [] for x in got)
+    assert got[0]["mode"] == "live" and got[1]["mode"] == "paper", "a paper strategy reaches the bot, labelled as paper"
+    assert e.notify_log == [] and e.seq == 0, "nothing reaches the alert feed (no card, no sound)"
+    e._bot_feed([_sig(a, n=4)])
+    assert [x["seq"] for x in e.bot_events_since(2)] == [3] and e.bot_events_since(99) == [] and e.bot_events_since(None) == []
+    e.is_muted = lambda sid: sid == a                                                     # a muted strategy is still delivered, and says so
+    e._bot_feed([_sig(a, n=5)])
+    assert e.bot_events_since(3)[-1]["muted"] is True

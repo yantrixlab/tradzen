@@ -19,7 +19,7 @@
   const S = {
     cfg: C.normalizeConfig(null), ledger: [], decisions: [], ui: { x: 24, y: 150, min: false, tab: 'bot' },
     conn: { ok: null, err: '' }, skew: 0, armedUntil: 0, killed: null, bal: { live: null, demo: null },
-    status: { tone: 'idle', text: 'Loading…' }, current: null, awaiting: null, pending: null, busyExec: false, result: null, check: null, ctx: { guard: null, advice: null, chart: null },
+    status: { tone: 'idle', text: 'Loading…' }, current: null, awaiting: null, pending: null, busyExec: false, result: null, check: null, ctx: { guard: null, advice: null, chart: null }, feedAge: undefined,
     seen: new Set(), lastSeq: null, known: {}, knownAt: 0,
   };
   let page = PG.create(document, window, S.cfg.selectors);
@@ -53,6 +53,8 @@
     render(true);
   }
   const followed = () => acct().strategies.map((k) => (S.known[k] && S.known[k].name) || k + ' (not available)');
+  /** Is the server getting prices? Without prices it makes no signals at all, whatever the bot does. */
+  const feedText = () => (S.feedAge === undefined ? 'checking…' : S.feedAge === null ? '<b class="tone-bad">the server has not received any prices yet, so it cannot make signals</b>' : S.feedAge > 90 ? `<b class="tone-bad">no prices reached the server for ${Math.round(S.feedAge / 60)} min, so no new signals until the Sniffer sends prices</b>` : 'prices are reaching the server');
   const tfLabel = (s) => ({ 60: '1 min', 300: '5 min', 900: '15 min' })[s] || (s ? s + ' s' : '');
 
   // ------------------------------------------------------------------ decisions
@@ -235,6 +237,7 @@
     S.armedUntil = r.armedUntil || 0; S.killed = r.killed || null;
     if (typeof r.seq === 'number') S.lastSeq = r.seq;
     if (r.ctx) S.ctx = r.ctx;
+    if (r.feedAge !== undefined) S.feedAge = r.feedAge;
     for (const ev of r.events || []) { try { await handleSignal(ev); } catch (e) { /* one bad signal must not stop the loop */ } }
     render();
   }
@@ -316,7 +319,7 @@
   .side{font-weight:800;font-size:15px;letter-spacing:-.01em}.up{color:var(--up)}.dn{color:var(--dn)}
   label{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:4px 0}label span{color:#b3bccd;flex:1}
   input,select,textarea{background:rgba(0,0,0,.28);color:var(--tx);border:1px solid var(--line);border-radius:8px;padding:5px 8px;width:112px;font-size:12px;transition:border-color .2s,box-shadow .2s}
-  input:focus,select:focus,textarea:focus{outline:none;border-color:var(--acc);box-shadow:0 0 0 3px rgba(139,123,255,.2)}input[type=checkbox]{width:auto;accent-color:var(--acc)}textarea{width:100%}
+  input:focus,select:focus,textarea:focus{outline:none;border-color:var(--acc);box-shadow:0 0 0 3px rgba(139,123,255,.2)}input[type=checkbox],input[type=radio]{width:auto;accent-color:var(--acc)}textarea{width:100%}
   h4{margin:14px 0 5px;font-size:10.5px;font-weight:750;letter-spacing:.09em;color:var(--mut);text-transform:uppercase}.ok{color:var(--up)}.no{color:var(--dn)}
   .log div{border-top:1px solid var(--line);padding:8px 0}.log small{color:var(--mut);display:block;margin-top:1px}
   .banner{padding:9px 11px;border-radius:11px;margin-bottom:9px;font-weight:600;animation:tzb-swap .3s var(--ease)}
@@ -377,7 +380,7 @@
     h += `<div style="margin:6px 0 8px" class="${pa === kind ? 'ok' : 'no'}">${pa === kind ? `✓ This page is on the ${kind.toUpperCase()} account` : pa ? `✗ This page is on the ${pa.toUpperCase()} account` : '✗ Cannot tell which account this page is on'}${snap.balance !== null ? ` <span class="mut">· balance ${C.money(snap.balance)}</span>` : ''}</div>`;
     if (pa !== kind) { const u = page.otherAccountUrl(kind); if (u) h += `<button class="btn stop" style="margin-bottom:8px" data-a="goto" data-v="${esc(u)}">Open the ${kind.toUpperCase()} account page</button>`; }
     const st = S.status;
-    h += `<div class="card"><div class="big tone-${st.tone}">${esc(st.text)}</div>${S.cfg.enabled ? `<div class="mut" style="margin-top:4px">${a.mode === 'auto' ? 'Automatic' : 'Asks you for each trade'} · stake ${a.stakeKind === 'fixed' ? C.money(a.stake) : a.stakeKind === 'percent' ? a.stakePct + '%' : 'advice'} (cap ${C.money(a.maxStake)}) · proof: ${a.proof}</div>` : ''}<div class="mut" style="margin-top:4px">Strategies: ${a.strategies.length ? esc(followed().join(', ')) : '<b class="tone-ask">none ticked: the bot will not trade</b>'}</div><div class="mut" style="margin-top:2px">Chart timeframe: ${S.ctx.chart && S.ctx.chart.tf ? (a.followChart ? 'following ' : 'seen ') + tfLabel(S.ctx.chart.tf) : 'not known yet'}</div></div>`;
+    h += `<div class="card"><div class="big tone-${st.tone}">${esc(st.text)}</div>${S.cfg.enabled ? `<div class="mut" style="margin-top:4px">${a.mode === 'auto' ? 'Automatic' : 'Asks you for each trade'} · stake ${a.stakeKind === 'fixed' ? C.money(a.stake) : a.stakeKind === 'percent' ? a.stakePct + '%' : 'advice'} (cap ${C.money(a.maxStake)}) · proof: ${a.proof}</div>` : ''}<div class="mut" style="margin-top:4px">Strategy: ${a.strategies.length ? esc(followed().join(', ')) : '<b class="tone-ask">none picked: the bot will not trade</b>'}</div><div class="mut" style="margin-top:2px">Chart timeframe: ${S.ctx.chart && S.ctx.chart.tf ? (a.followChart ? 'following ' : 'seen ') + tfLabel(S.ctx.chart.tf) : 'not known yet (open the Tradzen Sniffer on this tab)'}</div><div class="mut" style="margin-top:2px">Signal feed: ${feedText()}</div></div>`;
     if (S.awaiting) {
       const left = Math.max(0, Math.ceil(S.awaiting.until - nowS())), p = S.awaiting.plan;
       h += `<button class="btn go" data-a="take">Take trade ${p.d.side} · ${C.money(p.stake)} · ${p.sec}s  (${left}s left)</button><button class="btn stop" style="margin:6px 0 8px" data-a="drop">Skip this one</button>`;
@@ -408,8 +411,9 @@
   function strategiesHtml(a) {
     const list = Object.entries(S.known).map(([id, v]) => ({ id, name: v.name, status: v.status, gone: false })).sort((x, y) => x.name.localeCompare(y.name));
     for (const k of a.strategies) if (!S.known[k]) list.push({ id: k, name: k, status: 'no longer available', gone: true });
-    let h = '<h4>Strategies</h4><div class="mut" style="margin-bottom:6px">The bot trades <b>only the strategies you tick</b>, and only those its owner made available to the bot (Strategies page in Tradzen, Bot switch). Nothing ticked = nothing is traded.</div>';
-    h += list.map((x) => `<label><span>${esc(x.name)} <small class="mut">${esc(x.status)}</small></span><input type="checkbox" data-st="${esc(x.id)}" ${a.strategies.includes(x.id) ? 'checked' : ''}></label>`).join('');
+    let h = '<h4>Strategies</h4><div class="mut" style="margin-bottom:6px">The bot follows <b>one strategy at a time: the one you pick</b>, and only if its owner made it available to the bot (Strategies page in Tradzen, Bot switch). The server sends the bot every signal of those strategies; all others are ignored. None = nothing is traded.</div>';
+    h += list.map((x) => `<label><span>${esc(x.name)} <small class="mut">${esc(x.status)}</small></span><input type="radio" name="st" data-st="${esc(x.id)}" ${a.strategies.includes(x.id) ? 'checked' : ''}></label>`).join('');
+    h += `<label><span>None <small class="mut">the bot trades nothing</small></span><input type="radio" name="st" data-st="" ${a.strategies.length ? '' : 'checked'}></label>`;
     if (!list.length) h += '<div class="banner warn">' + (S.listErr ? 'Could not read the list from Tradzen: ' + esc(S.listErr) : 'No strategy is available to the bot yet. Switch "Bot" on for a strategy on the Strategies page in Tradzen.') + '</div>';
     h += `<label><span>Follow my chart's timeframe <small class="mut">now: ${S.ctx.chart && S.ctx.chart.tf ? tfLabel(S.ctx.chart.tf) : 'unknown'}</small></span><input type="checkbox" data-k="followChart" ${a.followChart ? 'checked' : ''}></label>`;
     h += '<div class="mut">Only signals for the timeframe your own Quotex chart is on are traded, and it changes by itself when you change the chart.</div>';
@@ -487,7 +491,7 @@
     if (k) { const kind = S.cfg.account, raw = { ...S.cfg[kind] }; raw[k] = el.type === 'checkbox' ? el.checked : el.value; const was = S.cfg[kind]; S.cfg[kind] = C.normalizeAccount(raw, kind); if (kind === 'live' && S.cfg.enabled && JSON.stringify(was) !== JSON.stringify(S.cfg.live)) { S.cfg.enabled = false; setStatus('idle', 'Live settings changed: the bot stopped. Press Start to continue.'); } }
     else if (el.dataset.st !== undefined) {
       const kind = S.cfg.account, was = S.cfg[kind];
-      const list = (el.checked ? [...was.strategies, el.dataset.st] : was.strategies.filter((x) => x !== el.dataset.st));
+      const list = el.dataset.st && el.checked ? [el.dataset.st] : [];                  // one strategy at a time (radio): picking one replaces the other, 'none' clears it
       S.cfg[kind] = C.normalizeAccount({ ...was, strategies: list }, kind);
       if (kind === 'live' && S.cfg.enabled && JSON.stringify(was) !== JSON.stringify(S.cfg.live)) { S.cfg.enabled = false; setStatus('idle', 'Live settings changed: the bot stopped. Press Start to continue.'); }
     }

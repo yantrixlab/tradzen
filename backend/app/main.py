@@ -1087,6 +1087,16 @@ async def bot_report(body: BotReport, request: Request) -> dict:
     return _bot(request).report(body.trades, body.decisions, body.status)
 
 
+@app.get("/api/bot/signals")
+async def bot_signals(request: Request, after: int | None = None) -> dict:
+    """The signals the Tradzen Bot may act on: every signal of every strategy made available to the bot (paper and muted ones included, never grouped), limited to the strategies this user
+    receives. The bot itself then trades only the one strategy its user picked. feed_age = seconds since the server last got prices (None: never); a feed that stopped means no signals."""
+    u = _user(request)
+    lr = engine.ingest_stats["last_recv"]
+    events = [e for e in engine.bot_events_since(after) if routes_auth.event_visible(u, e, features.can, access)]
+    return {"seq": engine.bot_seq, "events": events, "now": time.time(), "feed_age": (time.time() - lr) if lr else None}
+
+
 @app.get("/api/bot/setup")
 async def bot_setup(request: Request, account: str = "demo", tz: int = 0) -> dict:
     """What the bot extension needs besides the signals, in one call its access token may make: the strategies available to it for this user, the timeframe of the chart open on the

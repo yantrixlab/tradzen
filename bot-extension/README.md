@@ -40,18 +40,20 @@ JSDOM_PATH=<same> node test_flow.js                                     # whole 
 ```
 (jsdom is only needed for the last two and is not a dependency of the project.)
 
-## Choosing strategies
-The bot trades a strategy only when **both** are true:
-1. **It is available to the bot.** On the Strategies page in the Tradzen admin each strategy has a **Bot** switch (its owner decides for an own strategy, staff for a shared one). Off by default: a strategy nobody switched on is never traded, whatever is ticked in the panel.
-2. **You ticked it.** In the panel: **Settings → Strategies** lists only the strategies available to the bot that you receive. Nothing ticked = **nothing is traded** (a new install trades nothing until you choose). The choice is kept separately for the demo and the live account, and changing it on live stops a running bot, like every other live setting.
+## Choosing the strategy
+The bot follows **one strategy at a time**, and only when both are true:
+1. **It is available to the bot.** On the Strategies page in the Tradzen admin each strategy has a **Bot** switch (its owner decides for an own strategy, staff for a shared one). Off by default.
+2. **You picked it.** In the panel: **Settings → Strategies** lists the strategies available to the bot that you receive, as a single choice (picking one replaces the other; **None** = the bot trades nothing, which is also how a new install starts). The choice is kept separately for the demo and the live account, and changing it on live stops a running bot, like every other live setting.
 
-A signal that fails either test is skipped and logged with the reason ("No strategy ticked", "Strategy not followed", "Strategy not made available to the bot"). The Bot page shows the record **per strategy** so you can compare them. The list refreshes by itself every 30 seconds, so a strategy withdrawn on the Strategies page leaves the panel too.
+**What the server sends.** The bot has its own signal feed (`/api/bot/signals`): every signal of every strategy that was made available to the bot, not grouped and not only the strongest, and including **paper** strategies (which send no alerts to users). The bot then ignores everything except the strategy you picked, and logs each skip with its reason. On the **real** account the bot refuses a paper strategy and a muted one (its recent signals are clearly below break-even); the demo account may use them.
+
+The Bot tab shows whether prices are reaching the server. With no prices the server makes no signals at all. The Bot page shows the record **per strategy** so you can compare them. The list refreshes by itself every 30 seconds.
 
 ## Timeframe follows your chart
 The server knows which timeframe your own Quotex chart is on (the Tradzen Sniffer reports it). With **Follow my chart's timeframe** on (the default, in Settings → Strategies) the bot only trades signals for that timeframe, and a fixed expiry uses it too. Change the chart from 1 to 5 minutes and the bot follows within seconds; a 1 minute signal is then skipped with the reason "Signal is for another chart timeframe". If the chart's timeframe is not known yet (the Sniffer is not running), nothing is filtered and the Bot tab says "not known yet". Needs the Sniffer extension open on the same Quotex tab.
 
 ## What the token can reach
-Your access token works only on the signal feed and the bot's own routes: `/api/events`, `/api/bot/setup` (strategies available to you, chart timeframe, guard and money-management advice) and `/api/bot/report`. It cannot read your strategies, trades or settings, or change anything but the bot's own report.
+Your access token works only on the signal feed and the bot's own routes: `/api/bot/signals`, `/api/bot/setup` (strategies available to you, chart timeframe, guard and money-management advice) and `/api/bot/report`. It cannot read your strategies, trades or settings, or change anything but the bot's own report.
 
 ## The Bot page in the Tradzen admin
 Every few seconds the bot reports to your Tradzen server (the same address and token as the signals): the trades it placed with the reason for each, the signals it looked at with why it took or skipped them, and its own state (running, account, stopped by the kill switch, balance). The admin's **Bot** page (My trading → Bot) shows it: status, record against break-even per account, result per day, skip reasons, and each trade and decision with its explanation. Nothing flows back: the page cannot start, stop or change the bot.

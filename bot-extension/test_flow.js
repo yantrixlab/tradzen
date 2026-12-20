@@ -79,12 +79,14 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
   await sleep(120); t.bot.S.killed = null; t.state.killed = null; t.bot.S.cfg.enabled = true; t.bot.S.busyExec = false; t.bot.S.awaiting = null; t.bot.S.pending = null;      // the unconfirmed trade of step 1 has stopped the bot by now: start clean
   await t.bot.loadStrategies(true); assert.deepStrictEqual(Object.keys(t.bot.S.known).sort(), ['7', '9']);
   t.bot.S.ui.tab = 'set'; t.bot.S.settingsDirty = true; t.bot.render(true);
-  assert.strictEqual(root1().querySelectorAll('[data-st]').length, 2, 'one tick box per available strategy'); assert(!root1().querySelector('[data-sall]'), 'there is no all strategies switch');
+  assert.strictEqual(root1().querySelectorAll('[data-st]').length, 3, 'one choice per available strategy, plus None'); assert(!root1().querySelector('[data-sall]'), 'there is no all strategies switch');
   assert.strictEqual([...root1().querySelectorAll('[data-st]')].find((b) => b.dataset.st === '7').checked, true);
   await tick('7', false); assert.strictEqual(JSON.stringify(t.mem.cfg.demo.strategies), '[]', 'saved');
   let buys = t.log.buy; await t.bot.handleSignal(signal({ id: 771 }));
   assert.strictEqual(t.log.buy, buys, 'nothing ticked: nothing traded'); assert.strictEqual(t.bot.S.decisions.at(-1).code, 'no-strategy');
   await tick('9', true); assert.strictEqual(JSON.stringify(t.mem.cfg.demo.strategies), '["9"]');
+  await tick('7', true); assert.strictEqual(JSON.stringify(t.mem.cfg.demo.strategies), '["7"]', 'one at a time: choosing 7 replaces 9'); await tick('9', true);
+  assert.strictEqual(root1().querySelector('[data-st=""]').type, 'radio'); await tick('', true); assert.strictEqual(JSON.stringify(t.mem.cfg.demo.strategies), '[]', 'None clears it'); await tick('9', true);
   await t.bot.handleSignal(signal({ id: 772 })); assert.strictEqual(t.log.buy, buys, 'a strategy that is not ticked is not traded'); assert.strictEqual(t.bot.S.decisions.at(-1).code, 'strategy'); assert.strictEqual(t.bot.S.decisions.at(-1).strategy, 'Zone reversal');
   await t.bot.handleSignal(signal({ id: 773, strategy_id: 9, strategy: 'Scalper', bot: false })); assert.strictEqual(t.bot.S.decisions.at(-1).code, 'strategy-not-bot', 'ticked but not made available to the bot by its owner');
   t.bot.S.busyExec = false; t.bot.S.pending = null;
@@ -93,7 +95,7 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
   // ---- 1d. the timeframe follows the chart the trader has open
   t.bot.S.ctx = { ...t.bot.S.ctx, chart: { tf: 300, age: 3 } }; await t.bot.handleSignal(signal({ id: 781, strategy_id: 9, strategy: 'Scalper', tf: 60 }));
   assert.strictEqual(t.bot.S.decisions.at(-1).code, 'timeframe'); assert(/5 minute/.test(t.bot.S.decisions.at(-1).why), t.bot.S.decisions.at(-1).why);
-  t.bot.S.ui.tab = 'set'; t.bot.render(true); await tick('7', false); const box = root1().querySelector('[data-k="followChart"]'); box.checked = false; box.dispatchEvent(new t.w.Event('change', { bubbles: true })); await sleep(20);
+  t.bot.S.ui.tab = 'set'; t.bot.render(true); const box = root1().querySelector('[data-k="followChart"]'); box.checked = false; box.dispatchEvent(new t.w.Event('change', { bubbles: true })); await sleep(20);
   assert.strictEqual(t.bot.S.cfg.demo.followChart, false); buys = t.log.buy; await t.bot.handleSignal(signal({ id: 782, strategy_id: 9, strategy: 'Scalper', tf: 60 })); assert.strictEqual(t.log.buy, buys + 1, 'following the chart is switched off: any timeframe trades');
   t.bot.S.ui.tab = 'bot';
 

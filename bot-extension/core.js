@@ -43,7 +43,7 @@
       mode: oneOf(r.mode, MODES, d.mode), stakeKind: oneOf(r.stakeKind, STAKE_KINDS, d.stakeKind),
       stake: num(r.stake, d.stake, 0.01, 100000), stakePct: num(r.stakePct, d.stakePct, 0.01, 100), maxStake: num(r.maxStake, d.maxStake, 0.01, 100000), maxStakePct: num(r.maxStakePct, d.maxStakePct, 0.01, 100),
       proof: oneOf(r.proof, PROOF, d.proof), minSample: num(r.minSample, d.minSample, 1, 100000), minPayout: num(r.minPayout, d.minPayout, 0, 100),
-      tiers: oneOf(r.tiers, ['A', 'AB'], d.tiers), otc: bool(r.otc, d.otc), live: bool(r.live, d.live), allow: text(r.allow, d.allow), block: text(r.block, d.block), strategies: keyList(r.strategies, d.strategies),
+      tiers: oneOf(r.tiers, ['A', 'AB'], d.tiers), otc: bool(r.otc, d.otc), live: bool(r.live, d.live), allow: text(r.allow, d.allow), block: text(r.block, d.block), strategies: keyList(r.strategies, d.strategies).slice(0, 1),
       maxTrades: Math.round(num(r.maxTrades, d.maxTrades, 0, 10000)), maxLosses: Math.round(num(r.maxLosses, d.maxLosses, 0, 1000)),
       dailyLoss: num(r.dailyLoss, d.dailyLoss, 0, 1e9), dailyTarget: num(r.dailyTarget, d.dailyTarget, 0, 1e9), cooldown: Math.round(num(r.cooldown, d.cooldown, 0, 86400)),
       maxLate: num(r.maxLate, d.maxLate, 1, 60), followGuard: bool(r.followGuard, d.followGuard), followChart: bool(r.followChart, d.followChart), expiry: oneOf(r.expiry, ['candle', 'fixed'], d.expiry), expirySec: Math.round(num(r.expirySec, d.expirySec, 5, 3600)),
@@ -169,9 +169,11 @@
     if (ev.expire_t && ev.expire_t - now < 5) return SKIP('expired', 'The candle this signal is about is already over.');
     if (ev.direction !== 'CALL' && ev.direction !== 'PUT') return SKIP('no-side', 'The signal says SKIP: no side to take.');
     if (ev.tier === 'B' && a.tiers === 'A') return SKIP('tier', 'A tier-B signal; this account is set to tier A only.');
-    if (!a.strategies.length) return SKIP('no-strategy', 'No strategy is ticked for this account, so the bot trades nothing. Tick the strategies it may follow under Settings > Strategies.');
+    if (!a.strategies.length) return SKIP('no-strategy', 'No strategy is chosen for this account, so the bot trades nothing. Pick the one it should follow under Settings > Strategies.');
     if (!a.strategies.includes(strategyKey(ev))) return SKIP('strategy', `This signal comes from "${ev.strategy || 'an unknown strategy'}", which is not one of the strategies this account follows.`);
     if (ev.bot !== true) return SKIP('strategy-not-bot', `"${ev.strategy || 'This strategy'}" has not been made available to the bot by its owner (Strategies page > Bot switch), so it is not traded.`);
+    if (kind === 'live' && ev.mode === 'paper') return SKIP('paper-live', `"${ev.strategy || 'This strategy'}" is a paper strategy (still being tested, not live), so the bot will not use it with real money. Use the demo account, or set it to live on the Strategies page once it has proven itself.`);
+    if (kind === 'live' && ev.muted === true) return SKIP('muted-live', `"${ev.strategy || 'This strategy'}" is muted: its last settled signals are clearly below break-even, so the bot will not use it with real money.`);
     if (a.followChart && chart && chart.tf && ev.tf && ev.tf !== chart.tf) return SKIP('timeframe', `This signal is for the ${tfName(ev.tf)} chart but your chart is on ${tfName(chart.tf)}. The bot follows the timeframe of your own chart.`);
     const market = ev.market === 'OTC' ? 'otc' : 'live';
     if (!a[market]) return SKIP('market', `${market === 'otc' ? 'OTC' : 'Real-market'} pairs are switched off for this account.`);

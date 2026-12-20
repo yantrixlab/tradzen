@@ -156,13 +156,16 @@ assert.deepStrictEqual(C.parseOrders('balance/update', { liveBalance: 5 }), []);
 // ---- choosing strategies: only what is ticked AND made available to the bot by its owner is traded
 {
   const withStrat = (list) => cfgOf('demo', { strategies: list });
-  assert.deepStrictEqual(C.normalizeAccount({ strategies: [3, '4', ' ', null, '4'] }, 'demo').strategies, ['3', '4'], 'ids are cleaned and de-duplicated');
+  assert.deepStrictEqual(C.normalizeAccount({ strategies: [3, '4', ' ', null, '4'] }, 'demo').strategies, ['3'], 'ids are cleaned, and only one strategy is followed at a time');
   assert.deepStrictEqual(C.normalizeAccount({ strategies: 'zone' }, 'demo').strategies, [], 'a wrong type falls back to none ticked');
   assert.deepStrictEqual(C.normalizeAccount(C.normalizeAccount({ strategies: ['9'] }, 'live'), 'live').strategies, ['9'], 'normalizing twice changes nothing');
   assert.strictEqual(C.strategyKey({ strategy_id: 7, strategy: 'Zone' }), '7'); assert.strictEqual(C.strategyKey({ strategy: 'Zone X' }), 'zonex');
   assert.deepStrictEqual(C.normalizeConfig(null).demo.strategies, []); assert.deepStrictEqual(C.normalizeConfig(null).live.strategies, [], 'a fresh install trades nothing until a strategy is ticked');
   let r = run({ ev: sig(), cfg: withStrat([]) });
-  assert.strictEqual(r.code, 'no-strategy', 'nothing ticked = nothing traded'); assert(/Tick the strategies/.test(r.why));
+  assert.strictEqual(r.code, 'no-strategy', 'nothing ticked = nothing traded'); assert(/Pick the one/.test(r.why));
+  r = run({ ev: sig({ mode: 'paper' }), cfg: cfgOf('live', {}, {}), page: { account: 'live', payout: 85, balance: 1000 }, armedUntil: NOW + 600 }); assert.strictEqual(r.code, 'paper-live', 'a paper strategy never trades real money'); assert(/paper strategy/.test(r.why));
+  assert.strictEqual(run({ ev: sig({ mode: 'paper' }) }).action, 'trade', 'but it may trade the demo account');
+  r = run({ ev: sig({ muted: true }), cfg: cfgOf('live', {}, {}), page: { account: 'live', payout: 85, balance: 1000 }, armedUntil: NOW + 600 }); assert.strictEqual(r.code, 'muted-live'); assert.strictEqual(run({ ev: sig({ muted: true }) }).action, 'trade');
   assert.strictEqual(run({ ev: sig(), cfg: withStrat(['7', '8']) }).action, 'trade');
   r = run({ ev: sig({ strategy_id: 9, strategy: 'Scalper' }), cfg: withStrat(['7']) });
   assert.strictEqual(r.code, 'strategy'); assert(/Scalper/.test(r.why), r.why);
