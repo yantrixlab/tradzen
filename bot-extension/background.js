@@ -14,21 +14,21 @@ async function conn() {
   return { url: (c.backendUrl || DEFAULT_BACKEND).replace(/\/$/, ''), token: c.token || '' };
 }
 
-async function api(path, c) {
+async function api(path, c, opt = {}) {
   const headers = { 'X-Requested-With': 'qxs-bot' };
   if (c.token) headers.Authorization = 'Bearer ' + c.token;
-  const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 6000), t0 = Date.now();
+  const ctl = new AbortController(), limit = opt.timeout || 6000, timer = setTimeout(() => ctl.abort(), limit), t0 = Date.now();
   try {
     const r = await fetch(c.url + path, { headers, signal: ctl.signal, cache: 'no-store' });
     if (!r.ok) throw new Error(r.status === 401 ? 'HTTP 401: the access token is missing, wrong or revoked' : r.status === 403 ? 'HTTP 403: this token may not read signals' : 'HTTP ' + r.status);
     const d = r.headers.get('Date');
-    if (d) {                                       // the server's clock against this computer's, at the middle of the round trip (1 s resolution is enough for a 6-8 s entry window)
+    if (d && !opt.held) {                          // (a held long poll says nothing about the clock: its round trip is the wait) the server's clock against this computer's, at the middle of the round trip (1 s resolution is enough for a 6-8 s entry window)
       const s = Date.parse(d) / 1000 - (t0 + Date.now()) / 2000;
       skew = skewKnown ? skew * 0.7 + s * 0.3 : s; skewKnown = true;
     }
     return await r.json();
   } catch (e) {
-    throw new Error(ctl.signal.aborted ? 'timeout after 6 s' : String((e && e.message) || e));
+    throw new Error(ctl.signal.aborted ? 'timeout after ' + Math.round(limit / 1000) + ' s' : String((e && e.message) || e));
   } finally { clearTimeout(timer); }
 }
 
@@ -64,7 +64,10 @@ async function poll(m) {
   lastStatusCheck = now;
   const c = await conn();
   try {
-    const j = await api('/api/bot/signals' + (m.after != null ? '?after=' + encodeURIComponent(m.after) : ''), c);
+    // while the bot runs the server holds this request until a new signal exists (up to 15 s): the signal reaches the bot the moment it is made, not at the next poll
+    const hold = !!m.enabled && m.after != null && !!m.hold;
+    const j = await api('/api/bot/signals' + (m.after != null ? '?after=' + encodeURIComponent(m.after) + (hold ? '&wait=15' : '') : ''), c, hold ? { timeout: 22000, held: true } : {});
+    if (hold && typeof j.now === 'number') { const s1 = j.now - Date.now() / 1000; skew = skewKnown ? skew * 0.7 + s1 * 0.3 : s1; skewKnown = true; }      // the server's own time at the moment it answered
     lastOk = true; lastErr = ''; out.ok = true; out.err = ''; out.skew = skew;
     if (typeof j.seq === 'number') out.seq = j.seq;
     out.feedAge = typeof j.feed_age === 'number' ? j.feed_age : null;

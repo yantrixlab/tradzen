@@ -216,6 +216,14 @@ def _setup_route_checks():
     assert [x["strategy_id"] for x in feed["events"]] == [sid] and feed["seq"] == 1 and "feed_age" in feed
     assert ext.get("/api/bot/setup", headers=tok).json()["activity"][str(sid)]["n"] == 1, "what the server made lately, per strategy"
     assert tr.get("/api/bot/signals").status_code == 200 and ext.get("/api/bot/signals").status_code == 401
+    # long poll: a signal that already exists is answered at once; an empty feed is held for `wait`; a new signal ends the wait early
+    import threading
+    import time as _t
+    t0 = _t.time(); got = ext.get("/api/bot/signals?after=0&wait=5", headers=tok).json(); assert _t.time() - t0 < 1.0 and len(got["events"]) == 1, "already there: no waiting"
+    t0 = _t.time(); got = ext.get(f"/api/bot/signals?after={feed['seq']}&wait=0.6", headers=tok).json(); assert 0.5 <= _t.time() - t0 < 2.0 and got["events"] == [], "nothing new: held for about wait"
+    threading.Timer(0.3, lambda: main.engine._bot_feed([_sig(sid)])).start()
+    t0 = _t.time(); got = ext.get(f"/api/bot/signals?after={feed['seq']}&wait=10", headers=tok).json(); dt = _t.time() - t0
+    assert 0.2 <= dt < 2.0 and len(got["events"]) == 1 and got["seq"] == feed["seq"] + 1, ("a new signal ends the wait at once", dt)
 
     # withdrawing it takes it off the list again
     assert adm.put(f"/api/strategies/{sid}/bot", json={"on": False}, headers=H).status_code == 200

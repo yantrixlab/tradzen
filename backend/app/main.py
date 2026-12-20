@@ -1088,10 +1088,15 @@ async def bot_report(body: BotReport, request: Request) -> dict:
 
 
 @app.get("/api/bot/signals")
-async def bot_signals(request: Request, after: int | None = None) -> dict:
+async def bot_signals(request: Request, after: int | None = None, wait: float = 0.0) -> dict:
     """The signals the Tradzen Bot may act on: every signal of every strategy made available to the bot (paper and muted ones included, never grouped), limited to the strategies this user
-    receives. The bot itself then trades only the one strategy its user picked. feed_age = seconds since the server last got prices (None: never); a feed that stopped means no signals."""
+    receives. The bot itself then trades only the one strategy its user picked. feed_age = seconds since the server last got prices (None: never); a feed that stopped means no signals.
+    wait (seconds, at most 20): answer as soon as a signal newer than `after` exists instead of at once, so the bot is told in milliseconds, not at its next poll."""
     u = _user(request)
+    if after is not None and wait > 0 and after <= engine.bot_seq:       # long poll: hold the request until a new bot signal exists (or `wait` s pass), so the bot gets it the moment it is made
+        end = time.time() + min(float(wait), 20.0)
+        while engine.bot_seq <= after and time.time() < end:
+            await asyncio.sleep(0.05)
     lr = engine.ingest_stats["last_recv"]
     events = [e for e in engine.bot_events_since(after) if routes_auth.event_visible(u, e, features.can, access)]
     return {"seq": engine.bot_seq, "events": events, "now": time.time(), "feed_age": (time.time() - lr) if lr else None}

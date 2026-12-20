@@ -178,6 +178,17 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
   t = await start({ cfg: { account: 'live' }, pageOpts: { path: '/en/trade', label: 'LIVE ACCOUNT' } }); t.w.confirm = () => true;
   assert.strictEqual(await t.bot.testTap('CALL'), false); assert.strictEqual(t.log.buy, 0, 'never on the real account'); assert(/DEMO account only/.test(t.bot.S.status.text), t.bot.S.status.text);
 
+  // ---- 6c. the look: a toast when a trade is placed (and it goes away by itself), the scan beam while scanning, the ring, the signal's delay
+  t = await start(); await t.bot.setEnabled(true); t.bot.S.ui.tab = 'bot'; t.bot.render(true);
+  { const r = t.w.document.getElementById('tzb-host').shadowRoot;
+    assert(r.getElementById('scan').classList.contains('on'), 'the scan beam runs while the bot is scanning'); assert(r.getElementById('w').classList.contains('scanning'));
+    const ring = r.querySelector('[data-live="ring"]'); assert(ring, 'a circular progress ring'); t.bot.paintLive(); assert(/^\d/.test(ring.style.strokeDashoffset), 'the ring is set: ' + ring.style.strokeDashoffset);
+    const before = t.bot.S.rx.n; await t.bot.handleSignal(signal({ id: 901, t: NOW() - 0.5 })); assert.strictEqual(t.bot.S.rx.n, before + 1); assert(t.bot.S.rx.lag >= 0.4 && t.bot.S.rx.lag < 5, 'how long the signal took to reach the bot: ' + t.bot.S.rx.lag);
+    assert.strictEqual(t.log.buy, 1, 'the trade was placed');
+    const toastEl = r.querySelector('.toast'); assert(toastEl && /Call placed on Quotex demo/.test(toastEl.textContent) && /ends in \d+ sec/.test(toastEl.textContent), toastEl && toastEl.textContent);
+    await sleep(5600); assert(!r.querySelector('.toast'), 'the toast dismisses itself');
+    t.bot.setEnabled(false); t.bot.render(true); assert(!r.getElementById('scan').classList.contains('on'), 'no beam when stopped'); }
+
   // ---- 7. account safety on the real-money side
   t = await start({ cfg: { account: 'live' } });          // page is on DEMO, bot on LIVE
   await t.bot.setEnabled(true); assert.strictEqual(t.bot.S.cfg.enabled, false, 'cannot start on the wrong account page');

@@ -90,7 +90,7 @@
 
   async function handleSignal(ev) {
     if (!ev || ev.kind !== 'signal' || S.seen.has(String(ev.id))) return;
-    S.rx.n++; S.rx.last = nowS(); if (acct().strategies.includes(C.strategyKey(ev))) S.rx.mine++;
+    S.rx.n++; S.rx.last = nowS(); S.rx.lag = Math.max(0, nowS() - (ev.t || nowS())); if (acct().strategies.includes(C.strategyKey(ev))) S.rx.mine++;
     learn(ev);
     const snap = snapshot();
     if (S.busyExec || S.awaiting) { S.seen.add(String(ev.id)); logDecision(ev, { action: 'skip', code: 'busy', why: 'Still working on the previous signal.' }); return; }
@@ -173,6 +173,7 @@
     S.ledger.push(entry); saveLedger();
     S.pending = { entry, at: Date.now() };
     page.press(btn);
+    placedToast(side, plan.stake, plan.sec, S.cfg.account);
     logDecision(ev, plan.d, { note: `pressed ${side === 'CALL' ? 'Buy' : 'Sell'} at ${plan.stake}` });
     voice.sayKind('trade', { side, explain: plan.d.explain, stake: plan.stake, sec: plan.sec });
     setStatus('work', `${side} ${ev.name} placed: waiting for the broker to confirm…`);
@@ -217,6 +218,7 @@
                       why: 'You pressed "Test the buttons".', expireAt: nowS() + (tm.sec || sec), confirmed: false, test: true };
       S.ledger.push(entry); saveLedger(); S.pending = { entry, at: Date.now() };
       page.press(btn);
+      placedToast(side, stake, tm.sec || sec, 'demo');
       setStatus('work', `Test tap: pressed ${label} on ${s.pair}. Waiting for Quotex to confirm…`);
       setTimeout(() => {
         if (S.pending && S.pending.entry === entry && !entry.confirmed) {
@@ -254,6 +256,7 @@
           e.status = o.status; e.net = o.net; e.closedAt = nowS(); saveLedger();
           S.result = { ...e, until: Date.now() + 12000 };
           fx(o.status === 'win' ? 'win' : o.status === 'loss' ? 'bad' : '');
+          toast(o.status === 'win' ? 'up' : o.status === 'loss' ? 'loss' : 'draw', o.status === 'win' ? 'Win ' + (o.net >= 0 ? '+' : '') + C.money(o.net || 0) : o.status === 'loss' ? 'Loss ' + C.money(o.net || 0) : 'Draw: stake returned', e.name || '', 4200);
           voice.sayKind('result', { status: o.status, net: o.net, name: e.name });
           setStatus(o.status === 'win' ? 'win' : o.status === 'loss' ? 'bad' : 'idle', `${o.status.toUpperCase()} ${o.net >= 0 ? '+' : ''}${C.money(o.net || 0)} on ${e.name}`);
         }
@@ -299,7 +302,7 @@
 
   // ------------------------------------------------------------------ the loop
   async function poll() {
-    const r = await send({ t: 'poll', enabled: S.cfg.enabled, account: S.cfg.account, wantAdvice: acct().stakeKind === 'advice', wantGuard: acct().followGuard, after: S.lastSeq });
+    const r = await send({ t: 'poll', enabled: S.cfg.enabled, account: S.cfg.account, wantAdvice: acct().stakeKind === 'advice', wantGuard: acct().followGuard, after: S.lastSeq, hold: true });
     if (!r) return;
     S.conn = { ok: r.ok, err: r.err || '' };
     if (typeof r.skew === 'number') S.skew = r.skew;
@@ -442,6 +445,28 @@
   .fr{display:grid;grid-template-columns:minmax(0,1fr) 124px;align-items:center;gap:8px;padding:5px 0;border-top:1px solid var(--line)}.fr:first-child{border-top:0}
   .fr>span{color:#c3cbda;font-size:11.5px;font-weight:600;line-height:1.25}.fr>span small{display:block;color:var(--mut);font-weight:500;font-size:10px}
   .fr select,.fr input:not([type=checkbox]){width:100%}.fr input[type=checkbox]{justify-self:end}
+  .bd{width:50px;height:50px;border:0;background:none;place-content:unset}.bd.up,.bd.dn{background:none}
+  .bd svg{position:absolute;inset:0;width:100%;height:100%;transform:rotate(-90deg)}.bd .tr{fill:none;stroke:rgba(255,255,255,.09);stroke-width:3}
+  .bd .pg{fill:none;stroke:var(--acc);stroke-width:3;stroke-linecap:round;stroke-dasharray:131.95;stroke-dashoffset:131.95;transition:stroke-dashoffset 1s linear,stroke .4s}
+  .bd.up .pg{stroke:var(--up)}.bd.dn .pg{stroke:var(--dn)}.bd.scan .pg{stroke:var(--am)}.bd.scan::after{display:none}
+  .bd .bt{position:absolute;inset:0;display:grid;place-content:center;text-align:center}.bd .bt b{font-size:15px;font-weight:800;letter-spacing:-.02em;color:#e8ebf2;font-variant-numeric:tabular-nums}.bd.up .bt b{color:var(--up)}.bd.dn .bt b{color:var(--dn)}
+  .bd .bt small{margin-top:0}.bd.pop{animation:tzb-pop .7s var(--ease)}.pn.fresh{animation:tzb-swap .45s var(--ease)}
+  @keyframes tzb-pop{0%{transform:scale(.82);opacity:.3}60%{transform:scale(1.08);opacity:1}100%{transform:none}}
+  .w.scanning:not(.live){border-color:rgba(245,166,35,.5);animation:tzb-amber 3s ease-in-out infinite}
+  @keyframes tzb-amber{0%,100%{box-shadow:0 14px 44px rgba(0,0,0,.6),0 0 0 0 rgba(245,166,35,0)}50%{box-shadow:0 14px 44px rgba(0,0,0,.6),0 0 22px 1px rgba(245,166,35,.22)}}
+  .scan{position:fixed;left:76px;right:340px;top:118px;bottom:40px;z-index:2146999990;pointer-events:none;overflow:hidden;opacity:0;transition:opacity .6s}.scan.on{opacity:1}
+  .scan i{position:absolute;left:0;right:0;top:0;height:2px;background:linear-gradient(90deg,transparent,rgba(245,166,35,.9) 30%,rgba(255,214,140,1) 50%,rgba(245,166,35,.9) 70%,transparent);box-shadow:0 0 14px 2px rgba(245,166,35,.55),0 0 40px 8px rgba(245,166,35,.18);animation:tzb-scan 4.2s cubic-bezier(.45,.05,.55,.95) infinite alternate}
+  @keyframes tzb-scan{from{top:0}to{top:calc(100% - 2px)}}
+  .toasts{position:fixed;left:50%;top:84px;transform:translateX(-50%);z-index:2147483600;pointer-events:none;display:flex;flex-direction:column;align-items:center;gap:8px}
+  .toast{display:flex;align-items:center;gap:12px;padding:10px 20px 10px 10px;min-width:260px;border-radius:999px;color:#fff;background:linear-gradient(180deg,rgba(26,31,43,.97),rgba(12,15,22,.98));border:1px solid rgba(255,255,255,.12);box-shadow:0 14px 40px rgba(0,0,0,.55),0 0 0 1px rgba(0,0,0,.4);animation:tzb-in .5s var(--ease) both}
+  .toast.out{animation:tzb-out .45s ease-in both}
+  .toast .ti{flex:none;display:grid;place-items:center;width:34px;height:34px;border-radius:50%;font-size:17px;font-weight:800;background:var(--up);color:#06231a;box-shadow:0 0 0 0 rgba(46,204,143,.5);animation:tzb-ripple 1.6s ease-out .3s 2}
+  .toast.dn .ti{background:var(--dn);color:#2b0a0c;box-shadow:0 0 0 0 rgba(255,92,100,.5)}.toast.draw .ti{background:#8a94a8;color:#10131a}
+  .toast b{white-space:nowrap;display:block;font-size:14px;font-weight:750;letter-spacing:-.01em}.toast small{display:block;margin-top:1px;font-size:11.5px;color:#9aa4b8}
+  @keyframes tzb-in{from{opacity:0;transform:translateY(-18px) scale(.94)}to{opacity:1;transform:none}}
+  @keyframes tzb-out{to{opacity:0;transform:translateY(-12px) scale(.96)}}
+  @keyframes tzb-ripple{0%{box-shadow:0 0 0 0 rgba(46,204,143,.55)}100%{box-shadow:0 0 0 14px rgba(46,204,143,0)}}
+  .toast.dn .ti{animation-name:tzb-rippled}@keyframes tzb-rippled{0%{box-shadow:0 0 0 0 rgba(255,92,100,.55)}100%{box-shadow:0 0 0 14px rgba(255,92,100,0)}}
   @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.001s!important;animation-iteration-count:1!important;transition-duration:.001s!important}}
   `;
 
@@ -452,7 +477,7 @@
     host = document.createElement('div'); host.id = 'tzb-host';
     root = host.attachShadow({ mode: 'open' });
     const tabsHtml = TABS.map(([id, t]) => `<button class="tab" data-a="tab" data-v="${id}">${t}</button>`).join('');
-    root.innerHTML = `<style>${CSS}</style><div class="w" id="w"><div class="h" id="h"><span class="logo">⚡</span><b>Tradzen Bot</b><span class="chip" id="chip"></span><span class="dot" id="dot"></span><span class="sp"></span><span class="mini" data-live="mini" title="Time left in the current candle"></span><button class="ib" id="min" title="Minimise" aria-label="Minimise">▾</button></div><div class="fold"><div class="inner"><div class="tabs" id="tabs">${tabsHtml}<i class="ind" id="ind"></i></div><div id="c"></div></div></div><div class="fx" id="fx"></div></div>`;
+    root.innerHTML = `<style>${CSS}</style><div class="w" id="w"><div class="h" id="h"><span class="logo">⚡</span><b>Tradzen Bot</b><span class="chip" id="chip"></span><span class="dot" id="dot"></span><span class="sp"></span><span class="mini" data-live="mini" title="Time left in the current candle"></span><button class="ib" id="min" title="Minimise" aria-label="Minimise">▾</button></div><div class="fold"><div class="inner"><div class="tabs" id="tabs">${tabsHtml}<i class="ind" id="ind"></i></div><div id="c"></div></div></div><div class="fx" id="fx"></div></div><div class="scan" id="scan"><i></i></div><div class="toasts" id="toasts"></div>`;
     document.documentElement.appendChild(host);
     const w = root.getElementById('w'), h = root.getElementById('h');
     try { w.animate([{ opacity: 0, transform: 'translateY(12px) scale(.97)' }, { opacity: 1, transform: 'none' }], { duration: 450, easing: 'cubic-bezier(.2,.8,.2,1)' }); } catch (_) { /* no animation support: it just appears */ }
@@ -532,7 +557,7 @@
     const strat = a.strategies.length ? esc(followed().join(', ')) : '<b class="tone-ask">none picked: the bot will not trade</b>';
     return `<details class="dg" data-d="diag" ${isOpen('diag', false) ? 'open' : ''}><summary><span class="pill ${dot}"></span> Diagnostics</summary><div class="diag card">
       <div>Strategy: ${strat}</div><div>Chart timeframe: ${chartTxt}</div><div>Signal feed: ${feedText()}</div><div>${serverSaw() || 'Server: no strategy picked'}</div>
-      <div>Reached the bot: ${S.rx.n} signal${S.rx.n === 1 ? '' : 's'}${S.rx.n ? ' (last ' + agoSpan(S.rx.last) + '), of your strategy: ' + S.rx.mine : ''}</div></div></details>`;
+      <div>Reached the bot: ${S.rx.n} signal${S.rx.n === 1 ? '' : 's'}${S.rx.n ? ' (last ' + agoSpan(S.rx.last) + (typeof S.rx.lag === 'number' ? ', ' + S.rx.lag.toFixed(1) + ' s after the server made it' : '') + '), of your strategy: ' + S.rx.mine : ''}</div></div></details>`;
   }
 
   /** what the bot is doing, in one or two words */
@@ -559,8 +584,8 @@
     const cur = S.current && nowS() - (S.current.at || 0) < 90 ? S.current : null, curUp = cur && ((cur.d.explain || cur.ev).side || cur.ev.side) === 'CALL';
     const state = stateOf(), len = a.expiry === 'candle' ? 'to candle end' : a.expirySec + ' s', stake = a.stakeKind === 'fixed' ? C.money(a.stake) : a.stakeKind === 'percent' ? a.stakePct + '%' : 'advice';
     const pay = snap.payout >= 1 && snap.payout <= 100 ? Math.round(snap.payout) : null, lowPay = pay !== null && pay < a.minPayout;
-    h += `<div class="card pc stg" style="--i:1"><div class="bd ${cur ? (curUp ? 'up' : 'dn') : state[1] === 'scan' ? 'scan' : ''}">${cur ? (curUp ? '▲' : '▼') : '–'}<small>${cur ? 'signal' : 'setup'}</small></div>
-      <div class="pi"><div class="pn" title="The pair open on this page">${snap.pair ? esc(snap.pair) : '<span class="mut">No pair detected</span>'}</div>
+    h += `<div class="card pc stg" style="--i:1"><div class="bd ${cur ? (curUp ? 'up' : 'dn') : state[1] === 'scan' ? 'scan' : ''}"><svg viewBox="0 0 50 50" aria-hidden="true"><circle class="tr" cx="25" cy="25" r="21"/><circle class="pg" cx="25" cy="25" r="21" data-live="ring" data-mode="${cur ? 'sig' : 'candle'}" data-v="${cur ? Math.round(+cur.ev.strength || 0) : 0}"/></svg><div class="bt"><b>${cur ? Math.round(+cur.ev.strength || 0) : '–'}</b><small>${cur ? (curUp ? 'call' : 'put') : 'setup'}</small></div></div>
+      <div class="pi"><div class="pn ${S.pairFresh ? 'fresh' : ''}" title="The pair open on this page">${snap.pair ? esc(snap.pair) : '<span class="mut">No pair detected</span>'}</div>
       <div class="chips"><span class="cp">⏱ ${len}</span><span class="cp">${stake}</span><span class="cp ${lowPay ? 'warnc' : ''}" title="${lowPay ? 'Below your lowest payout: signals on this pair are skipped' : 'Payout'}">${pay ? '+' + pay + '%' : 'payout –'}</span><span class="cp">${a.mode === 'auto' ? 'Auto' : 'Ask me'}</span>${snap.balance !== null ? `<span class="cp mut" title="Balance on this page">${C.money(snap.balance)}</span>` : ''}</div></div></div>`;
     h += `<div class="state ${state[1]} stg" style="--i:2"><b>${state[0]}</b><small>${esc(S.status.text)}</small></div>`;
     h += pickerHtml(a);
@@ -628,6 +653,18 @@
     return h;
   }
 
+  /** A pill that slides in at the top of the page ("Call placed on Quotex demo"), replaces any earlier one and dismisses itself. */
+  function toast(kind, title, sub, ms = 4800) {
+    if (!root) return;
+    const box = root.getElementById('toasts'); if (!box) return;
+    box.querySelectorAll('.toast').forEach((t) => { t.classList.add('out'); setTimeout(() => t.remove(), 450); });
+    const el = document.createElement('div'); el.className = 'toast ' + (kind === 'dn' || kind === 'loss' ? 'dn' : kind === 'draw' ? 'draw' : '');
+    el.innerHTML = `<span class="ti">${kind === 'dn' ? '↓' : kind === 'draw' ? '=' : '↑'}</span><span><b>${esc(title)}</b><small>${esc(sub)}</small></span>`;
+    box.appendChild(el);
+    setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 450); }, ms);
+  }
+  const placedToast = (side, stake, sec, account) => toast(side === 'CALL' ? 'up' : 'dn', `${side === 'CALL' ? 'Call' : 'Put'} placed on Quotex ${account === 'live' ? 'REAL' : 'demo'}`, `${C.money(stake)}, ends in ${sec} sec`);
+
   /** A short flash on the panel for a result (win: green ripple, loss: a small shake). Web Animations, so it never restarts the panel's own CSS animations. */
   function fx(kind) {
     if (!root || S.ui.min) return;
@@ -644,6 +681,13 @@
     if (pct < prev - 1) { el.style.transition = 'none'; el.style.width = pct + '%'; void el.offsetWidth; el.style.transition = ''; } else el.style.width = pct + '%';
     el.dataset.p = pct; el.classList.toggle('hot', !!hot);
   }
+  /** The circular progress: a fresh element (the panel was redrawn) starts from where the old one was, then moves, so it never jumps; a new pair starts it from empty. */
+  function setRing(el, pct) {
+    const C = 131.95, off = C * (1 - Math.max(0, Math.min(100, pct)) / 100);
+    if (!el.dataset.init) { el.style.transition = 'none'; el.style.strokeDashoffset = String(typeof S.ringOff === 'number' ? S.ringOff : C); void el.getBoundingClientRect(); el.style.transition = ''; el.dataset.init = '1'; }
+    if (Math.abs(off - (S.ringOff === undefined ? -1 : S.ringOff)) > 0.01 || !el.style.strokeDashoffset) el.style.strokeDashoffset = String(off);
+    S.ringOff = off;
+  }
   /** Everything that counts with the clock is painted here, once a second, without redrawing the panel (so an open drop-down or a field you are typing in is left alone). */
   function paintLive() {
     if (!root) return;
@@ -653,18 +697,21 @@
       if (k === 'cleft' || k === 'mini') el.textContent = mmss(rem);
       else if (k === 'cfill') setFill(el, (into / tf) * 100, rem <= 5);
       else if (k === 'left') el.textContent = mmss(+el.dataset.t1 - n);
+      else if (k === 'ring') setRing(el, el.dataset.mode === 'sig' ? +el.dataset.v : (into / tf) * 100);
       else if (k === 'fill') setFill(el, ((n - +el.dataset.t0) / Math.max(1, +el.dataset.t1 - +el.dataset.t0)) * 100);
     });
     root.querySelectorAll('[data-ago]').forEach((el) => { el.textContent = +el.dataset.ago ? ago(+el.dataset.ago) : ''; });
     root.querySelectorAll('[data-cd]').forEach((el) => { el.textContent = Math.max(0, Math.ceil(+el.dataset.cd - n)); });
   }
 
-  let lastTab = null, lastHtml = '';
+  let lastTab = null, lastHtml = '', lastPair = null;
   function render(force) {
     if (!host) mount();
     const w = root.getElementById('w'), chip = root.getElementById('chip'), live = S.cfg.account === 'live';
     w.classList.toggle('live', live);
     w.classList.toggle('min', !!S.ui.min);
+    const scanning = stateOf()[1] === 'scan'; w.classList.toggle('scanning', scanning); root.getElementById('scan').classList.toggle('on', scanning);
+    { const pr = snapshot(false).pair || null; if (lastPair !== null && pr !== lastPair) { S.ringOff = 131.95; S.pairFresh = true; S.pairPop = true; setTimeout(() => { S.pairFresh = false; }, 700); } lastPair = pr; }
     chip.className = 'chip ' + (live ? 'livec' : 'demo'); chip.textContent = live ? 'REAL' : 'DEMO';
     root.getElementById('dot').className = 'dot ' + (S.killed ? 'bad' : S.cfg.enabled ? (live ? 'live' : 'run') : 'idle');
     root.getElementById('min').textContent = '▾';
@@ -680,6 +727,7 @@
     lastHtml = html; bodyEl.innerHTML = html;
     if (swap) { bodyEl.classList.remove('swap'); void bodyEl.offsetWidth; bodyEl.classList.add('swap'); setTimeout(() => bodyEl.classList.remove('swap'), 900); }
     S.settingsDirty = false; lastTab = tab;
+    if (S.pairPop) { S.pairPop = false; const bd = bodyEl.querySelector('.bd'); if (bd) { bd.classList.remove('pop'); void bd.offsetWidth; bd.classList.add('pop'); } }
     paintLive();
   }
 
@@ -734,10 +782,10 @@
     setStatus('idle', 'Stopped. Choose the account, check the page, then press Start.');
     try { chrome.storage.onChanged.addListener((ch, area) => { if (area === 'local' && ch.cfg && !S.busyExec) { const nv = C.normalizeConfig(ch.cfg.newValue); if (JSON.stringify(nv) !== JSON.stringify(S.cfg)) { S.cfg = nv; page = PG.create(document, window, S.cfg.selectors); S.settingsDirty = true; render(true); } } }); } catch (_) { /* ignore */ }
     loadStrategies(true).catch(() => {});
-    setInterval(() => { poll().catch(() => {}); }, 1500);
+    (async () => { for (;;) { const t0 = Date.now(); try { await poll(); } catch (_) { /* keep going */ } await new Promise((r) => setTimeout(r, S.cfg.enabled ? Math.max(40, 400 - (Date.now() - t0)) : 1500)); } })();      // one poll after another: while the bot runs the server holds each one until a signal exists
     setInterval(tick, 1000);
     setInterval(() => { report().catch(() => {}); }, 4000);
-    window.__tzb = { testTap, paintLive, voice, S, decideNow, handleSignal, onHook, poll, tick, report, render, loadStrategies, kill, setEnabled, chooseAccount, fire, prepare };      // for the tests and for debugging in the console
+    window.__tzb = { toast, testTap, paintLive, voice, S, decideNow, handleSignal, onHook, poll, tick, report, render, loadStrategies, kill, setEnabled, chooseAccount, fire, prepare };      // for the tests and for debugging in the console
     render(true);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
