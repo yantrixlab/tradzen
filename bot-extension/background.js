@@ -43,19 +43,17 @@ async function report(m) {
   } catch (e) { return { ok: false, err: ctl.signal.aborted ? 'timeout' : String((e && e.message) || e) }; } finally { clearTimeout(timer); }
 }
 
-/** The strategies this account can follow: its own and the published ones it receives. Either list failing just leaves the other. */
-async function strategies() {
-  const c = await conn(), out = new Map();
-  for (const [path, source] of [['/api/strategies', 'own'], ['/api/library', 'library']]) {
-    try {
-      const j = await api(path, c);
-      for (const s of Array.isArray(j) ? j : []) {
-        if (!s || s.id === undefined || s.id === null || (source === 'library' && s.receiving === false)) continue;
-        if (!out.has(String(s.id))) out.set(String(s.id), { id: String(s.id), name: String(s.name || s.key || s.id).slice(0, 80), status: String(s.status || ''), source });
-      }
-    } catch (_) { /* the other list may still work */ }
-  }
-  return { ok: out.size > 0, list: [...out.values()] };
+/** Everything the bot needs besides the signals, from ONE route its access token may call (a token reaches no other private page): the strategies made available to the bot for this
+ *  user, the timeframe of the chart open on their Quotex tab, the Trading guard's state and the stake Money management advises. */
+async function setup(account, c) {
+  const tz = -new Date().getTimezoneOffset();
+  return api('/api/bot/setup?account=' + (account === 'live' ? 'live' : 'demo') + '&tz=' + tz, c);
+}
+async function strategies(m) {
+  try {
+    const j = await setup(m && m.account, await conn());
+    return { ok: true, chart: j.chart && j.chart.tf ? { tf: j.chart.tf, symbol: j.chart.symbol, age: j.chart.age } : null, list: (j.strategies || []).map((s) => ({ id: String(s.id), name: String(s.name || s.id).slice(0, 80), status: String(s.status || ''), own: !!s.own })) };
+  } catch (e) { return { ok: false, list: [], err: String((e && e.message) || e) }; }
 }
 
 async function poll(m) {
@@ -72,10 +70,14 @@ async function poll(m) {
     if (!m.enabled) return out;
     const tsNow = Date.now() / 1000 + skew;
     out.events = (j.events || []).filter((e) => e && e.kind === 'signal' && tsNow - (e.t || 0) < SIGNAL_MAX_AGE);
-    if (out.events.length && (m.wantGuard || m.wantAdvice)) {
-      const tz = -new Date().getTimezoneOffset(), ctx = { guard: null, advice: null };
-      if (m.wantGuard) { try { const g = await api('/api/guard?tz=' + tz, c); ctx.guard = { state: g.state, headline: g.headline }; } catch (_) { ctx.guard = null; } }
-      if (m.wantAdvice) { try { const a = await api('/api/moneymgmt?tz=' + tz + '&account=' + (m.account === 'live' ? 'real' : 'demo'), c); ctx.advice = a.advice ? { stake: a.advice.stake, status: a.advice.status, headline: a.advice.headline } : null; } catch (_) { ctx.advice = null; } }
+    if (out.events.length) {
+      const ctx = { guard: null, advice: null, chart: null };
+      try {
+        const j = await setup(m.account, c);
+        if (m.wantGuard && j.guard) ctx.guard = { state: j.guard.state, headline: j.guard.headline };
+        if (m.wantAdvice && j.advice) ctx.advice = { stake: j.advice.stake, status: j.advice.status, headline: j.advice.headline };
+        if (j.chart && j.chart.tf) ctx.chart = { tf: j.chart.tf, symbol: j.chart.symbol, age: j.chart.age };
+      } catch (_) { /* no context: the bot then treats guard / advice / chart as unknown, which it handles */ }
       out.ctx = ctx;
     }
   } catch (e) { lastOk = false; lastErr = e.message; out.ok = false; out.err = e.message; }
@@ -87,7 +89,7 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
     switch (m && m.t) {
       case 'poll': return reply(await poll(m));
       case 'report': return reply(await report(m));
-      case 'strategies': return reply(await strategies());
+      case 'strategies': return reply(await strategies(m));
       case 'kill': await session.set({ killed: String(m.why || 'stopped').slice(0, 300), armedUntil: 0 }); return reply({ ok: true });
       case 'resume': await chrome.storage.session.remove('killed'); return reply({ ok: true });
       case 'arm': { const until = Math.floor(Date.now() / 1000) + Math.round(Math.min(480, Math.max(5, +m.minutes || 120)) * 60); await session.set({ armedUntil: until }); return reply({ ok: true, armedUntil: until }); }

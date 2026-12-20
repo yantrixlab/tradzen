@@ -72,7 +72,7 @@ def clean_status(s: dict) -> dict:
     s = s if isinstance(s, dict) else {}
     return {"enabled": bool(s.get("enabled")), "account": _acct(s.get("account")), "mode": s.get("mode") if s.get("mode") in ("auto", "confirm") else "confirm",
             "killed": _s(s.get("killed"), 300) or None, "armed": bool(s.get("armed")), "version": _s(s.get("version"), 20), "text": _s(s.get("text"), 200),
-            "page": _s(s.get("page"), 12), "balance": _f(s.get("balance"), -1e9, 1e9)}
+            "page": _s(s.get("page"), 12), "chart": int(_f(s.get("chart"), 0, 86400) or 0) or None, "balance": _f(s.get("balance"), -1e9, 1e9)}
 
 
 def break_even(payout_pct: float | None) -> float | None:

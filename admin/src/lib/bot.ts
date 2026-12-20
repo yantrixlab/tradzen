@@ -12,7 +12,7 @@ export interface BotTrade {
 export interface BotDecision { sig: string; strategy?: string; ts: number; account: BotAccount; name: string; side: string; action: 'trade' | 'skip'; code: string; why: string; explain: string; note: string }
 export interface BotStatus {
   seen: number | null; online: boolean; age?: number; enabled?: boolean; account?: BotAccount; mode?: 'auto' | 'confirm'; killed?: string | null; armed?: boolean; version?: string; text?: string;
-  page?: string; balance?: number | null;
+  page?: string; balance?: number | null; chart?: number | null;
 }
 export interface BotOverview {
   now: number; status: BotStatus; account: string; days: number; today: BotTotals; all: BotTotals; by_account: Record<BotAccount, BotTotals>; by_strategy: (BotTotals & { strategy: string })[];
@@ -23,7 +23,7 @@ export interface BotOverview {
 export const CODE_LABELS: Record<string, string> = {
   trade: 'Taken', busy: 'Still busy with the last signal', duplicate: 'Seen already', late: 'Too late to enter', early: 'Not yet time', expired: 'Signal ran out', stopped: 'Bot was stopped', killed: 'Stopped by the kill switch',
   'not-signal': 'Not a trade signal', 'no-side': 'Signal had no side (SKIP)', tier: 'Signal tier not allowed', market: 'Market type not allowed', 'not-allowed': 'Pair not on your list', blocked: 'Pair on your block list',
-  payout: 'Payout too low', 'no-payout': 'Payout not readable', proof: 'Record not good enough', 'proof-sample': 'Too few settled trades to judge', guard: 'Trading guard said stop',
+  payout: 'Payout too low', 'no-strategy': 'No strategy ticked', 'strategy-not-bot': 'Strategy not made available to the bot', timeframe: 'Signal is for another chart timeframe', 'no-payout': 'Payout not readable', proof: 'Record not good enough', 'proof-sample': 'Too few settled trades to judge', guard: 'Trading guard said stop',
   'max-trades': 'Daily trade limit', 'max-losses': 'Losing streak limit', 'daily-loss': 'Daily loss limit', 'daily-target': 'Daily profit target reached', cooldown: 'Cooling down after the last trade',
   'account-mismatch': 'Page on the wrong account', 'account-unknown': 'Account not recognised', 'not-armed': 'Live not armed', 'no-balance': 'Balance not known', 'no-advice': 'No money-management advice',
   'advice-stop': 'Money management said stop', 'stake-balance': 'Stake bigger than the balance allows', 'stake-small': 'Stake below the minimum',

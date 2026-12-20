@@ -19,7 +19,7 @@
   const S = {
     cfg: C.normalizeConfig(null), ledger: [], decisions: [], ui: { x: 24, y: 150, min: false, tab: 'bot' },
     conn: { ok: null, err: '' }, skew: 0, armedUntil: 0, killed: null, bal: { live: null, demo: null },
-    status: { tone: 'idle', text: 'Loading…' }, current: null, awaiting: null, pending: null, busyExec: false, result: null, check: null, ctx: { guard: null, advice: null },
+    status: { tone: 'idle', text: 'Loading…' }, current: null, awaiting: null, pending: null, busyExec: false, result: null, check: null, ctx: { guard: null, advice: null, chart: null },
     seen: new Set(), lastSeq: null, known: {}, knownAt: 0,
   };
   let page = PG.create(document, window, S.cfg.selectors);
@@ -31,23 +31,29 @@
   const saveDecisions = () => { S.decisions = S.decisions.slice(-200); return store.set({ decisions: S.decisions }); };
   function setStatus(tone, text) { S.status = { tone, text }; render(); }
 
-  // ------------------------------------------------------------------ strategies: which ones this account follows (none ticked = all)
+  // ------------------------------------------------------------------ strategies: only the ones you tick, and only the ones their owner made available to the bot
   const saveKnown = () => store.set({ known: S.known });
-  /** A strategy a signal came from is added to the list you can pick from, even if the server's list could not be read. */
+  /** A signal whose strategy is available to the bot is added to the list, even if the server's list could not be read. Others are never listed: the bot cannot trade them. */
   function learn(ev) {
+    if (ev.bot !== true) return;
     const k = C.strategyKey(ev);
-    const byName = (id) => String(S.known[id].name).toLowerCase().replace(/[^a-z0-9]/g, '') === k;
-    if (ev.strategy_id === undefined || ev.strategy_id === null) { if (Object.keys(S.known).some(byName)) return; }      // a signal without an id is not a new strategy when its name is already listed
     if (!k || (S.known[k] && S.known[k].name === (ev.strategy || S.known[k].name))) return;
+    if (ev.strategy_id === undefined || ev.strategy_id === null) { if (Object.values(S.known).some((x) => C.strategyKey({ strategy: x.name }) === k)) return; }
     S.known[k] = { name: String(ev.strategy || k).slice(0, 80), status: (S.known[k] && S.known[k].status) || '' }; saveKnown(); S.settingsDirty = true;
   }
+  /** The list (and the timeframe of your chart) from the server. The list is replaced, so a strategy withdrawn on the Strategies page disappears from here too. */
   async function loadStrategies(force) {
     if (!force && Date.now() - S.knownAt < 30000) return;
     S.knownAt = Date.now();
-    const r = await send({ t: 'strategies' });
-    if (r && r.ok) { for (const x of r.list) S.known[x.id] = { name: x.name, status: x.status }; saveKnown(); S.settingsDirty = true; render(true); }
+    const r = await send({ t: 'strategies', account: S.cfg.account });
+    if (!r) return;
+    if (r.ok) { S.known = {}; for (const x of r.list) S.known[x.id] = { name: x.name, status: x.status }; saveKnown(); S.settingsDirty = true; S.listErr = ''; }
+    else S.listErr = r.err || 'no answer';
+    if (r.ok) { S.ctx = { ...S.ctx, chart: r.chart || null }; }
+    render(true);
   }
-  const followed = () => acct().strategies.map((k) => (S.known[k] && S.known[k].name) || k);
+  const followed = () => acct().strategies.map((k) => (S.known[k] && S.known[k].name) || k + ' (not available)');
+  const tfLabel = (s) => ({ 60: '1 min', 300: '5 min', 900: '15 min' })[s] || (s ? s + ' s' : '');
 
   // ------------------------------------------------------------------ decisions
   let snapAt = 0, snapMemo = null;
@@ -58,7 +64,7 @@
   function readSnapshot() { const s = page.snapshot(); const b = s.account === 'live' ? S.bal.live : s.account === 'demo' ? S.bal.demo : null; return { ...s, balance: s.balance ?? b }; }
   function decideNow(ev, snap, useSeen = true) {
     const today = C.todayStats(S.ledger.filter((t) => t.status !== 'unknown'), S.cfg.account, nowS());
-    return C.decide({ ev, cfg: S.cfg, page: { account: snap.account, payout: snap.payout, balance: snap.balance }, now: nowS(), seen: useSeen ? S.seen : null, today, armedUntil: S.armedUntil + S.skew, guard: S.ctx.guard, advice: S.ctx.advice, killed: S.killed });
+    return C.decide({ ev, cfg: S.cfg, page: { account: snap.account, payout: snap.payout, balance: snap.balance }, now: nowS(), seen: useSeen ? S.seen : null, today, armedUntil: S.armedUntil + S.skew, guard: S.ctx.guard, advice: S.ctx.advice, killed: S.killed, chart: S.ctx.chart });
   }
   function logDecision(ev, d, extra) {
     const ex = d.explain || C.explain(ev, ev.payout);
@@ -242,7 +248,7 @@
       const delta = C.reportDelta(S.ledger, S.decisions, sent);
       const a = S.cfg.account, s = snapshot(false);
       let version = ''; try { version = chrome.runtime.getManifest().version; } catch (_) { /* ignore */ }
-      const status = { enabled: S.cfg.enabled, account: a, mode: acct().mode, killed: S.killed, armed: S.armedUntil + S.skew > nowS(), version, text: S.status.text, page: s.account || '', balance: S.bal[a === 'live' ? 'live' : 'demo'] };
+      const status = { enabled: S.cfg.enabled, account: a, mode: acct().mode, killed: S.killed, armed: S.armedUntil + S.skew > nowS(), version, text: S.status.text, page: s.account || '', chart: S.ctx.chart && S.ctx.chart.tf ? S.ctx.chart.tf : null, balance: S.bal[a === 'live' ? 'live' : 'demo'] };
       const r = await send({ t: 'report', trades: delta.trades, decisions: delta.decisions, status });
       S.reportOk = !!(r && r.ok);
       if (S.reportOk) delta.commit();
@@ -255,6 +261,7 @@
     if (S.cfg.enabled && S.cfg.account === 'live' && !(S.armedUntil + S.skew > t)) { S.cfg.enabled = false; saveCfg(); setStatus('bad', 'Live arming ran out: the bot stopped. Arm again to continue.'); }
     if (S.cfg.enabled && S.cfg.account === 'live' && !S.busyExec) { const a = snapshot(false).account; if (a !== 'live') kill('The page is no longer on the real account.'); }
     if (S.result && Date.now() > S.result.until) { S.result = null; if (S.status.tone === 'win' || S.status.tone === 'bad' && !S.killed) setStatus('idle', S.cfg.enabled ? 'Waiting for a signal…' : 'Stopped.'); }
+    if (!S.ui.min && Date.now() - S.knownAt > 30000) loadStrategies(false).catch(() => {});
     render();
   }
 
@@ -370,7 +377,7 @@
     h += `<div style="margin:6px 0 8px" class="${pa === kind ? 'ok' : 'no'}">${pa === kind ? `✓ This page is on the ${kind.toUpperCase()} account` : pa ? `✗ This page is on the ${pa.toUpperCase()} account` : '✗ Cannot tell which account this page is on'}${snap.balance !== null ? ` <span class="mut">· balance ${C.money(snap.balance)}</span>` : ''}</div>`;
     if (pa !== kind) { const u = page.otherAccountUrl(kind); if (u) h += `<button class="btn stop" style="margin-bottom:8px" data-a="goto" data-v="${esc(u)}">Open the ${kind.toUpperCase()} account page</button>`; }
     const st = S.status;
-    h += `<div class="card"><div class="big tone-${st.tone}">${esc(st.text)}</div>${S.cfg.enabled ? `<div class="mut" style="margin-top:4px">${a.mode === 'auto' ? 'Automatic' : 'Asks you for each trade'} · stake ${a.stakeKind === 'fixed' ? C.money(a.stake) : a.stakeKind === 'percent' ? a.stakePct + '%' : 'advice'} (cap ${C.money(a.maxStake)}) · proof: ${a.proof}</div>` : ''}<div class="mut" style="margin-top:4px">Strategies: ${a.strategies.length ? esc(followed().join(', ')) : 'all that send signals'}</div></div>`;
+    h += `<div class="card"><div class="big tone-${st.tone}">${esc(st.text)}</div>${S.cfg.enabled ? `<div class="mut" style="margin-top:4px">${a.mode === 'auto' ? 'Automatic' : 'Asks you for each trade'} · stake ${a.stakeKind === 'fixed' ? C.money(a.stake) : a.stakeKind === 'percent' ? a.stakePct + '%' : 'advice'} (cap ${C.money(a.maxStake)}) · proof: ${a.proof}</div>` : ''}<div class="mut" style="margin-top:4px">Strategies: ${a.strategies.length ? esc(followed().join(', ')) : '<b class="tone-ask">none ticked: the bot will not trade</b>'}</div><div class="mut" style="margin-top:2px">Chart timeframe: ${S.ctx.chart && S.ctx.chart.tf ? (a.followChart ? 'following ' : 'seen ') + tfLabel(S.ctx.chart.tf) : 'not known yet'}</div></div>`;
     if (S.awaiting) {
       const left = Math.max(0, Math.ceil(S.awaiting.until - nowS())), p = S.awaiting.plan;
       h += `<button class="btn go" data-a="take">Take trade ${p.d.side} · ${C.money(p.stake)} · ${p.sec}s  (${left}s left)</button><button class="btn stop" style="margin:6px 0 8px" data-a="drop">Skip this one</button>`;
@@ -399,13 +406,13 @@
   }
 
   function strategiesHtml(a) {
-    const list = Object.entries(S.known).map(([id, v]) => ({ id, name: v.name, status: v.status })).sort((x, y) => x.name.localeCompare(y.name));
-    for (const k of a.strategies) if (!S.known[k]) list.push({ id: k, name: k, status: 'not seen' });
-    const all = a.strategies.length === 0;
-    let h = '<h4>Strategies</h4><div class="mut" style="margin-bottom:6px">Tick the strategies this account may trade. Signals from any other strategy are skipped and logged. Nothing ticked = follow every strategy that sends you signals.</div>';
-    h += `<label><span><b>All strategies</b></span><input type="checkbox" data-sall="1" ${all ? 'checked' : ''}></label>`;
+    const list = Object.entries(S.known).map(([id, v]) => ({ id, name: v.name, status: v.status, gone: false })).sort((x, y) => x.name.localeCompare(y.name));
+    for (const k of a.strategies) if (!S.known[k]) list.push({ id: k, name: k, status: 'no longer available', gone: true });
+    let h = '<h4>Strategies</h4><div class="mut" style="margin-bottom:6px">The bot trades <b>only the strategies you tick</b>, and only those its owner made available to the bot (Strategies page in Tradzen, Bot switch). Nothing ticked = nothing is traded.</div>';
     h += list.map((x) => `<label><span>${esc(x.name)} <small class="mut">${esc(x.status)}</small></span><input type="checkbox" data-st="${esc(x.id)}" ${a.strategies.includes(x.id) ? 'checked' : ''}></label>`).join('');
-    if (!list.length) h += '<div class="mut">None known yet. They appear here when Tradzen answers or a signal arrives.</div>';
+    if (!list.length) h += '<div class="banner warn">' + (S.listErr ? 'Could not read the list from Tradzen: ' + esc(S.listErr) : 'No strategy is available to the bot yet. Switch "Bot" on for a strategy on the Strategies page in Tradzen.') + '</div>';
+    h += `<label><span>Follow my chart's timeframe <small class="mut">now: ${S.ctx.chart && S.ctx.chart.tf ? tfLabel(S.ctx.chart.tf) : 'unknown'}</small></span><input type="checkbox" data-k="followChart" ${a.followChart ? 'checked' : ''}></label>`;
+    h += '<div class="mut">Only signals for the timeframe your own Quotex chart is on are traded, and it changes by itself when you change the chart.</div>';
     return h + '<button class="btn stop" style="margin-top:6px" data-a="strategies">Refresh the list</button>';
   }
 
@@ -478,9 +485,9 @@
   async function onChange(e) {
     const el = e.target, k = el.dataset.k, g = el.dataset.g, s = el.dataset.s;
     if (k) { const kind = S.cfg.account, raw = { ...S.cfg[kind] }; raw[k] = el.type === 'checkbox' ? el.checked : el.value; const was = S.cfg[kind]; S.cfg[kind] = C.normalizeAccount(raw, kind); if (kind === 'live' && S.cfg.enabled && JSON.stringify(was) !== JSON.stringify(S.cfg.live)) { S.cfg.enabled = false; setStatus('idle', 'Live settings changed: the bot stopped. Press Start to continue.'); } }
-    else if (el.dataset.st !== undefined || el.dataset.sall !== undefined) {
+    else if (el.dataset.st !== undefined) {
       const kind = S.cfg.account, was = S.cfg[kind];
-      const list = el.dataset.sall !== undefined ? [] : (el.checked ? [...was.strategies, el.dataset.st] : was.strategies.filter((x) => x !== el.dataset.st));
+      const list = (el.checked ? [...was.strategies, el.dataset.st] : was.strategies.filter((x) => x !== el.dataset.st));
       S.cfg[kind] = C.normalizeAccount({ ...was, strategies: list }, kind);
       if (kind === 'live' && S.cfg.enabled && JSON.stringify(was) !== JSON.stringify(S.cfg.live)) { S.cfg.enabled = false; setStatus('idle', 'Live settings changed: the bot stopped. Press Start to continue.'); }
     }

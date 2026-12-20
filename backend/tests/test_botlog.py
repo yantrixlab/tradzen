@@ -128,3 +128,79 @@ def test_the_record_is_also_totalled_per_strategy():
     assert set(by) == {"Zone", "Scalper", "unknown"} and by["Zone"]["finished"] == 2 and by["Zone"]["wins"] == 1 and by["Zone"]["net"] == -1.5
     assert o["by_strategy"][0]["strategy"] == "Zone", "the one with most finished trades first"
     assert o["decisions"][0]["strategy"] == "Scalper"
+
+
+def test_a_strategy_is_not_available_to_the_bot_until_someone_makes_it_so():
+    from app.engine import Engine
+    e = Engine(":memory:", seed_builtins=True)
+    sid = e.repo.list()[0]["id"]
+    assert e.repo.get(sid)["bot"] is False and e.strategy_meta[sid]["bot"] is False and all(not s["bot"] for s in e.repo.list())
+    e.set_strategy_bot(sid, True)
+    assert e.repo.get(sid)["bot"] is True and e.strategy_meta[sid]["bot"] is True
+    assert [s["id"] for s in e.repo.list() if s["bot"]] == [sid] and [x for x in e.strategy_summary() if x["id"] == sid][0]["bot"] is True
+    e.set_strategy_bot(sid, False)
+    assert e.strategy_meta[sid]["bot"] is False
+    try:
+        e.set_strategy_bot(99999, True)
+        assert False, "an unknown strategy must be refused"
+    except Exception as ex:
+        assert "not found" in str(ex)
+
+
+def test_the_extension_token_reaches_only_the_bots_own_routes():
+    assert "/api/bot/report" in auth.BEARER_PATHS and "/api/bot/setup" in auth.BEARER_PATHS
+    for private in ("/api/bot", "/api/bot/log", "/api/guard", "/api/moneymgmt", "/api/strategies", "/api/trades"):
+        assert private not in auth.BEARER_PATHS, private
+    assert auth.match("GET", "/api/bot/setup") == ("any", "menu.bot")
+
+
+def test_the_bot_setup_route_works_with_an_extension_token_and_lists_only_what_was_made_available():
+    from test_auth import _cleanup
+    try:
+        _setup_route_checks()
+    finally:
+        _cleanup()
+
+
+def _setup_route_checks():
+    from test_auth import ADMIN, ADMIN_PW, H, _client, _main
+    main = _main(QXS_ENV="production", QXS_SECRET_KEY="k" * 32, QXS_ADMIN_USER=ADMIN, QXS_ADMIN_PASSWORD=ADMIN_PW)
+    adm = _client(main)
+    assert adm.post("/api/auth/login", json={"username": ADMIN, "password": ADMIN_PW}).status_code == 200
+    assert adm.post("/api/users", json={"username": "tina", "password": "tina-pass-12345", "role": "trader", "must_change_pw": False}, headers=H).status_code == 200
+    tr = _client(main)
+    assert tr.post("/api/auth/login", json={"username": "tina", "password": "tina-pass-12345"}).status_code == 200
+    secret = tr.post("/api/tokens", json={"label": "bot"}, headers=H).json()["secret"]
+    tok = {"Authorization": f"Bearer {secret}"}
+    ext = _client(main)
+
+    sid = next(s["id"] for s in adm.get("/api/strategies").json() if s["status"] in ("live", "paper"))
+    assert ext.get("/api/bot/setup", headers=tok).status_code == 200, "the token reaches the bot's own route"
+    assert ext.get("/api/bot/setup?account=nope", headers=tok).status_code == 400
+    assert ext.get("/api/bot/setup").status_code == 401, "no token, no answer"
+    for path in ("/api/guard", "/api/moneymgmt", "/api/strategies", "/api/library", "/api/bot"):
+        assert ext.get(path, headers=tok).status_code == 401, f"a token must not reach {path}"
+    assert ext.put(f"/api/strategies/{sid}/bot", json={"on": True}, headers={**tok, **H}).status_code == 401
+
+    # nothing is available until staff switch it on, and a trader cannot switch a shared strategy on
+    assert ext.get("/api/bot/setup", headers=tok).json()["strategies"] == []
+    assert tr.put(f"/api/strategies/{sid}/bot", json={"on": True}, headers=H).status_code in (403, 404)
+    assert adm.put(f"/api/strategies/{sid}/bot", json={"on": True}, headers=H).status_code == 200
+    assert next(s for s in adm.get("/api/strategies").json() if s["id"] == sid)["bot"] is True
+
+    # on, but this trader must also be one who receives the strategy (staff-only testing strategies stay hidden from them)
+    assert adm.post(f"/api/strategies/{sid}/audience", json={"audience": "admin"}, headers=H).status_code == 200
+    assert ext.get("/api/bot/setup", headers=tok).json()["strategies"] == []
+    assert adm.post(f"/api/strategies/{sid}/audience", json={"audience": "everyone"}, headers=H).status_code == 200
+    got = ext.get("/api/bot/setup?account=live&tz=330", headers=tok).json()
+    assert [s["id"] for s in got["strategies"]] == [sid] and got["chart"] is None
+
+    # the timeframe of the chart open on the trader's own Quotex tab
+    uid = ext.get("/api/me", headers=tok).json()["user"]["id"]
+    main.engine.user_sel[uid] = {"symbol": "EURUSD_otc", "period": 300, "at": __import__("time").time() - 4}
+    chart = ext.get("/api/bot/setup", headers=tok).json()["chart"]
+    assert chart["tf"] == 300 and chart["symbol"] == "EURUSD_otc" and 3 <= chart["age"] < 30
+
+    # withdrawing it takes it off the list again
+    assert adm.put(f"/api/strategies/{sid}/bot", json={"on": False}, headers=H).status_code == 200
+    assert ext.get("/api/bot/setup", headers=tok).json()["strategies"] == []

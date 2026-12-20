@@ -334,6 +334,23 @@ async def set_audience(sid: int, body: AudienceIn, request: Request) -> dict:
     return engine.strategy_detail(sid, u)
 
 
+class BotFlagIn(BaseModel):
+    on: bool
+
+
+@app.put("/api/strategies/{sid}/bot")
+async def set_bot_flag(sid: int, body: BotFlagIn, request: Request) -> dict:
+    """Make a strategy available to the Tradzen Bot (or not). The owner decides for an own strategy, staff for a shared one. Available is only half of it: the bot still trades
+    nothing a user has not ticked in the bot panel."""
+    u = _user(request)
+    if not access.can_edit(u, sid):
+        raise HTTPException(404, "strategy not found")
+    before = bool((engine.strategy_meta.get(sid) or {}).get("bot"))
+    _repo_call(engine.set_strategy_bot, sid, body.on)
+    auth.audit(u["username"], "strategy-bot", engine.names.get(sid, str(sid)), {"from": before, "to": body.on})
+    return engine.strategy_detail(sid, u)
+
+
 @app.post("/api/strategies/{sid}/clone")
 async def clone_strategy(sid: int, body: CloneIn, request: Request) -> dict:
     u = _user(request)
@@ -1068,6 +1085,28 @@ def _bot(request: Request) -> BotLog:
 async def bot_report(body: BotReport, request: Request) -> dict:
     """Written by the bot extension with the user's own token. Every field is whitelisted and clamped (app/botlog.py); the server only records what the bot says it did."""
     return _bot(request).report(body.trades, body.decisions, body.status)
+
+
+@app.get("/api/bot/setup")
+async def bot_setup(request: Request, account: str = "demo", tz: int = 0) -> dict:
+    """What the bot extension needs besides the signals, in one call its access token may make: the strategies available to it for this user, the timeframe of the chart open on the
+    user's own Quotex tab, the Trading guard's state and the stake Money management advises. account: demo | live."""
+    if account not in ("demo", "live", "real"):
+        raise HTTPException(400, "account must be demo or live")
+    u = _user(request)
+    strategies = [{"id": sid, "name": engine.names.get(sid, str(sid)), "status": m["status"], "own": m["owner"] == u["id"]} for sid, m in engine.strategy_meta.items()
+                  if m.get("bot") and m["status"] in ("live", "paper") and access.receives(u, sid)]
+    mine = engine.user_sel.get(int(u["id"]))
+    chart = {"symbol": mine["symbol"], "tf": mine["period"], "age": round(time.time() - mine["at"], 1)} if mine else None
+    guard = advice = None
+    try:
+        g = _ctx(request).guard.status(tz_min=tz)
+        guard = {"state": g.get("state"), "headline": g.get("headline")}
+        a = _money(request).status(tz_min=tz, account="demo" if account == "demo" else "real")["advice"]
+        advice = {"stake": a.get("stake"), "status": a.get("status"), "headline": a.get("headline")}
+    except Exception:                                          # no balance yet / no data: the bot treats a missing answer as "no advice"
+        pass
+    return {"now": time.time(), "strategies": sorted(strategies, key=lambda s: s["name"].lower()), "chart": chart, "guard": guard, "advice": advice}
 
 
 @app.get("/api/bot")

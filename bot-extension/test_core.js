@@ -5,11 +5,11 @@ const C = require('./core.js');
 const NOW = 1_800_000_000;
 const sig = (o = {}) => ({
   kind: 'signal', id: 1, symbol: 'EURUSD_otc', name: 'EUR/USD (OTC)', market: 'OTC', tf: 60, direction: 'CALL', tier: 'A', strength: 0.7, score: 0.6, agree: 3,
-  target_t: NOW - 2, expire_t: NOW + 58, payout: 85, breakeven: 1 / 1.85, strategy: 'Zone reversal',
+  target_t: NOW - 2, expire_t: NOW + 58, payout: 85, breakeven: 1 / 1.85, strategy: 'Zone reversal', strategy_id: 7, bot: true,
   factors: [{ name: 'Demand zone', vote: 1, note: 'price touched a fresh demand zone' }, { name: 'RSI', vote: 0.8, note: 'RSI 27, oversold' }, { name: 'Trend', vote: -0.5, note: 'down-trend on 5 min' }],
   tier_stats: { n: 400, wins: 240, losses: 160, acc: 0.6, lo: 0.552, hi: 0.646 }, pair_stats: { n: 40, wins: 24, losses: 16, acc: 0.6, lo: 0.45, hi: 0.73 }, ...o,
 });
-const cfgOf = (kind, over = {}, global = {}) => C.normalizeConfig({ enabled: true, account: kind, [kind]: over, ...global });
+const cfgOf = (kind, over = {}, global = {}) => C.normalizeConfig({ enabled: true, account: kind, [kind]: { strategies: ['7'], ...over }, ...global });
 const run = (o = {}) => C.decide({
   ev: sig(), cfg: cfgOf('demo'), page: { account: 'demo', payout: 85, balance: 1000 }, now: NOW, seen: new Set(), today: C.todayStats([], 'demo', NOW, 0),
   armedUntil: null, guard: null, advice: null, killed: null, ...o,
@@ -153,19 +153,35 @@ assert.deepStrictEqual(C.parseOrders('balance/update', { liveBalance: 5 }), []);
   assert.strictEqual(C.reportDelta(many, [], { trades: {}, decisions: new Set() }).trades.length, 300, 'a batch is capped');
 }
 
-// ---- choosing strategies: none ticked = all; otherwise only the ticked ones, by id (a renamed strategy keeps its place)
+// ---- choosing strategies: only what is ticked AND made available to the bot by its owner is traded
 {
   const withStrat = (list) => cfgOf('demo', { strategies: list });
   assert.deepStrictEqual(C.normalizeAccount({ strategies: [3, '4', ' ', null, '4'] }, 'demo').strategies, ['3', '4'], 'ids are cleaned and de-duplicated');
-  assert.deepStrictEqual(C.normalizeAccount({ strategies: 'zone' }, 'demo').strategies, [], 'a wrong type falls back to all');
+  assert.deepStrictEqual(C.normalizeAccount({ strategies: 'zone' }, 'demo').strategies, [], 'a wrong type falls back to none ticked');
   assert.deepStrictEqual(C.normalizeAccount(C.normalizeAccount({ strategies: ['9'] }, 'live'), 'live').strategies, ['9'], 'normalizing twice changes nothing');
   assert.strictEqual(C.strategyKey({ strategy_id: 7, strategy: 'Zone' }), '7'); assert.strictEqual(C.strategyKey({ strategy: 'Zone X' }), 'zonex');
-  assert.strictEqual(run({ ev: sig({ strategy_id: 7 }), cfg: withStrat([]) }).action, 'trade', 'nothing ticked follows everything');
-  assert.strictEqual(run({ ev: sig({ strategy_id: 7 }), cfg: withStrat(['7', '8']) }).action, 'trade');
-  const no = run({ ev: sig({ strategy_id: 9, strategy: 'Scalper' }), cfg: withStrat(['7']) });
-  assert.strictEqual(no.action, 'skip'); assert.strictEqual(no.code, 'strategy'); assert(/Scalper/.test(no.why), no.why);
-  assert.strictEqual(run({ ev: sig({ strategy: 'Zone reversal' }), cfg: withStrat(['zonereversal']) }).action, 'trade', 'a signal without an id is matched by name');
-  assert.strictEqual(C.normalizeAccount(null, 'live').strategies.length, 0);
+  assert.deepStrictEqual(C.normalizeConfig(null).demo.strategies, []); assert.deepStrictEqual(C.normalizeConfig(null).live.strategies, [], 'a fresh install trades nothing until a strategy is ticked');
+  let r = run({ ev: sig(), cfg: withStrat([]) });
+  assert.strictEqual(r.code, 'no-strategy', 'nothing ticked = nothing traded'); assert(/Tick the strategies/.test(r.why));
+  assert.strictEqual(run({ ev: sig(), cfg: withStrat(['7', '8']) }).action, 'trade');
+  r = run({ ev: sig({ strategy_id: 9, strategy: 'Scalper' }), cfg: withStrat(['7']) });
+  assert.strictEqual(r.code, 'strategy'); assert(/Scalper/.test(r.why), r.why);
+  r = run({ ev: sig({ bot: false }), cfg: withStrat(['7']) });
+  assert.strictEqual(r.code, 'strategy-not-bot', 'ticked, but the owner has not made it available to the bot'); assert(/Bot switch/.test(r.why));
+  assert.strictEqual(run({ ev: sig({ bot: undefined }), cfg: withStrat(['7']) }).code, 'strategy-not-bot', 'an older server that does not say is treated as not available');
+  assert.strictEqual(run({ ev: sig({ strategy_id: undefined }), cfg: withStrat(['zonereversal']) }).action, 'trade', 'a signal without an id is matched by name');
+}
+
+// ---- the timeframe follows the trader's own chart
+{
+  const onChart = (tf, over = {}) => run({ ev: sig({ tf: 60 }), chart: tf === null ? null : { tf, age: 5 }, ...over });
+  assert.strictEqual(onChart(60).action, 'trade', 'a 1 minute signal on a 1 minute chart trades');
+  let r = onChart(300); assert.strictEqual(r.code, 'timeframe'); assert(/1 minute chart.*5 minute/.test(r.why), r.why);
+  assert.strictEqual(onChart(null).action, 'trade', 'the chart timeframe is unknown: nothing to compare with, so no filter');
+  assert.strictEqual(run({ ev: sig({ tf: 60 }), cfg: cfgOf('demo', { followChart: false }), chart: { tf: 300, age: 5 } }).action, 'trade', 'switched off: any timeframe');
+  const fixed = run({ ev: sig({ tf: 300 }), cfg: cfgOf('demo', { expiry: 'fixed', expirySec: 60 }), chart: { tf: 300, age: 5 } });
+  assert.strictEqual(fixed.expirySec, 300, 'a fixed expiry follows the chart timeframe');
+  assert.strictEqual(run({ ev: sig({ tf: 300 }), cfg: cfgOf('demo', { expiry: 'fixed', expirySec: 60, followChart: false }), chart: { tf: 300, age: 5 } }).expirySec, 60);
 }
 
 console.log('core tests passed');

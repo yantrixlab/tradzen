@@ -229,7 +229,7 @@ class Engine:
         self.strategy_errors = dict(self.repo.last_errors)
         everything = self.repo.list(include_archived=True)
         self.names = {s["id"]: s["name"] for s in everything}
-        self.strategy_meta = {s["id"]: {"owner": s["owner_id"], "audience": s["audience"], "status": s["status"]} for s in everything}       # who owns / receives each one
+        self.strategy_meta = {s["id"]: {"owner": s["owner_id"], "audience": s["audience"], "status": s["status"], "bot": bool(s.get("bot"))} for s in everything}       # who owns / receives each one
         self.default_def = self.repo.definition_by_key(DEFAULT_STRATEGY_KEY) or {}
         self.strategy_id = self.default_def.get("id", 0)
         self.strategy_version = self.default_def.get("version", 0)
@@ -392,7 +392,7 @@ class Engine:
         lt = self.last_tick.get(sig["symbol"])
         active = sorted((f for f in sig["factors"] if abs(f["vote"]) >= 0.3), key=lambda f: -abs(f["vote"]) * f["weight"])
         self.seq += 1
-        ev = {"seq": self.seq, "kind": kind, **self._aud(sig["strategy_id"]), "t": time.time(), "id": sig["id"], "symbol": sig["symbol"],
+        ev = {"seq": self.seq, "kind": kind, **self._aud(sig["strategy_id"]), "bot": bool((self.strategy_meta.get(sig["strategy_id"]) or {}).get("bot")), "t": time.time(), "id": sig["id"], "symbol": sig["symbol"],
               "name": inst.get("name", sig["symbol"]), "market": inst.get("market", ""), "tf": sig["tf"],
               "direction": sig["direction"], "tier": sig["tier"], "strength": sig["strength"], "score": sig["score"],
               "agree": sig["agree"], "status": sig["status"], "entry": sig["entry"], "exit": sig["exit"],
@@ -1317,6 +1317,10 @@ class Engine:
 
     def set_strategy_status(self, sid: int, status: str) -> None:
         self.repo.set_status(sid, status)
+        self.reload_strategies()
+
+    def set_strategy_bot(self, sid: int, on: bool) -> None:
+        self.repo.set_bot(sid, on)
         self.reload_strategies()
 
     def set_strategy_audience(self, sid: int, audience: str) -> None:

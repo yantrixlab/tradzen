@@ -18,12 +18,12 @@
     demo: {
       mode: 'auto', stakeKind: 'fixed', stake: 1, stakePct: 1, maxStake: 10, maxStakePct: 100,
       proof: 'off', minSample: 30, minPayout: 70, tiers: 'AB', otc: true, live: true, allow: '', block: '', strategies: [],
-      maxTrades: 50, maxLosses: 5, dailyLoss: 0, dailyTarget: 0, cooldown: 0, maxLate: 8, followGuard: true, expiry: 'candle', expirySec: 60,
+      maxTrades: 50, maxLosses: 5, dailyLoss: 0, dailyTarget: 0, cooldown: 0, maxLate: 8, followGuard: true, followChart: true, expiry: 'candle', expirySec: 60,
     },
     live: {
       mode: 'confirm', stakeKind: 'fixed', stake: 1, stakePct: 1, maxStake: 2, maxStakePct: 2,
       proof: 'proven', minSample: 100, minPayout: 80, tiers: 'A', otc: true, live: true, allow: '', block: '', strategies: [],
-      maxTrades: 10, maxLosses: 2, dailyLoss: 5, dailyTarget: 0, cooldown: 60, maxLate: 6, followGuard: true, expiry: 'candle', expirySec: 60,
+      maxTrades: 10, maxLosses: 2, dailyLoss: 5, dailyTarget: 0, cooldown: 60, maxLate: 6, followGuard: true, followChart: true, expiry: 'candle', expirySec: 60,
     },
   };
   const DEFAULT_GLOBAL = { enabled: false, account: 'demo', selectors: {}, armMinutes: 120 };
@@ -46,7 +46,7 @@
       tiers: oneOf(r.tiers, ['A', 'AB'], d.tiers), otc: bool(r.otc, d.otc), live: bool(r.live, d.live), allow: text(r.allow, d.allow), block: text(r.block, d.block), strategies: keyList(r.strategies, d.strategies),
       maxTrades: Math.round(num(r.maxTrades, d.maxTrades, 0, 10000)), maxLosses: Math.round(num(r.maxLosses, d.maxLosses, 0, 1000)),
       dailyLoss: num(r.dailyLoss, d.dailyLoss, 0, 1e9), dailyTarget: num(r.dailyTarget, d.dailyTarget, 0, 1e9), cooldown: Math.round(num(r.cooldown, d.cooldown, 0, 86400)),
-      maxLate: num(r.maxLate, d.maxLate, 1, 60), followGuard: bool(r.followGuard, d.followGuard), expiry: oneOf(r.expiry, ['candle', 'fixed'], d.expiry), expirySec: Math.round(num(r.expirySec, d.expirySec, 5, 3600)),
+      maxLate: num(r.maxLate, d.maxLate, 1, 60), followGuard: bool(r.followGuard, d.followGuard), followChart: bool(r.followChart, d.followChart), expiry: oneOf(r.expiry, ['candle', 'fixed'], d.expiry), expirySec: Math.round(num(r.expirySec, d.expirySec, 5, 3600)),
     };
     if (out.maxStake < out.stake && out.stakeKind === 'fixed') out.maxStake = out.stake;      // a stake above its own cap would be silently cut: make the cap follow instead
     return out;
@@ -143,6 +143,7 @@
   // ------------------------------------------------------------------ the decision
   const SKIP = (code, why, extra) => ({ action: 'skip', code, why, ...extra });
   const names = (s) => String(s || '').split(/[,\s;]+/).map((x) => x.trim().toLowerCase()).filter(Boolean);
+  const tfName = (s) => ({ 60: '1 minute', 300: '5 minute', 900: '15 minute' })[s] || (s + ' s');
   const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 
   /**
@@ -153,7 +154,7 @@
    * The first failing check wins; the order is "can it trade at all" -> "is this signal fresh and allowed" -> "is it good enough" -> "are the day's limits intact".
    */
   function decide(inp) {
-    const { ev, cfg, page, now, seen, today, armedUntil, guard, advice, killed } = inp;
+    const { ev, cfg, page, now, seen, today, armedUntil, guard, advice, killed, chart } = inp;
     const kind = cfg.account, a = cfg[kind];
     if (!ev || ev.kind !== 'signal') return SKIP('not-signal', 'Not a signal.');
     if (killed) return SKIP('killed', `Kill switch is on (${killed}). Press Resume bot after checking why.`);
@@ -168,7 +169,10 @@
     if (ev.expire_t && ev.expire_t - now < 5) return SKIP('expired', 'The candle this signal is about is already over.');
     if (ev.direction !== 'CALL' && ev.direction !== 'PUT') return SKIP('no-side', 'The signal says SKIP: no side to take.');
     if (ev.tier === 'B' && a.tiers === 'A') return SKIP('tier', 'A tier-B signal; this account is set to tier A only.');
-    if (a.strategies.length && !a.strategies.includes(strategyKey(ev))) return SKIP('strategy', `This signal comes from "${ev.strategy || 'an unknown strategy'}", which is not one of the strategies this account follows.`);
+    if (!a.strategies.length) return SKIP('no-strategy', 'No strategy is ticked for this account, so the bot trades nothing. Tick the strategies it may follow under Settings > Strategies.');
+    if (!a.strategies.includes(strategyKey(ev))) return SKIP('strategy', `This signal comes from "${ev.strategy || 'an unknown strategy'}", which is not one of the strategies this account follows.`);
+    if (ev.bot !== true) return SKIP('strategy-not-bot', `"${ev.strategy || 'This strategy'}" has not been made available to the bot by its owner (Strategies page > Bot switch), so it is not traded.`);
+    if (a.followChart && chart && chart.tf && ev.tf && ev.tf !== chart.tf) return SKIP('timeframe', `This signal is for the ${tfName(ev.tf)} chart but your chart is on ${tfName(chart.tf)}. The bot follows the timeframe of your own chart.`);
     const market = ev.market === 'OTC' ? 'otc' : 'live';
     if (!a[market]) return SKIP('market', `${market === 'otc' ? 'OTC' : 'Real-market'} pairs are switched off for this account.`);
     const key = [ev.symbol, ev.name].map(norm), has = (list) => names(list).some((n) => key.some((k) => k.includes(norm(n))));
@@ -213,7 +217,7 @@
     if (bal && stake > bal) return SKIP('stake-balance', 'The stake is larger than the balance.', { explain: ex });
     // (a stake may carry the day past the loss limit by itself: the limit stops the NEXT trade, and the stake cap is what bounds a single loss)
 
-    const expirySec = a.expiry === 'fixed' ? a.expirySec : Math.max(5, Math.floor((ev.expire_t || now + (ev.tf || 60)) - now));
+    const expirySec = a.expiry === 'fixed' ? (a.followChart && chart && chart.tf ? chart.tf : a.expirySec) : Math.max(5, Math.floor((ev.expire_t || now + (ev.tf || 60)) - now));
     return { action: 'trade', side: ex.side, stake, expirySec, payout, explain: ex, why: [`${ex.short}`, `Stake ${money(stake)} (${a.stakeKind === 'fixed' ? 'fixed' : a.stakeKind === 'percent' ? a.stakePct + '% of balance' : 'Money management advice'}, cap ${money(cap)}), expiry ${expirySec} s, payout ${payout.toFixed(0)}%.`] };
   }
 

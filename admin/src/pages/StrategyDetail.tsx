@@ -7,7 +7,7 @@ import { Badge, Card, DirBadge, Empty, ErrorBox, PageTitle, ResultBadge, Spinner
 import { EquityChart } from '../components/charts';
 import { TrackRecord } from '../components/TrackRecord';
 import { SignalHistory } from './Signals';
-import { StatusSelect } from './Strategies';
+import { BotToggle, StatusSelect } from './Strategies';
 import { Strategy } from '../api';
 
 /** A group of settled signals with a one-step and a two-step martingale applied (stake x2.2 per step): accuracy and net units of the first stake. */
@@ -79,6 +79,7 @@ export default function StrategyDetail() {
       <PageTitle title={s.name} sub={<span>{s.description}</span>}
         right={<>
           <StatusSelect s={s} />
+          <BotToggle s={s} />
           <Link className="btn" to={`/backtests?strategy=${s.id}`}>Backtest</Link>
           <Link className="btn" to={`/clinic?strategy=${s.id}`}>Clinic</Link>
           <Link className="btn" to={`/strategies/${s.id}/clone`}>Clone</Link>

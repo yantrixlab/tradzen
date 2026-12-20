@@ -60,8 +60,8 @@ class StrategyRepo:
     def list(self, include_archived: bool = False, system_only: bool = False) -> list[dict]:
         """system_only: leave out the users' own strategies (the admin's tools - bulk control, the risk advisor, sweeps - only ever work on the shared set)."""
         out = []
-        for sid, key, name, kind, desc, status, created, updated, owner, audience in self.db.execute(
-                "SELECT id, key, name, kind, description, status, created, updated, owner_id, audience FROM strategies ORDER BY id"):
+        for sid, key, name, kind, desc, status, created, updated, owner, audience, bot in self.db.execute(
+                "SELECT id, key, name, kind, description, status, created, updated, owner_id, audience, bot FROM strategies ORDER BY id"):
             if status == "archived" and not include_archived:
                 continue
             if system_only and owner is not None:
@@ -69,15 +69,16 @@ class StrategyRepo:
             v = self._version_row(sid)
             tags = next((b["tags"] for b in BUILTINS if b["key"] == key), [])
             out.append({"id": sid, "key": key, "name": name, "kind": kind, "description": desc, "status": status,
-                        "version": v[0] if v else None, "created": created, "updated": updated, "tags": tags, "owner_id": owner, "audience": audience})
+                        "version": v[0] if v else None, "created": created, "updated": updated, "tags": tags, "owner_id": owner, "audience": audience, "bot": bool(bot)})
         return out
 
     def get(self, sid: int) -> dict | None:
-        r = self.db.execute("SELECT id, key, name, kind, description, status, created, updated, owner_id, audience FROM strategies WHERE id=?", (sid,)).fetchone()
+        r = self.db.execute("SELECT id, key, name, kind, description, status, created, updated, owner_id, audience, bot FROM strategies WHERE id=?", (sid,)).fetchone()
         if not r:
             return None
-        keys = ["id", "key", "name", "kind", "description", "status", "created", "updated", "owner_id", "audience"]
+        keys = ["id", "key", "name", "kind", "description", "status", "created", "updated", "owner_id", "audience", "bot"]
         d = dict(zip(keys, r))
+        d["bot"] = bool(d["bot"])
         v = self._version_row(sid)
         d["version"], d["spec"], d["notes"] = v[0], json.loads(v[1]), v[2]
         d["versions"] = [{"version": ver, "created": c, "notes": n} for ver, c, n in
@@ -188,6 +189,13 @@ class StrategyRepo:
         if row[0] is not None:
             raise RepoError("a user's own strategy is only ever sent to its owner")
         self.db.execute("UPDATE strategies SET audience=?, updated=? WHERE id=?", (audience, time.time(), sid))
+        self.db.commit()
+
+    def set_bot(self, sid: int, on: bool) -> None:
+        """Make a strategy available to (or take it away from) the Tradzen Bot. The bot still only trades what each user ticks in its panel."""
+        if not self.db.execute("SELECT 1 FROM strategies WHERE id=?", (sid,)).fetchone():
+            raise RepoError("strategy not found")
+        self.db.execute("UPDATE strategies SET bot=? WHERE id=?", (1 if on else 0, sid))
         self.db.commit()
 
     def owned_count(self, owner_id: int) -> int:

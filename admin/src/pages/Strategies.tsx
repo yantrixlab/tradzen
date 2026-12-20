@@ -23,6 +23,26 @@ export function StatusSelect({ s }: { s: Strategy }) {
   );
 }
 
+/** Is this strategy available to the Tradzen Bot? Off = the bot never trades it, whatever a user ticks in the bot panel. On = users who receive it may tick it there. Owner (own strategy) or staff (shared). */
+export function BotToggle({ s }: { s: Strategy }) {
+  const qc = useQueryClient();
+  const staff = useMe().data?.user.role !== 'trader';
+  const m = useMutation({
+    mutationFn: (on: boolean) => api(`/api/strategies/${s.id}/bot`, { method: 'PUT', body: { on } }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['strategies'] }); qc.invalidateQueries({ queryKey: ['strategy', String(s.id)] }); },
+  });
+  const on = !!s.bot;
+  if (s.owner_id == null && !staff) return null;                  // a shared strategy: only staff decide
+  return (
+    <button type="button" role="switch" aria-checked={on} aria-label={`${s.name}: available to the bot`} disabled={m.isPending} onClick={() => m.mutate(!on)}
+      title={m.isError ? String(m.error) : on ? 'Available to the Tradzen Bot: users can tick it in the bot panel. Click to withdraw it.' : 'Not available to the bot: it will never trade this strategy. Click to make it available.'}
+      className={`mt-1 inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-semibold transition-colors duration-200 disabled:opacity-60 ${on ? 'border-acc/60 bg-acc/20 text-[#c4b5fd]' : 'border-line text-mut hover:text-fg'}`}>
+      <span className={`relative h-3.5 w-6 rounded-full transition-colors duration-200 ${on ? 'bg-acc' : 'bg-line'}`} aria-hidden="true"><span className={`absolute top-0.5 h-2.5 w-2.5 rounded-full bg-white transition-all duration-200 ${on ? 'left-3' : 'left-0.5'}`} /></span>
+      Bot
+    </button>
+  );
+}
+
 const AUDIENCE: [string, string][] = [['admin', 'Testing (staff only)'], ['optin', 'Library (users add it)'], ['everyone', 'Everybody']];
 
 /** Who gets the signals of a shared strategy (staff only): testing -> published in the library -> sent to every user. */
@@ -152,7 +172,7 @@ export default function Strategies() {
                       {s.error && <Badge tone="down" title={s.error.join('; ')}>ERROR</Badge>}
                       <div className="note">{s.kind === 'builtin' ? 'built-in' : s.mine ? 'my strategy' : 'custom'}{s.tags.length ? ' · ' + s.tags.join(' · ') : ''}</div>
                     </td>
-                    <td className="td" data-label="Mode"><span className="inline-flex flex-wrap items-center justify-end gap-1"><StatusSelect s={s} />{staff && s.owner_id == null && <AudienceSelect s={s} />}</span></td>
+                    <td className="td" data-label="Mode"><span className="inline-flex flex-wrap items-center justify-end gap-1"><StatusSelect s={s} />{staff && s.owner_id == null && <AudienceSelect s={s} />}<BotToggle s={s} /></span></td>
                     <td className="td tabular-nums" data-label="Version">{s.version}</td>
                     <td className="td tabular-nums" data-label="Signals">{s.stats.total}</td>
                     <td className="td tabular-nums" data-label="W / L">{s.stats.wins} / {s.stats.losses}</td>

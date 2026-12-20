@@ -363,9 +363,14 @@ def m025_bot_log(conn: sqlite3.Connection) -> None:
     """)
 
 
+def m026_strategy_bot(conn: sqlite3.Connection) -> None:
+    """A strategy is only ever traded by the Tradzen Bot when its owner (a shared strategy: staff) has made it available to the bot (0 = not available)."""
+    _add_column(conn, "strategies", "bot", "INTEGER NOT NULL DEFAULT 0")
+
+
 MIGRATIONS = [(1, m001_foundation), (2, m002_backtests), (3, m003_settings), (4, m004_manual_trades), (5, m005_sweeps), (6, m006_research),
               (7, m007_broker_trades), (8, m008_broker_trades_hidden), (9, m009_guard_alerts), (10, m010_style), (11, m011_style_step), (12, m012_accounts), (13, m013_features), (14, m014_strategy_owner),
-              (15, m015_quotex_link), (16, m016_contrib), (17, m017_live_feed), (18, m018_panel_session), (19, m019_live_sessions), (20, m020_user_prefs), (21, m021_signal_entry), (22, m022_payments), (23, m023_terms_and_chain), (24, m024_zone_paper), (25, m025_bot_log)]
+              (15, m015_quotex_link), (16, m016_contrib), (17, m017_live_feed), (18, m018_panel_session), (19, m019_live_sessions), (20, m020_user_prefs), (21, m021_signal_entry), (22, m022_payments), (23, m023_terms_and_chain), (24, m024_zone_paper), (25, m025_bot_log), (26, m026_strategy_bot)]
 
 
 def schema_version(conn: sqlite3.Connection) -> int:

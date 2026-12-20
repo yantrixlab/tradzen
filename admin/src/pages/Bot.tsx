@@ -97,9 +97,10 @@ export default function Bot() {
           <span className="text-sm font-semibold">{st.detail}</span>
         </div>
         {!never && (
-          <dl className="mt-3 grid grid-cols-2 gap-2 text-sm sm:grid-cols-4">
+          <dl className="mt-3 grid grid-cols-2 gap-2 text-sm sm:grid-cols-5">
             <div><dt className="text-[11px] uppercase tracking-wide text-mut">Last report</dt><dd>{d.status.seen ? ago(d.status.seen, now) : '–'}</dd></div>
             <div><dt className="text-[11px] uppercase tracking-wide text-mut">Page is on</dt><dd>{d.status.page ? d.status.page.toUpperCase() : 'unknown'}</dd></div>
+            <div><dt className="text-[11px] uppercase tracking-wide text-mut">Your chart</dt><dd>{d.status.chart ? ({ 60: '1 min', 300: '5 min', 900: '15 min' } as Record<number, string>)[d.status.chart] ?? `${d.status.chart} s` : 'unknown'}</dd></div>
             <div><dt className="text-[11px] uppercase tracking-wide text-mut">Balance</dt><dd className="tabular-nums">{money(d.status.balance)}</dd></div>
             <div><dt className="text-[11px] uppercase tracking-wide text-mut">Live trading</dt><dd>{d.status.account === 'live' ? (d.status.armed ? 'ARMED' : 'locked') : 'locked'}{d.status.version ? <span className="note"> · v{d.status.version}</span> : null}</dd></div>
           </dl>
@@ -154,7 +155,7 @@ export default function Bot() {
                   <span className={`text-right font-semibold tabular-nums ${x.net > 0 ? 'text-up' : x.net < 0 ? 'text-down' : ''}`}>{money(x.net, true)}</span>
                 </li>))}
             </ul>
-            <p className="note mt-2">Choose which strategies the bot follows in its panel on the Quotex page: Settings → Strategies, separately for the demo and the live account. Judge a strategy only after a few hundred finished trades.</p>
+            <p className="note mt-2">Make a strategy available to the bot with its Bot switch on the Strategies page, then tick it in the bot panel on the Quotex page (Settings → Strategies, separately for the demo and the live account). The bot trades only what is both. Judge a strategy only after a few hundred finished trades.</p>
           </Card>
         </Rise>
       )}

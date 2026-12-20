@@ -81,7 +81,7 @@ export interface Strategy {
   id: number; key: string; name: string; kind: 'builtin' | 'custom'; description: string; status: string; version: number; tags: string[];
   stats: Stats; muted: boolean; running: boolean; evaluations: number; last_signal: number | null; error?: string[] | null; updated: number;
   mtg1?: Mtg1 | null; mtg1_pending?: boolean;
-  owner_id?: number | null; audience?: 'admin' | 'optin' | 'everyone'; mine?: boolean;      // owner_id null = a shared strategy; audience: who receives a shared strategy's signals
+  bot?: boolean; owner_id?: number | null; audience?: 'admin' | 'optin' | 'everyone'; mine?: boolean;      // owner_id null = a shared strategy; audience: who receives a shared strategy's signals
 }
 export interface Signal {
   id: number; created: number; symbol: string; tf: number; basis_t: number; target_t: number; direction: 'CALL' | 'PUT' | 'SKIP'; score: number;

@@ -10,7 +10,7 @@ const code = ['core.js', 'page.js', 'content.js'].map((f) => fs.readFileSync(__d
 const NOW = () => Date.now() / 1000;
 const signal = (o = {}) => ({
   kind: 'signal', id: Math.floor(Math.random() * 1e6), symbol: 'USDDZD_otc', name: 'USD/DZD (OTC)', market: 'OTC', tf: 60, direction: 'CALL', tier: 'A', strength: 0.7, agree: 3, payout: 83,
-  target_t: NOW() - 1, expire_t: NOW() + 59, strategy: 'Zone reversal', strategy_id: 7, factors: [{ name: 'Demand zone', vote: 1, note: 'fresh demand zone touched' }],
+  target_t: NOW() - 1, expire_t: NOW() + 59, strategy: 'Zone reversal', strategy_id: 7, bot: true, factors: [{ name: 'Demand zone', vote: 1, note: 'fresh demand zone touched' }],
   tier_stats: { n: 400, wins: 240, acc: 0.6, lo: 0.552, hi: 0.646 }, pair_stats: { n: 30, wins: 18, acc: 0.6, lo: 0.4, hi: 0.77 }, ...o,
 });
 
@@ -24,10 +24,11 @@ async function start({ cfg = {}, pageOpts = {} } = {}) {
     storage: { local: { get: (k, cb) => cb(JSON.parse(JSON.stringify(mem))), set: (o, cb) => { Object.assign(mem, JSON.parse(JSON.stringify(o))); cb && cb(); } }, onChanged: { addListener() {} } },
     runtime: { lastError: null, sendMessage: (m, cb) => { sent.push(m); const r = bg(m); cb && cb(r); } },
   };
+  if (!cfg.__raw) for (const k of ['demo', 'live']) mem.cfg[k] = { strategies: ['7'], ...(mem.cfg[k] || {}) };       // the bot trades nothing until a strategy is ticked: these tests tick the one their signals come from
   const state = { armedUntil: 0, killed: null, reports: [], reportOk: true };
   const bg = (m) => {
     if (m.t === 'report') { if (state.reportOk) state.reports.push(m); return { ok: state.reportOk, err: state.reportOk ? '' : 'HTTP 500' }; }
-    if (m.t === 'strategies') return { ok: true, list: [{ id: '7', name: 'Zone reversal', status: 'live', source: 'own' }, { id: '9', name: 'Scalper', status: 'live', source: 'library' }] };
+    if (m.t === 'strategies') return { ok: true, chart: { tf: 60, symbol: 'USDDZD_otc', age: 4 }, list: [{ id: '7', name: 'Zone reversal', status: 'live', source: 'own' }, { id: '9', name: 'Scalper', status: 'live', source: 'library' }] };
     if (m.t === 'poll') return { ok: true, err: '', skew: 0, armedUntil: state.armedUntil, killed: state.killed, events: [], seq: 1, ctx: null };
     if (m.t === 'kill') { state.killed = m.why; state.armedUntil = 0; return { ok: true }; }
     if (m.t === 'resume') { state.killed = null; return { ok: true }; }
@@ -73,15 +74,27 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
   assert.deepStrictEqual([rep.status.account, rep.status.enabled, rep.status.mode, rep.status.killed, rep.status.armed], ['demo', true, 'auto', null, false]);
   await t.bot.report(); assert.strictEqual(t.state.reports.at(-1).trades.length, 0, 'only a heartbeat when nothing changed'); assert.strictEqual(t.state.reports.at(-1).decisions.length, 0);
 
-  // ---- 1c. choosing strategies in the panel: the list comes from the server, a ticked strategy is the only one traded, and the choice is saved per account
-  const root1 = () => t.w.document.getElementById('tzb-host').shadowRoot;
+  // ---- 1c. strategies: the list comes from the server (only those made available to the bot), only ticked ones trade, the choice is saved per account
+  const root1 = () => t.w.document.getElementById('tzb-host').shadowRoot, tick = async (id, on) => { const el = [...root1().querySelectorAll('[data-st]')].find((b) => b.dataset.st === id); el.checked = on; el.dispatchEvent(new t.w.Event('change', { bubbles: true })); await sleep(20); };
+  await sleep(120); t.bot.S.killed = null; t.state.killed = null; t.bot.S.cfg.enabled = true; t.bot.S.busyExec = false; t.bot.S.awaiting = null; t.bot.S.pending = null;      // the unconfirmed trade of step 1 has stopped the bot by now: start clean
   await t.bot.loadStrategies(true); assert.deepStrictEqual(Object.keys(t.bot.S.known).sort(), ['7', '9']);
   t.bot.S.ui.tab = 'set'; t.bot.S.settingsDirty = true; t.bot.render(true);
-  const boxes = [...root1().querySelectorAll('[data-st]')]; assert.strictEqual(boxes.length, 2, 'one tick box per known strategy'); assert(root1().querySelector('[data-sall]').checked, 'nothing ticked = all strategies');
-  boxes.find((b) => b.dataset.st === '7').checked = true; boxes.find((b) => b.dataset.st === '7').dispatchEvent(new t.w.Event('change', { bubbles: true })); await sleep(20);
-  assert.strictEqual(JSON.stringify(t.bot.S.cfg.demo.strategies), '["7"]'); assert.strictEqual(JSON.stringify(t.mem.cfg.demo.strategies), '["7"]', 'saved');
-  const buys = t.log.buy; await t.bot.handleSignal(signal({ id: 777, strategy_id: 9, strategy: 'Scalper' }));
-  assert.strictEqual(t.log.buy, buys, 'a strategy that is not ticked is not traded'); assert.strictEqual(t.bot.S.decisions.at(-1).code, 'strategy'); assert.strictEqual(t.bot.S.decisions.at(-1).strategy, 'Scalper');
+  assert.strictEqual(root1().querySelectorAll('[data-st]').length, 2, 'one tick box per available strategy'); assert(!root1().querySelector('[data-sall]'), 'there is no all strategies switch');
+  assert.strictEqual([...root1().querySelectorAll('[data-st]')].find((b) => b.dataset.st === '7').checked, true);
+  await tick('7', false); assert.strictEqual(JSON.stringify(t.mem.cfg.demo.strategies), '[]', 'saved');
+  let buys = t.log.buy; await t.bot.handleSignal(signal({ id: 771 }));
+  assert.strictEqual(t.log.buy, buys, 'nothing ticked: nothing traded'); assert.strictEqual(t.bot.S.decisions.at(-1).code, 'no-strategy');
+  await tick('9', true); assert.strictEqual(JSON.stringify(t.mem.cfg.demo.strategies), '["9"]');
+  await t.bot.handleSignal(signal({ id: 772 })); assert.strictEqual(t.log.buy, buys, 'a strategy that is not ticked is not traded'); assert.strictEqual(t.bot.S.decisions.at(-1).code, 'strategy'); assert.strictEqual(t.bot.S.decisions.at(-1).strategy, 'Zone reversal');
+  await t.bot.handleSignal(signal({ id: 773, strategy_id: 9, strategy: 'Scalper', bot: false })); assert.strictEqual(t.bot.S.decisions.at(-1).code, 'strategy-not-bot', 'ticked but not made available to the bot by its owner');
+  t.bot.S.busyExec = false; t.bot.S.pending = null;
+  t.bot.S.ui.tab = 'bot'; t.bot.render(true); assert(/Chart timeframe: following 1 min/.test(root1().getElementById('c').textContent), root1().getElementById('c').textContent);
+
+  // ---- 1d. the timeframe follows the chart the trader has open
+  t.bot.S.ctx = { ...t.bot.S.ctx, chart: { tf: 300, age: 3 } }; await t.bot.handleSignal(signal({ id: 781, strategy_id: 9, strategy: 'Scalper', tf: 60 }));
+  assert.strictEqual(t.bot.S.decisions.at(-1).code, 'timeframe'); assert(/5 minute/.test(t.bot.S.decisions.at(-1).why), t.bot.S.decisions.at(-1).why);
+  t.bot.S.ui.tab = 'set'; t.bot.render(true); await tick('7', false); const box = root1().querySelector('[data-k="followChart"]'); box.checked = false; box.dispatchEvent(new t.w.Event('change', { bubbles: true })); await sleep(20);
+  assert.strictEqual(t.bot.S.cfg.demo.followChart, false); buys = t.log.buy; await t.bot.handleSignal(signal({ id: 782, strategy_id: 9, strategy: 'Scalper', tf: 60 })); assert.strictEqual(t.log.buy, buys + 1, 'following the chart is switched off: any timeframe trades');
   t.bot.S.ui.tab = 'bot';
 
   // ---- 2. the order opened on the OTHER account: the bot stops itself
