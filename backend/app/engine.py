@@ -33,6 +33,7 @@ from .contrib import Contributions
 from .leases import Leases
 from .live_session import Sessions
 from .zonepaper import ZonePaper
+from .tickrec import TickRecorder
 from .research import ResearchRunner
 from .sweep import SweepRunner
 from .spec import validate_spec
@@ -137,6 +138,7 @@ class Engine:
         self._load_events()
         self._load()
         self.sessions = Sessions(self)               # live sessions: the admin sends signals by hand, users watch (live_session.py); settled by the candles below
+        self.tickrec = TickRecorder()                # raw ticks of chosen pairs for the tick-level study (tickrec.py, PLAN-AI-BOT.md phase 0): off unless TICK_REC_PAIRS is set
         self.zonepaper = ZonePaper(self)             # evening-window paper test of the zone rule on the broker's own candles (zonepaper.py): read-only, no orders, no alerts
 
     # ------------------------------------------------------------------ users: private data per user
@@ -563,6 +565,7 @@ class Engine:
         """One live price. `src` is where the candles built from it are tagged ("tick" = the price feed, "tick:<account id>" = a leased ordinary account)."""
         if ts > 1e11:
             ts /= 1000.0
+        self.tickrec.add(sym, ts, price)
         ring = self.tick_ring.get(sym)
         if ring is None:
             ring = self.tick_ring[sym] = deque(maxlen=12)
