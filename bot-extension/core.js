@@ -201,7 +201,9 @@
     if (names(a.block).length && has(a.block)) return SKIP('blocked', `${ev.name || ev.symbol} is on the block list.`);
     if (names(a.allow).length && !has(a.allow)) return SKIP('not-allowed', `${ev.name || ev.symbol} is not on the allow list.`);
 
-    const payout = page.payout || ev.payout || 0;
+    // The payout box on the page belongs to the pair that is open NOW. For a signal on another pair it says nothing: use the payout the server saw for that pair (the bot re-checks after it has switched the pair).
+    const onThisPair = typeof page.pair !== 'string' || key.some((k) => k && k === norm(page.pair));
+    const payout = (onThisPair && page.payout) || ev.payout || 0;
     if (!payout) return SKIP('no-payout', 'The payout of this pair is not known, so the break-even cannot be worked out.');
     if (payout < a.minPayout) return SKIP('payout', `Payout ${payout.toFixed(0)}% is under your minimum of ${a.minPayout}%: break-even would be ${pct(breakEven(payout))}.`);
 

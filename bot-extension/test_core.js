@@ -200,4 +200,12 @@ assert.deepStrictEqual(C.parseOrders('balance/update', { liveBalance: 5 }), []);
   assert.strictEqual(C.speech('stop', { why: 'Kill switch.' }), 'The bot stopped. Kill switch.'); assert.strictEqual(C.speech('nope', {}), '');
 }
 
+// ---- the payout of the page counts only for the pair that is open on the page
+{
+  const on = (pair, payout) => run({ ev: sig({ payout: 85 }), page: { account: 'demo', payout, balance: 1000, pair } });
+  assert.strictEqual(on('Zone Pair (OTC)', 40).action, 'trade', "the page shows another pair's low payout: the signal pair's own payout (85) is used, and re-checked after the switch");
+  const same = on('EUR/USD (OTC)', 40); assert.strictEqual(same.code, 'payout', 'the page is on the signal pair: its payout counts'); assert(/Payout 40%/.test(same.why), same.why);
+  assert.strictEqual(on(undefined, 40).code, 'payout', 'no pair name given: the old behaviour');
+}
+
 console.log('core tests passed');

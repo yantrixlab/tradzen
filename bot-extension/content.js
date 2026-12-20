@@ -80,7 +80,7 @@
   function readSnapshot() { const s = page.snapshot(); const b = s.account === 'live' ? S.bal.live : s.account === 'demo' ? S.bal.demo : null; return { ...s, balance: s.balance ?? b }; }
   function decideNow(ev, snap, useSeen = true) {
     const today = C.todayStats(S.ledger.filter((t) => t.status !== 'unknown'), S.cfg.account, nowS());
-    return C.decide({ ev, cfg: S.cfg, page: { account: snap.account, payout: snap.payout, balance: snap.balance }, now: nowS(), seen: useSeen ? S.seen : null, today, armedUntil: S.armedUntil + S.skew, guard: S.ctx.guard, advice: S.ctx.advice, killed: S.killed, chart: S.ctx.chart });
+    return C.decide({ ev, cfg: S.cfg, page: { account: snap.account, payout: snap.payout, balance: snap.balance, pair: snap.pair }, now: nowS(), seen: useSeen ? S.seen : null, today, armedUntil: S.armedUntil + S.skew, guard: S.ctx.guard, advice: S.ctx.advice, killed: S.killed, chart: S.ctx.chart });
   }
   function logDecision(ev, d, extra) {
     const ex = d.explain || C.explain(ev, ev.payout);
