@@ -1,20 +1,40 @@
 <!doctype html>
 <html><head><meta charset="utf-8"><title>Tradzen Bot</title>
 <style>
-  body{margin:0;width:330px;font:13px system-ui,Segoe UI,Arial,sans-serif;background:#0f1218;color:#e6e9ef}
-  .p{padding:14px}h1{font-size:15px;margin:0 0 2px}p{color:#9aa4b5;margin:4px 0 10px;line-height:1.4}
-  label{display:block;margin:8px 0 3px;color:#aeb7c7;font-weight:600}
-  input{width:100%;box-sizing:border-box;background:#0c1017;color:#e6e9ef;border:1px solid #2b3340;border-radius:7px;padding:7px}
-  button{margin-top:12px;width:100%;padding:9px;border:0;border-radius:8px;background:#1f8f55;color:#fff;font-weight:700;cursor:pointer}
-  #msg{margin-top:10px;min-height:18px;font-weight:600}.ok{color:#35d07f}.no{color:#ff6b70}
-  .warn{margin-top:12px;padding:8px;border:1px solid #6b5a1a;background:#2d2610;color:#f5d57a;border-radius:8px;font-size:12px;line-height:1.4}
+  :root{--line:rgba(255,255,255,.09);--mut:#8a94a8;--acc:#8b7bff;--up:#2ecc8f;--dn:#ff5c64;--am:#f5b942;--ease:cubic-bezier(.2,.8,.2,1)}
+  *{box-sizing:border-box;font-family:Inter,"Segoe UI Variable","Segoe UI",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+  html{background:#0b0e15}
+  body{margin:0;width:348px;font-size:13px;line-height:1.45;color:#e8ebf2;background:radial-gradient(420px 220px at 0% -10%,rgba(139,123,255,.22),transparent 70%),#0b0e15}
+  @keyframes rise{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  @keyframes ping{0%{box-shadow:0 0 0 0 var(--c,rgba(46,204,143,.55))}75%,100%{box-shadow:0 0 0 7px transparent}}
+  .p{padding:16px}.p>*{animation:rise .45s var(--ease) both}.p>*:nth-child(2){animation-delay:.05s}.p>*:nth-child(3){animation-delay:.1s}.p>*:nth-child(4){animation-delay:.15s}.p>*:nth-child(5){animation-delay:.2s}.p>*:nth-child(6){animation-delay:.25s}.p>*:nth-child(7){animation-delay:.3s}
+  .top{display:flex;align-items:center;gap:10px}
+  .logo{display:grid;place-items:center;width:34px;height:34px;border-radius:11px;font-size:17px;background:linear-gradient(135deg,var(--acc),#5b8cff);box-shadow:0 6px 20px rgba(139,123,255,.45)}
+  h1{font-size:16px;margin:0;letter-spacing:-.015em}#ver{color:var(--mut);font-weight:500;font-size:11px;margin-left:4px}
+  .st{margin-left:auto;display:flex;align-items:center;gap:6px;padding:4px 9px;border-radius:999px;font-size:10.5px;font-weight:700;letter-spacing:.04em;color:var(--mut);border:1px solid var(--line);background:rgba(255,255,255,.04);transition:all .3s}
+  .st i{width:7px;height:7px;border-radius:50%;background:#4a5366;transition:background .3s}
+  .st.ok{color:var(--up);border-color:rgba(46,204,143,.35);background:rgba(46,204,143,.08)}.st.ok i{background:var(--up);animation:ping 1.8s ease-out infinite}
+  .st.no{color:var(--dn);border-color:rgba(255,92,100,.35);background:rgba(255,92,100,.08)}.st.no i{background:var(--dn)}
+  .lead{color:var(--mut);margin:12px 0 4px}
+  label{display:block;margin:12px 0 5px;color:#b3bccd;font-weight:600;font-size:12px}
+  input{width:100%;background:rgba(0,0,0,.3);color:#e8ebf2;border:1px solid var(--line);border-radius:11px;padding:10px 12px;font-size:13px;transition:border-color .2s,box-shadow .2s,background .2s}
+  input::placeholder{color:#5d6679}input:hover{border-color:rgba(255,255,255,.16)}input:focus{outline:none;border-color:var(--acc);box-shadow:0 0 0 3px rgba(139,123,255,.22);background:rgba(0,0,0,.4)}
+  button{position:relative;margin-top:16px;width:100%;padding:11px;border:0;border-radius:12px;color:#fff;font-weight:700;font-size:13.5px;cursor:pointer;letter-spacing:.01em;
+    background:linear-gradient(180deg,#27b97a,#1b9462);box-shadow:0 8px 22px rgba(39,185,122,.28);transition:transform .15s var(--ease),filter .2s,box-shadow .25s}
+  button:hover{filter:brightness(1.1);transform:translateY(-1px);box-shadow:0 12px 26px rgba(39,185,122,.34)}button:active{transform:scale(.98)}button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+  button.busy{pointer-events:none;color:transparent}button.busy::after{content:"";position:absolute;inset:0;margin:auto;width:17px;height:17px;border-radius:50%;border:2px solid rgba(255,255,255,.35);border-top-color:#fff;animation:spin .7s linear infinite}
+  #msg{margin-top:12px;min-height:20px;padding:0;font-weight:600;border-radius:10px;transition:all .3s}
+  #msg.ok,#msg.no{padding:8px 11px;animation:rise .3s var(--ease) both}#msg.ok{color:var(--up);background:rgba(46,204,143,.09);border:1px solid rgba(46,204,143,.3)}#msg.no{color:#ff9aa0;background:rgba(255,92,100,.09);border:1px solid rgba(255,92,100,.3)}
+  .warn{margin-top:14px;padding:10px 12px;border:1px solid rgba(245,185,66,.3);background:rgba(245,185,66,.08);color:#f5d68a;border-radius:12px;font-size:12px;line-height:1.5}
+  @media (prefers-reduced-motion:reduce){*{animation-duration:.001s!important;transition-duration:.001s!important}}
 </style></head>
 <body><div class="p">
-  <h1>Tradzen Bot <span id="ver" style="color:#8b95a7;font-weight:400"></span></h1>
-  <p>Connects the bot to your Tradzen server for signals. The bot panel itself appears on your Quotex tab.</p>
-  <label for="url">Tradzen server address</label><input id="url" placeholder="http://127.0.0.1:8787">
-  <label for="tok">Access token (My account page)</label><input id="tok" type="password" placeholder="leave empty on a local server">
+  <div class="top"><div class="logo">⚡</div><h1>Tradzen Bot<span id="ver"></span></h1><span class="st" id="st"><i></i><span id="stt">NOT CHECKED</span></span></div>
+  <p class="lead">Connects the bot to your Tradzen server for signals. The bot panel itself appears on your Quotex tab.</p>
+  <div><label for="url">Tradzen server address</label><input id="url" placeholder="http://127.0.0.1:8787" autocomplete="off" spellcheck="false"></div>
+  <div><label for="tok">Access token (My account page)</label><input id="tok" type="password" placeholder="leave empty on a local server" autocomplete="off"></div>
   <button id="save">Save and test</button>
-  <div id="msg"></div>
+  <div id="msg" role="status" aria-live="polite"></div>
   <div class="warn">Automated trading carries a real risk of loss, and your broker's terms may not allow it. Start on the demo account, and read what the panel says before arming real-money trading.</div>
 </div><script src="popup.js"></script></body></html>

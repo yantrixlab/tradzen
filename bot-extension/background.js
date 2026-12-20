@@ -43,6 +43,21 @@ async function report(m) {
   } catch (e) { return { ok: false, err: ctl.signal.aborted ? 'timeout' : String((e && e.message) || e) }; } finally { clearTimeout(timer); }
 }
 
+/** The strategies this account can follow: its own and the published ones it receives. Either list failing just leaves the other. */
+async function strategies() {
+  const c = await conn(), out = new Map();
+  for (const [path, source] of [['/api/strategies', 'own'], ['/api/library', 'library']]) {
+    try {
+      const j = await api(path, c);
+      for (const s of Array.isArray(j) ? j : []) {
+        if (!s || s.id === undefined || s.id === null || (source === 'library' && s.receiving === false)) continue;
+        if (!out.has(String(s.id))) out.set(String(s.id), { id: String(s.id), name: String(s.name || s.key || s.id).slice(0, 80), status: String(s.status || ''), source });
+      }
+    } catch (_) { /* the other list may still work */ }
+  }
+  return { ok: out.size > 0, list: [...out.values()] };
+}
+
 async function poll(m) {
   const st = await session.get(['armedUntil', 'killed']);
   const out = { ok: lastOk, err: lastErr, skew, armedUntil: st.armedUntil || 0, killed: st.killed || null, events: [], seq: m.after, ctx: null };
@@ -72,6 +87,7 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
     switch (m && m.t) {
       case 'poll': return reply(await poll(m));
       case 'report': return reply(await report(m));
+      case 'strategies': return reply(await strategies());
       case 'kill': await session.set({ killed: String(m.why || 'stopped').slice(0, 300), armedUntil: 0 }); return reply({ ok: true });
       case 'resume': await chrome.storage.session.remove('killed'); return reply({ ok: true });
       case 'arm': { const until = Math.floor(Date.now() / 1000) + Math.round(Math.min(480, Math.max(5, +m.minutes || 120)) * 60); await session.set({ armedUntil: until }); return reply({ ok: true, armedUntil: until }); }

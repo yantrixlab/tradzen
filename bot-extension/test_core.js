@@ -153,4 +153,19 @@ assert.deepStrictEqual(C.parseOrders('balance/update', { liveBalance: 5 }), []);
   assert.strictEqual(C.reportDelta(many, [], { trades: {}, decisions: new Set() }).trades.length, 300, 'a batch is capped');
 }
 
+// ---- choosing strategies: none ticked = all; otherwise only the ticked ones, by id (a renamed strategy keeps its place)
+{
+  const withStrat = (list) => cfgOf('demo', { strategies: list });
+  assert.deepStrictEqual(C.normalizeAccount({ strategies: [3, '4', ' ', null, '4'] }, 'demo').strategies, ['3', '4'], 'ids are cleaned and de-duplicated');
+  assert.deepStrictEqual(C.normalizeAccount({ strategies: 'zone' }, 'demo').strategies, [], 'a wrong type falls back to all');
+  assert.deepStrictEqual(C.normalizeAccount(C.normalizeAccount({ strategies: ['9'] }, 'live'), 'live').strategies, ['9'], 'normalizing twice changes nothing');
+  assert.strictEqual(C.strategyKey({ strategy_id: 7, strategy: 'Zone' }), '7'); assert.strictEqual(C.strategyKey({ strategy: 'Zone X' }), 'zonex');
+  assert.strictEqual(run({ ev: sig({ strategy_id: 7 }), cfg: withStrat([]) }).action, 'trade', 'nothing ticked follows everything');
+  assert.strictEqual(run({ ev: sig({ strategy_id: 7 }), cfg: withStrat(['7', '8']) }).action, 'trade');
+  const no = run({ ev: sig({ strategy_id: 9, strategy: 'Scalper' }), cfg: withStrat(['7']) });
+  assert.strictEqual(no.action, 'skip'); assert.strictEqual(no.code, 'strategy'); assert(/Scalper/.test(no.why), no.why);
+  assert.strictEqual(run({ ev: sig({ strategy: 'Zone reversal' }), cfg: withStrat(['zonereversal']) }).action, 'trade', 'a signal without an id is matched by name');
+  assert.strictEqual(C.normalizeAccount(null, 'live').strategies.length, 0);
+}
+
 console.log('core tests passed');

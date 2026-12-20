@@ -63,7 +63,7 @@ def clean_decision(d: dict, now: float) -> dict | None:
     sig = _s(d.get("sig"), 40)
     if ts is None or not sig:
         return None
-    return {"sig": sig, "ts": ts, "account": _acct(d.get("account")), "name": _s(d.get("name"), 60), "side": d.get("side") if d.get("side") in ("CALL", "PUT", "SKIP") else "",
+    return {"sig": sig, "ts": ts, "account": _acct(d.get("account")), "name": _s(d.get("name"), 60), "strategy": _s(d.get("strategy"), 80), "side": d.get("side") if d.get("side") in ("CALL", "PUT", "SKIP") else "",
             "action": d.get("action") if d.get("action") in ("trade", "skip") else "skip", "code": _s(d.get("code") or "trade", 40), "why": _s(d.get("why"), 400),
             "explain": _s(d.get("explain"), 1500), "note": _s(d.get("note"), 200)}
 
@@ -166,8 +166,12 @@ class BotLog:
         for d in decisions:
             if d["action"] == "skip":
                 skips[d["code"]] = skips.get(d["code"], 0) + 1
+        strat: dict[str, list[dict]] = {}
+        for t in trades:
+            strat.setdefault(t.get("strategy") or "unknown", []).append(t)
+        by_strategy = sorted(({"strategy": k, **self.totals(v)} for k, v in strat.items()), key=lambda r: (-r["finished"], r["strategy"]))
         by_acct = {a: self.totals([t for t in trades if t["account"] == a]) for a in ACCOUNTS}
         return {"now": now, "status": self.status(now), "account": account, "days": days, "today": self.totals([t for t in trades if day(t["ts"]) == today]),
-                "all": self.totals(trades), "by_account": by_acct, "per_day": sorted(per_day.values(), key=lambda r: r["day"])[-60:],
+                "all": self.totals(trades), "by_account": by_acct, "by_strategy": by_strategy, "per_day": sorted(per_day.values(), key=lambda r: r["day"])[-60:],
                 "trades": trades[:limit], "decisions": decisions[:limit], "skips": sorted(({"code": k, "n": v} for k, v in skips.items()), key=lambda r: -r["n"]),
                 "taken": sum(1 for d in decisions if d["action"] == "trade"), "looked_at": len(decisions)}

@@ -118,3 +118,13 @@ def test_the_routes_are_behind_sign_in_and_their_own_switch():
     assert auth.match("POST", "/api/bot/report") == ("any", "menu.bot")
     assert auth.match("GET", "/api/bot") == ("any", "menu.bot")
     assert auth.match("DELETE", "/api/bot/log") == ("any", "menu.bot")
+
+
+def test_the_record_is_also_totalled_per_strategy():
+    b = log()
+    b.report([trade("1", strategy="Zone"), trade("2", "loss", -10, strategy="Zone"), trade("3", strategy="Scalper"), trade("4", strategy="")], [decision("9", strategy="Scalper")], None, now=NOW)
+    o = b.overview(now=NOW)
+    by = {r["strategy"]: r for r in o["by_strategy"]}
+    assert set(by) == {"Zone", "Scalper", "unknown"} and by["Zone"]["finished"] == 2 and by["Zone"]["wins"] == 1 and by["Zone"]["net"] == -1.5
+    assert o["by_strategy"][0]["strategy"] == "Zone", "the one with most finished trades first"
+    assert o["decisions"][0]["strategy"] == "Scalper"

@@ -17,12 +17,12 @@
   const DEFAULT_ACCOUNT = {
     demo: {
       mode: 'auto', stakeKind: 'fixed', stake: 1, stakePct: 1, maxStake: 10, maxStakePct: 100,
-      proof: 'off', minSample: 30, minPayout: 70, tiers: 'AB', otc: true, live: true, allow: '', block: '',
+      proof: 'off', minSample: 30, minPayout: 70, tiers: 'AB', otc: true, live: true, allow: '', block: '', strategies: [],
       maxTrades: 50, maxLosses: 5, dailyLoss: 0, dailyTarget: 0, cooldown: 0, maxLate: 8, followGuard: true, expiry: 'candle', expirySec: 60,
     },
     live: {
       mode: 'confirm', stakeKind: 'fixed', stake: 1, stakePct: 1, maxStake: 2, maxStakePct: 2,
-      proof: 'proven', minSample: 100, minPayout: 80, tiers: 'A', otc: true, live: true, allow: '', block: '',
+      proof: 'proven', minSample: 100, minPayout: 80, tiers: 'A', otc: true, live: true, allow: '', block: '', strategies: [],
       maxTrades: 10, maxLosses: 2, dailyLoss: 5, dailyTarget: 0, cooldown: 60, maxLate: 6, followGuard: true, expiry: 'candle', expirySec: 60,
     },
   };
@@ -32,6 +32,9 @@
   const oneOf = (v, list, d) => (list.includes(v) ? v : d);
   const bool = (v, d) => (typeof v === 'boolean' ? v : d);
   const text = (v, d) => (typeof v === 'string' ? v.slice(0, 400) : d);
+  const keyList = (v, d) => (Array.isArray(v) ? [...new Set(v.filter((x) => (typeof x === 'string' || typeof x === 'number') && String(x).trim()).map((x) => String(x).trim().slice(0, 60)))].slice(0, 100) : d);
+  /** The key of the strategy behind a signal: its id (names can change), else its name. */
+  const strategyKey = (ev) => (ev && ev.strategy_id !== undefined && ev.strategy_id !== null ? String(ev.strategy_id) : norm((ev && ev.strategy) || ''));
 
   /** Every stored setting goes through here, so a bad or hand-edited value can never make the bot riskier than its limits say. */
   function normalizeAccount(raw, kind) {
@@ -40,7 +43,7 @@
       mode: oneOf(r.mode, MODES, d.mode), stakeKind: oneOf(r.stakeKind, STAKE_KINDS, d.stakeKind),
       stake: num(r.stake, d.stake, 0.01, 100000), stakePct: num(r.stakePct, d.stakePct, 0.01, 100), maxStake: num(r.maxStake, d.maxStake, 0.01, 100000), maxStakePct: num(r.maxStakePct, d.maxStakePct, 0.01, 100),
       proof: oneOf(r.proof, PROOF, d.proof), minSample: num(r.minSample, d.minSample, 1, 100000), minPayout: num(r.minPayout, d.minPayout, 0, 100),
-      tiers: oneOf(r.tiers, ['A', 'AB'], d.tiers), otc: bool(r.otc, d.otc), live: bool(r.live, d.live), allow: text(r.allow, d.allow), block: text(r.block, d.block),
+      tiers: oneOf(r.tiers, ['A', 'AB'], d.tiers), otc: bool(r.otc, d.otc), live: bool(r.live, d.live), allow: text(r.allow, d.allow), block: text(r.block, d.block), strategies: keyList(r.strategies, d.strategies),
       maxTrades: Math.round(num(r.maxTrades, d.maxTrades, 0, 10000)), maxLosses: Math.round(num(r.maxLosses, d.maxLosses, 0, 1000)),
       dailyLoss: num(r.dailyLoss, d.dailyLoss, 0, 1e9), dailyTarget: num(r.dailyTarget, d.dailyTarget, 0, 1e9), cooldown: Math.round(num(r.cooldown, d.cooldown, 0, 86400)),
       maxLate: num(r.maxLate, d.maxLate, 1, 60), followGuard: bool(r.followGuard, d.followGuard), expiry: oneOf(r.expiry, ['candle', 'fixed'], d.expiry), expirySec: Math.round(num(r.expirySec, d.expirySec, 5, 3600)),
@@ -165,6 +168,7 @@
     if (ev.expire_t && ev.expire_t - now < 5) return SKIP('expired', 'The candle this signal is about is already over.');
     if (ev.direction !== 'CALL' && ev.direction !== 'PUT') return SKIP('no-side', 'The signal says SKIP: no side to take.');
     if (ev.tier === 'B' && a.tiers === 'A') return SKIP('tier', 'A tier-B signal; this account is set to tier A only.');
+    if (a.strategies.length && !a.strategies.includes(strategyKey(ev))) return SKIP('strategy', `This signal comes from "${ev.strategy || 'an unknown strategy'}", which is not one of the strategies this account follows.`);
     const market = ev.market === 'OTC' ? 'otc' : 'live';
     if (!a[market]) return SKIP('market', `${market === 'otc' ? 'OTC' : 'Real-market'} pairs are switched off for this account.`);
     const key = [ev.symbol, ev.name].map(norm), has = (list) => names(list).some((n) => key.some((k) => k.includes(norm(n))));
@@ -275,6 +279,6 @@
     };
   }
 
-  const api = { DEFAULT_ACCOUNT, DEFAULT_GLOBAL, PROOF, MODES, STAKE_KINDS, normalizeAccount, normalizeConfig, breakEven, wilson, recordOf, proofOf, explain, dayKey, todayStats, decide, settle, parseOrders, pct, money, norm, reportDelta, decisionKey };
+  const api = { DEFAULT_ACCOUNT, DEFAULT_GLOBAL, PROOF, MODES, STAKE_KINDS, normalizeAccount, normalizeConfig, breakEven, wilson, recordOf, proofOf, explain, dayKey, todayStats, decide, settle, parseOrders, pct, money, norm, reportDelta, decisionKey, strategyKey };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.TZB_CORE = api;
 })(typeof window !== 'undefined' ? window : globalThis);

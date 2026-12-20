@@ -20,7 +20,7 @@
     cfg: C.normalizeConfig(null), ledger: [], decisions: [], ui: { x: 24, y: 150, min: false, tab: 'bot' },
     conn: { ok: null, err: '' }, skew: 0, armedUntil: 0, killed: null, bal: { live: null, demo: null },
     status: { tone: 'idle', text: 'Loading…' }, current: null, awaiting: null, pending: null, busyExec: false, result: null, check: null, ctx: { guard: null, advice: null },
-    seen: new Set(), lastSeq: null,
+    seen: new Set(), lastSeq: null, known: {}, knownAt: 0,
   };
   let page = PG.create(document, window, S.cfg.selectors);
   const nowS = () => Date.now() / 1000 + S.skew;                    // the server's clock
@@ -30,6 +30,24 @@
   const saveLedger = () => { S.ledger = S.ledger.slice(-1000); return store.set({ ledger: S.ledger }); };
   const saveDecisions = () => { S.decisions = S.decisions.slice(-200); return store.set({ decisions: S.decisions }); };
   function setStatus(tone, text) { S.status = { tone, text }; render(); }
+
+  // ------------------------------------------------------------------ strategies: which ones this account follows (none ticked = all)
+  const saveKnown = () => store.set({ known: S.known });
+  /** A strategy a signal came from is added to the list you can pick from, even if the server's list could not be read. */
+  function learn(ev) {
+    const k = C.strategyKey(ev);
+    const byName = (id) => String(S.known[id].name).toLowerCase().replace(/[^a-z0-9]/g, '') === k;
+    if (ev.strategy_id === undefined || ev.strategy_id === null) { if (Object.keys(S.known).some(byName)) return; }      // a signal without an id is not a new strategy when its name is already listed
+    if (!k || (S.known[k] && S.known[k].name === (ev.strategy || S.known[k].name))) return;
+    S.known[k] = { name: String(ev.strategy || k).slice(0, 80), status: (S.known[k] && S.known[k].status) || '' }; saveKnown(); S.settingsDirty = true;
+  }
+  async function loadStrategies(force) {
+    if (!force && Date.now() - S.knownAt < 30000) return;
+    S.knownAt = Date.now();
+    const r = await send({ t: 'strategies' });
+    if (r && r.ok) { for (const x of r.list) S.known[x.id] = { name: x.name, status: x.status }; saveKnown(); S.settingsDirty = true; render(true); }
+  }
+  const followed = () => acct().strategies.map((k) => (S.known[k] && S.known[k].name) || k);
 
   // ------------------------------------------------------------------ decisions
   let snapAt = 0, snapMemo = null;
@@ -44,12 +62,13 @@
   }
   function logDecision(ev, d, extra) {
     const ex = d.explain || C.explain(ev, ev.payout);
-    S.decisions.push({ ts: nowS(), sig: ev.id, name: ev.name || ev.symbol, side: ev.direction, action: d.action, code: d.code || 'trade', why: d.why, explain: ex.text, account: S.cfg.account, ...extra });
+    S.decisions.push({ ts: nowS(), sig: ev.id, name: ev.name || ev.symbol, strategy: ev.strategy || '', side: ev.direction, action: d.action, code: d.code || 'trade', why: d.why, explain: ex.text, account: S.cfg.account, ...extra });
     saveDecisions();
   }
 
   async function handleSignal(ev) {
     if (!ev || ev.kind !== 'signal' || S.seen.has(String(ev.id))) return;
+    learn(ev);
     const snap = snapshot();
     if (S.busyExec || S.awaiting) { S.seen.add(String(ev.id)); logDecision(ev, { action: 'skip', code: 'busy', why: 'Still working on the previous signal.' }); return; }
     const d = decideNow(ev, snap);
@@ -159,6 +178,7 @@
         if (e && o.status !== 'open') {
           e.status = o.status; e.net = o.net; e.closedAt = nowS(); saveLedger();
           S.result = { ...e, until: Date.now() + 12000 };
+          fx(o.status === 'win' ? 'win' : o.status === 'loss' ? 'bad' : '');
           setStatus(o.status === 'win' ? 'win' : o.status === 'loss' ? 'bad' : 'idle', `${o.status.toUpperCase()} ${o.net >= 0 ? '+' : ''}${C.money(o.net || 0)} on ${e.name}`);
         }
       }
@@ -170,7 +190,7 @@
   async function kill(why) {
     S.cfg.enabled = false; S.killed = why; S.awaiting = null; S.armedUntil = 0; S.busyExec = false;
     await saveCfg(); await send({ t: 'kill', why });
-    setStatus('bad', 'STOPPED: ' + why);
+    fx('bad'); setStatus('bad', 'STOPPED: ' + why);
   }
   async function setEnabled(on) {
     if (on) {
@@ -240,37 +260,75 @@
 
   // ------------------------------------------------------------------ the panel
   const CSS = `
-  :host{all:initial} *{box-sizing:border-box;font-family:Inter,system-ui,Segoe UI,Arial,sans-serif}
-  .w{position:fixed;z-index:2147483000;width:312px;max-height:86vh;overflow:auto;background:#0f1218;color:#e6e9ef;border:1px solid #2b3340;border-radius:14px;box-shadow:0 10px 40px #000a;font-size:12px}
-  .w.live{border-color:#e5484d;box-shadow:0 0 0 1px #e5484d55,0 10px 40px #000a}
-  .h{display:flex;align-items:center;gap:8px;padding:9px 10px;cursor:move;border-bottom:1px solid #222a36;position:sticky;top:0;background:#0f1218;z-index:2}
-  .h b{font-size:13px}.chip{padding:2px 7px;border-radius:999px;font-size:10px;font-weight:700;letter-spacing:.04em}
-  .demo{background:#2a2410;color:#f5c542;border:1px solid #6b5a1a}.livec{background:#3a1416;color:#ff6b70;border:1px solid #8a2a2e}
-  .sp{flex:1}.ib{all:unset;cursor:pointer;padding:2px 6px;border-radius:6px;color:#9aa4b5}.ib:hover{background:#1c2330;color:#fff}
-  .tabs{display:flex;gap:2px;padding:6px 8px 0}.tab{all:unset;cursor:pointer;padding:5px 10px;border-radius:7px 7px 0 0;color:#8b95a7;font-weight:600}.tab.on{background:#1a212d;color:#fff}
-  .b{padding:10px;background:#131923;border-radius:0 0 12px 12px}.card{background:#0f1218;border:1px solid #232c3a;border-radius:10px;padding:9px;margin-bottom:8px}
-  .seg{display:flex;background:#0c1017;border:1px solid #232c3a;border-radius:9px;overflow:hidden}.seg button{all:unset;flex:1;text-align:center;padding:6px 0;cursor:pointer;font-weight:700;color:#8b95a7}
-  .seg button.on.d{background:#3a3010;color:#f5c542}.seg button.on.l{background:#4a1a1d;color:#ff6b70}
-  .big{font-size:14px;font-weight:700;line-height:1.3}.mut{color:#8b95a7}.row{display:flex;gap:8px;align-items:center;justify-content:space-between}
-  .tone-win{color:#35d07f}.tone-bad{color:#ff6b70}.tone-ask{color:#f5c542}.tone-open{color:#5aa9ff}.tone-skip{color:#b6bfce}
-  .btn{all:unset;cursor:pointer;text-align:center;padding:9px;border-radius:9px;font-weight:700;display:block;width:100%}
-  .go{background:#1f8f55;color:#fff}.stop{background:#2a3242;color:#fff}.dang{background:#b3262c;color:#fff}.warn{background:#8a6d12;color:#fff}.btn:disabled,.btn.off{opacity:.45;cursor:not-allowed}
-  .grid{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;text-align:center}.grid div b{display:block;font-size:14px}
-  .why{white-space:pre-wrap;line-height:1.45;color:#cfd6e4;max-height:210px;overflow:auto}.side{font-weight:800;font-size:15px}.up{color:#35d07f}.dn{color:#ff6b70}
-  label{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:3px 0}label span{color:#aeb7c7;flex:1}
-  input,select,textarea{background:#0c1017;color:#e6e9ef;border:1px solid #2b3340;border-radius:6px;padding:4px 6px;width:104px;font-size:12px}input[type=checkbox]{width:auto}textarea{width:100%}
-  h4{margin:10px 0 4px;font-size:11px;letter-spacing:.06em;color:#8b95a7;text-transform:uppercase}.ok{color:#35d07f}.no{color:#ff6b70}.log div{border-top:1px solid #222a36;padding:6px 0}.log small{color:#8b95a7;display:block}
-  .banner{padding:7px 9px;border-radius:8px;margin-bottom:8px;font-weight:600}.banner.bad{background:#3a1416;color:#ffb3b6;border:1px solid #8a2a2e}.banner.warn{background:#2d2610;color:#f5d57a;border:1px solid #6b5a1a}
-  details summary{cursor:pointer;color:#8b95a7;margin-top:4px}`;
+  :host{all:initial}
+  *{box-sizing:border-box;font-family:Inter,"Segoe UI Variable","Segoe UI",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+  :host{--bg:#0b0e15;--s1:rgba(255,255,255,.035);--s2:rgba(255,255,255,.06);--line:rgba(255,255,255,.08);--tx:#e8ebf2;--mut:#8a94a8;--acc:#8b7bff;--up:#2ecc8f;--dn:#ff5c64;--am:#f5b942;--ease:cubic-bezier(.2,.8,.2,1)}
+  @keyframes tzb-swap{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+  @keyframes tzb-ping{0%{box-shadow:0 0 0 0 var(--c)}80%,100%{box-shadow:0 0 0 7px transparent}}
+  @keyframes tzb-glow{0%,100%{box-shadow:0 0 0 1px rgba(255,92,100,.35),0 14px 44px rgba(0,0,0,.6),0 0 0 0 rgba(255,92,100,.0)}50%{box-shadow:0 0 0 1px rgba(255,92,100,.55),0 14px 44px rgba(0,0,0,.6),0 0 26px 2px rgba(255,92,100,.22)}}
+  .w{position:fixed;z-index:2147483000;width:328px;max-height:88vh;display:flex;flex-direction:column;overflow:hidden;color:var(--tx);font-size:12.5px;line-height:1.4;
+    background:linear-gradient(180deg,rgba(24,28,40,.97),rgba(11,14,21,.98));backdrop-filter:blur(14px);border:1px solid var(--line);border-radius:18px;
+    box-shadow:0 14px 44px rgba(0,0,0,.6),inset 0 1px 0 rgba(255,255,255,.06);transition:border-color .3s,box-shadow .3s}
+  .w.live{border-color:rgba(255,92,100,.55);animation:tzb-glow 3.2s ease-in-out infinite}
+  .fx{position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:5}
+  .h{display:flex;align-items:center;gap:9px;padding:11px 12px;cursor:grab;user-select:none;flex:none;border-bottom:1px solid var(--line)}
+  .h:active{cursor:grabbing}.h b{font-size:13.5px;font-weight:700;letter-spacing:-.01em}
+  .logo{display:grid;place-items:center;width:24px;height:24px;border-radius:8px;background:linear-gradient(135deg,var(--acc),#5b8cff);font-size:13px;box-shadow:0 4px 14px rgba(139,123,255,.45)}
+  .chip{padding:3px 8px;border-radius:999px;font-size:9.5px;font-weight:800;letter-spacing:.08em;transition:background .3s,color .3s,border-color .3s}
+  .demo{background:rgba(245,185,66,.12);color:var(--am);border:1px solid rgba(245,185,66,.35)}.livec{background:rgba(255,92,100,.14);color:var(--dn);border:1px solid rgba(255,92,100,.45)}
+  .dot{width:8px;height:8px;border-radius:50%;background:#4a5366;transition:background .3s;--c:transparent}
+  .dot.run{background:var(--up);--c:rgba(46,204,143,.55);animation:tzb-ping 1.8s ease-out infinite}.dot.live{background:var(--dn);--c:rgba(255,92,100,.6);animation:tzb-ping 1.2s ease-out infinite}.dot.bad{background:var(--dn)}
+  .sp{flex:1}.ib{all:unset;cursor:pointer;display:grid;place-items:center;width:26px;height:26px;border-radius:8px;color:var(--mut);transition:background .2s,color .2s,transform .3s var(--ease)}
+  .ib:hover{background:var(--s2);color:#fff}.w.min #min{transform:rotate(-90deg)}
+  .fold{display:grid;grid-template-rows:1fr;flex:1;min-height:0;transition:grid-template-rows .38s var(--ease)}.w.min .fold{grid-template-rows:0fr}
+  .inner{min-height:0;overflow:auto;scrollbar-width:thin;scrollbar-color:#2c3446 transparent}.w.min .inner{overflow:hidden}
+  .tabs{position:relative;display:flex;margin:10px 12px 0;padding:3px;background:var(--s1);border:1px solid var(--line);border-radius:11px}
+  .tab{all:unset;position:relative;z-index:1;flex:1;text-align:center;cursor:pointer;padding:6px 0;border-radius:8px;color:var(--mut);font-weight:650;transition:color .25s}
+  .tab:hover{color:#cfd5e3}.tab.on{color:#fff}
+  .ind{position:absolute;top:3px;bottom:3px;left:3px;width:calc((100% - 6px)/3);border-radius:8px;background:var(--s2);box-shadow:inset 0 0 0 1px rgba(255,255,255,.07),0 2px 8px rgba(0,0,0,.3);transition:transform .35s var(--ease)}
+  #c.swap{animation:tzb-swap .28s var(--ease)}
+  .b{padding:12px}
+  .card{background:var(--s1);border:1px solid var(--line);border-radius:13px;padding:11px;margin-bottom:9px;transition:border-color .3s,background .3s}
+  .seg{display:flex;padding:3px;gap:3px;background:var(--s1);border:1px solid var(--line);border-radius:12px}
+  .seg button{all:unset;flex:1;text-align:center;padding:7px 0;border-radius:9px;cursor:pointer;font-weight:750;letter-spacing:.03em;color:var(--mut);transition:background .25s,color .25s,transform .15s}
+  .seg button:hover{color:#fff}.seg button:active{transform:scale(.97)}
+  .seg button.on.d{background:rgba(245,185,66,.15);color:var(--am);box-shadow:inset 0 0 0 1px rgba(245,185,66,.35)}.seg button.on.l{background:rgba(255,92,100,.16);color:var(--dn);box-shadow:inset 0 0 0 1px rgba(255,92,100,.45)}
+  .big{font-size:14px;font-weight:700;line-height:1.35;letter-spacing:-.01em}.mut{color:var(--mut)}.row{display:flex;gap:8px;align-items:center;justify-content:space-between}
+  .tone-win{color:var(--up)}.tone-bad{color:var(--dn)}.tone-ask{color:var(--am)}.tone-open{color:#6aa8ff}.tone-skip{color:#b4bccd}.tone-work{color:#b9b0ff}
+  .btn,.tab,.seg button,.ib{box-sizing:border-box}
+  .btn{all:unset;box-sizing:border-box;cursor:pointer;text-align:center;padding:10px;border-radius:11px;font-weight:700;display:block;width:100%;letter-spacing:.01em;
+    transition:transform .15s var(--ease),filter .2s,box-shadow .25s,background .25s}
+  .btn:hover{filter:brightness(1.12);transform:translateY(-1px)}.btn:active{transform:translateY(0) scale(.98)}.btn:focus-visible,.tab:focus-visible,.ib:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+  .go{background:linear-gradient(180deg,#27b97a,#1b9462);color:#fff;box-shadow:0 6px 18px rgba(39,185,122,.28)}.stop{background:var(--s2);color:#fff;box-shadow:inset 0 0 0 1px var(--line)}
+  .dang{background:linear-gradient(180deg,#e5484d,#bd2a31);color:#fff;box-shadow:0 6px 18px rgba(229,72,77,.28)}.warn{background:linear-gradient(180deg,#b88a16,#8f6a0f);color:#fff}
+  .btn:disabled,.btn.off{opacity:.4;cursor:not-allowed;filter:none;transform:none}
+  .grid{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;text-align:center}.grid div{padding:7px 2px;border-radius:10px;background:var(--s1);font-size:10.5px}
+  .grid div b{display:block;margin-top:2px;font-size:15px;font-weight:750;letter-spacing:-.02em;font-variant-numeric:tabular-nums;color:var(--tx)}
+  .grid div b.tone-win{color:var(--up)}.grid div b.tone-bad{color:var(--dn)}
+  .why{white-space:pre-wrap;line-height:1.5;color:#cdd3e1;max-height:210px;overflow:auto;scrollbar-width:thin;scrollbar-color:#2c3446 transparent}
+  .side{font-weight:800;font-size:15px;letter-spacing:-.01em}.up{color:var(--up)}.dn{color:var(--dn)}
+  label{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:4px 0}label span{color:#b3bccd;flex:1}
+  input,select,textarea{background:rgba(0,0,0,.28);color:var(--tx);border:1px solid var(--line);border-radius:8px;padding:5px 8px;width:112px;font-size:12px;transition:border-color .2s,box-shadow .2s}
+  input:focus,select:focus,textarea:focus{outline:none;border-color:var(--acc);box-shadow:0 0 0 3px rgba(139,123,255,.2)}input[type=checkbox]{width:auto;accent-color:var(--acc)}textarea{width:100%}
+  h4{margin:14px 0 5px;font-size:10.5px;font-weight:750;letter-spacing:.09em;color:var(--mut);text-transform:uppercase}.ok{color:var(--up)}.no{color:var(--dn)}
+  .log div{border-top:1px solid var(--line);padding:8px 0}.log small{color:var(--mut);display:block;margin-top:1px}
+  .banner{padding:9px 11px;border-radius:11px;margin-bottom:9px;font-weight:600;animation:tzb-swap .3s var(--ease)}
+  .banner.bad{background:rgba(255,92,100,.1);color:#ffb7bb;border:1px solid rgba(255,92,100,.35)}.banner.warn{background:rgba(245,185,66,.09);color:#f5d68a;border:1px solid rgba(245,185,66,.3)}
+  details summary{cursor:pointer;color:var(--mut);margin-top:5px;transition:color .2s}details summary:hover{color:#fff}
+  @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.001s!important;animation-iteration-count:1!important;transition-duration:.001s!important}}
+  `;
 
+  const TABS = [['bot', 'Bot'], ['log', 'Log'], ['set', 'Settings']];
   let host, root, bodyEl;
   function mount() {
     if (host) return;
     host = document.createElement('div'); host.id = 'tzb-host';
     root = host.attachShadow({ mode: 'open' });
-    root.innerHTML = `<style>${CSS}</style><div class="w" id="w"><div class="h" id="h"><b>Tradzen Bot</b><span class="chip" id="chip"></span><span class="sp"></span><button class="ib" id="min" title="Minimise">▾</button></div><div id="c"></div></div>`;
+    const tabsHtml = TABS.map(([id, t]) => `<button class="tab" data-a="tab" data-v="${id}">${t}</button>`).join('');
+    root.innerHTML = `<style>${CSS}</style><div class="w" id="w"><div class="h" id="h"><span class="logo">⚡</span><b>Tradzen Bot</b><span class="chip" id="chip"></span><span class="dot" id="dot"></span><span class="sp"></span><button class="ib" id="min" title="Minimise" aria-label="Minimise">▾</button></div><div class="fold"><div class="inner"><div class="tabs" id="tabs">${tabsHtml}<i class="ind" id="ind"></i></div><div id="c"></div></div></div><div class="fx" id="fx"></div></div>`;
     document.documentElement.appendChild(host);
     const w = root.getElementById('w'), h = root.getElementById('h');
+    try { w.animate([{ opacity: 0, transform: 'translateY(12px) scale(.97)' }, { opacity: 1, transform: 'none' }], { duration: 450, easing: 'cubic-bezier(.2,.8,.2,1)' }); } catch (_) { /* no animation support: it just appears */ }
     w.style.left = S.ui.x + 'px'; w.style.top = S.ui.y + 'px';
     let drag = null;
     h.addEventListener('mousedown', (e) => { if (e.target.closest('button')) return; drag = { dx: e.clientX - w.offsetLeft, dy: e.clientY - w.offsetTop }; e.preventDefault(); });
@@ -279,6 +337,7 @@
     root.getElementById('min').addEventListener('click', () => { S.ui.min = !S.ui.min; store.set({ ui: S.ui }); render(true); });
     bodyEl = root.getElementById('c');
     bodyEl.addEventListener('click', onClick);
+    root.getElementById('tabs').addEventListener('click', onClick);
     bodyEl.addEventListener('change', onChange);
   }
 
@@ -311,7 +370,7 @@
     h += `<div style="margin:6px 0 8px" class="${pa === kind ? 'ok' : 'no'}">${pa === kind ? `✓ This page is on the ${kind.toUpperCase()} account` : pa ? `✗ This page is on the ${pa.toUpperCase()} account` : '✗ Cannot tell which account this page is on'}${snap.balance !== null ? ` <span class="mut">· balance ${C.money(snap.balance)}</span>` : ''}</div>`;
     if (pa !== kind) { const u = page.otherAccountUrl(kind); if (u) h += `<button class="btn stop" style="margin-bottom:8px" data-a="goto" data-v="${esc(u)}">Open the ${kind.toUpperCase()} account page</button>`; }
     const st = S.status;
-    h += `<div class="card"><div class="big tone-${st.tone}">${esc(st.text)}</div>${S.cfg.enabled ? `<div class="mut" style="margin-top:4px">${a.mode === 'auto' ? 'Automatic' : 'Asks you for each trade'} · stake ${a.stakeKind === 'fixed' ? C.money(a.stake) : a.stakeKind === 'percent' ? a.stakePct + '%' : 'advice'} (cap ${C.money(a.maxStake)}) · proof: ${a.proof}</div>` : ''}</div>`;
+    h += `<div class="card"><div class="big tone-${st.tone}">${esc(st.text)}</div>${S.cfg.enabled ? `<div class="mut" style="margin-top:4px">${a.mode === 'auto' ? 'Automatic' : 'Asks you for each trade'} · stake ${a.stakeKind === 'fixed' ? C.money(a.stake) : a.stakeKind === 'percent' ? a.stakePct + '%' : 'advice'} (cap ${C.money(a.maxStake)}) · proof: ${a.proof}</div>` : ''}<div class="mut" style="margin-top:4px">Strategies: ${a.strategies.length ? esc(followed().join(', ')) : 'all that send signals'}</div></div>`;
     if (S.awaiting) {
       const left = Math.max(0, Math.ceil(S.awaiting.until - nowS())), p = S.awaiting.plan;
       h += `<button class="btn go" data-a="take">Take trade ${p.d.side} · ${C.money(p.stake)} · ${p.sec}s  (${left}s left)</button><button class="btn stop" style="margin:6px 0 8px" data-a="drop">Skip this one</button>`;
@@ -339,9 +398,21 @@
       <h4>Trades</h4><div class="log">${[...S.ledger].reverse().slice(0, 25).map((t) => `<div>${esc(t.side)} ${esc(t.name)} · ${C.money(t.stake)} <b class="${t.status === 'win' ? 'tone-win' : t.status === 'loss' ? 'tone-bad' : ''}">${esc(t.status)}${t.net !== null && t.net !== undefined ? ' ' + (t.net >= 0 ? '+' : '') + C.money(t.net) : ''}</b><small>${new Date(t.ts * 1000).toLocaleString()} · ${esc(t.account)} · ${esc(t.why || '')}</small></div>`).join('') || '<div class="mut">None yet.</div>'}</div>`;
   }
 
+  function strategiesHtml(a) {
+    const list = Object.entries(S.known).map(([id, v]) => ({ id, name: v.name, status: v.status })).sort((x, y) => x.name.localeCompare(y.name));
+    for (const k of a.strategies) if (!S.known[k]) list.push({ id: k, name: k, status: 'not seen' });
+    const all = a.strategies.length === 0;
+    let h = '<h4>Strategies</h4><div class="mut" style="margin-bottom:6px">Tick the strategies this account may trade. Signals from any other strategy are skipped and logged. Nothing ticked = follow every strategy that sends you signals.</div>';
+    h += `<label><span><b>All strategies</b></span><input type="checkbox" data-sall="1" ${all ? 'checked' : ''}></label>`;
+    h += list.map((x) => `<label><span>${esc(x.name)} <small class="mut">${esc(x.status)}</small></span><input type="checkbox" data-st="${esc(x.id)}" ${a.strategies.includes(x.id) ? 'checked' : ''}></label>`).join('');
+    if (!list.length) h += '<div class="mut">None known yet. They appear here when Tradzen answers or a signal arrives.</div>';
+    return h + '<button class="btn stop" style="margin-top:6px" data-a="strategies">Refresh the list</button>';
+  }
+
   function settingsHtml() {
     const kind = S.cfg.account, a = S.cfg[kind];
     let h = `<div class="mut" style="margin-bottom:6px">Settings for the <b>${kind.toUpperCase()}</b> account (the other account has its own). Live defaults are strict on purpose.</div>`;
+    h += strategiesHtml(a);
     for (const f of FIELDS) {
       if (f[0] === 'h') { h += `<h4>${f[1]}</h4>`; continue; }
       const [k, label, type, opts] = f, v = a[k];
@@ -355,27 +426,42 @@
     return h;
   }
 
+  /** A short flash on the panel for a result (win: green ripple, loss: a small shake). Web Animations, so it never restarts the panel's own CSS animations. */
+  function fx(kind) {
+    if (!root || S.ui.min) return;
+    try {
+      if (kind === 'win') root.getElementById('fx').animate([{ boxShadow: 'inset 0 0 0 2px rgba(46,204,143,.9), inset 0 0 40px rgba(46,204,143,.35)' }, { boxShadow: 'inset 0 0 0 2px rgba(46,204,143,0), inset 0 0 0 rgba(46,204,143,0)' }], { duration: 1100, easing: 'ease-out' });
+      else root.getElementById('w').animate([{ transform: 'none' }, { transform: 'translateX(-6px)' }, { transform: 'translateX(6px)' }, { transform: 'translateX(-3px)' }, { transform: 'none' }], { duration: 420, easing: 'ease-in-out' });
+    } catch (_) { /* no animation support */ }
+  }
+
   let lastTab = null, lastHtml = '';
   function render(force) {
     if (!host) mount();
     const w = root.getElementById('w'), chip = root.getElementById('chip'), live = S.cfg.account === 'live';
     w.classList.toggle('live', live);
+    w.classList.toggle('min', !!S.ui.min);
     chip.className = 'chip ' + (live ? 'livec' : 'demo'); chip.textContent = live ? 'REAL' : 'DEMO';
-    root.getElementById('min').textContent = S.ui.min ? '▸' : '▾';
-    if (S.ui.min) { bodyEl.innerHTML = ''; lastTab = null; return; }
-    const tab = S.ui.tab, keep = root.activeElement && bodyEl.contains(root.activeElement) && tab === 'set';
+    root.getElementById('dot').className = 'dot ' + (S.killed ? 'bad' : S.cfg.enabled ? (live ? 'live' : 'run') : 'idle');
+    root.getElementById('min').textContent = '▾';
+    const tab = S.ui.tab, idx = Math.max(0, TABS.findIndex(([id]) => id === tab));
+    root.getElementById('ind').style.transform = `translateX(${idx * 100}%)`;
+    root.querySelectorAll('.tab').forEach((b) => b.classList.toggle('on', b.dataset.v === tab));
+    if (S.ui.min) return;                                              // folded away by CSS; the content is refreshed when it is opened again
+    const keep = root.activeElement && bodyEl.contains(root.activeElement) && tab === 'set';
     if (keep && !force && !S.settingsDirty) return;                    // never rebuild the settings while a field is being edited
-    const tabs = `<div class="tabs">${[['bot', 'Bot'], ['log', 'Log'], ['set', 'Settings']].map(([id, t]) => `<button class="tab ${tab === id ? 'on' : ''}" data-a="tab" data-v="${id}">${t}</button>`).join('')}</div>`;
-    const html = tabs + `<div class="b">${tab === 'bot' ? botHtml() : tab === 'log' ? logHtml() : settingsHtml()}</div>`;
+    const html = `<div class="b">${tab === 'bot' ? botHtml() : tab === 'log' ? logHtml() : settingsHtml()}</div>`;
     if (html === lastHtml && !force) return;                          // nothing changed: do not rebuild (it would close the "why" sections you opened)
+    const swap = lastTab !== null && lastTab !== tab;
     lastHtml = html; bodyEl.innerHTML = html;
+    if (swap) { bodyEl.classList.remove('swap'); void bodyEl.offsetWidth; bodyEl.classList.add('swap'); }
     S.settingsDirty = false; lastTab = tab;
   }
 
   async function onClick(e) {
     const el = e.target.closest('[data-a]'); if (!el || el.disabled) return;
     const a = el.dataset.a, v = el.dataset.v;
-    if (a === 'tab') { S.ui.tab = v; store.set({ ui: S.ui }); if (v === 'set') S.check = S.check; render(true); }
+    if (a === 'tab') { S.ui.tab = v; store.set({ ui: S.ui }); render(true); if (v === 'set') loadStrategies(false); }
     else if (a === 'acct') { await chooseAccount(v); render(true); }
     else if (a === 'goto') { location.href = v; }
     else if (a === 'toggle') await setEnabled(!S.cfg.enabled);
@@ -385,12 +471,19 @@
     else if (a === 'disarm') { await send({ t: 'disarm' }); S.armedUntil = 0; S.cfg.enabled = false; await saveCfg(); setStatus('idle', 'Live disarmed.'); }
     else if (a === 'take') { const aw = S.awaiting; if (!aw) return; S.awaiting = null; S.busyExec = true; setStatus('work', 'Placing…'); try { await fire(aw.ev, aw.plan, true); } finally { S.busyExec = false; render(); } }
     else if (a === 'drop') { if (S.awaiting) logDecision(S.awaiting.ev, { action: 'skip', code: 'user-skip', why: 'You skipped it.' }); S.awaiting = null; setStatus('skip', 'Skipped.'); }
+    else if (a === 'strategies') { await loadStrategies(true); S.settingsDirty = true; render(true); }
     else if (a === 'check') { S.check = page.selfTest(); S.settingsDirty = true; render(true); }
     else if (a === 'reset') { S.cfg[S.cfg.account] = C.normalizeAccount(null, S.cfg.account); S.cfg.enabled = false; await saveCfg(); S.settingsDirty = true; render(true); }
   }
   async function onChange(e) {
     const el = e.target, k = el.dataset.k, g = el.dataset.g, s = el.dataset.s;
     if (k) { const kind = S.cfg.account, raw = { ...S.cfg[kind] }; raw[k] = el.type === 'checkbox' ? el.checked : el.value; const was = S.cfg[kind]; S.cfg[kind] = C.normalizeAccount(raw, kind); if (kind === 'live' && S.cfg.enabled && JSON.stringify(was) !== JSON.stringify(S.cfg.live)) { S.cfg.enabled = false; setStatus('idle', 'Live settings changed: the bot stopped. Press Start to continue.'); } }
+    else if (el.dataset.st !== undefined || el.dataset.sall !== undefined) {
+      const kind = S.cfg.account, was = S.cfg[kind];
+      const list = el.dataset.sall !== undefined ? [] : (el.checked ? [...was.strategies, el.dataset.st] : was.strategies.filter((x) => x !== el.dataset.st));
+      S.cfg[kind] = C.normalizeAccount({ ...was, strategies: list }, kind);
+      if (kind === 'live' && S.cfg.enabled && JSON.stringify(was) !== JSON.stringify(S.cfg.live)) { S.cfg.enabled = false; setStatus('idle', 'Live settings changed: the bot stopped. Press Start to continue.'); }
+    }
     else if (g) { S.cfg = C.normalizeConfig({ ...S.cfg, [g]: el.value }); }
     else if (s) { S.cfg.selectors = { ...S.cfg.selectors, [s]: el.value.trim() }; page = PG.create(document, window, S.cfg.selectors); }
     await saveCfg(); S.settingsDirty = true; render(true);
@@ -398,16 +491,18 @@
 
   // ------------------------------------------------------------------ start
   async function init() {
-    const v = await store.get(['cfg', 'ledger', 'decisions', 'ui']);
+    const v = await store.get(['cfg', 'ledger', 'decisions', 'ui', 'known']);
+    S.known = v.known && typeof v.known === 'object' ? v.known : {};
     S.cfg = C.normalizeConfig(v.cfg); S.ledger = Array.isArray(v.ledger) ? v.ledger : []; S.decisions = Array.isArray(v.decisions) ? v.decisions : []; S.ui = { ...S.ui, ...(v.ui || {}) };
     if (S.cfg.enabled) { S.cfg.enabled = false; await saveCfg(); }                   // a page load never resumes trading by itself: you press Start
     page = PG.create(document, window, S.cfg.selectors);
     setStatus('idle', 'Stopped. Choose the account, check the page, then press Start.');
     try { chrome.storage.onChanged.addListener((ch, area) => { if (area === 'local' && ch.cfg && !S.busyExec) { const nv = C.normalizeConfig(ch.cfg.newValue); if (JSON.stringify(nv) !== JSON.stringify(S.cfg)) { S.cfg = nv; page = PG.create(document, window, S.cfg.selectors); S.settingsDirty = true; render(true); } } }); } catch (_) { /* ignore */ }
+    loadStrategies(true).catch(() => {});
     setInterval(() => { poll().catch(() => {}); }, 1500);
     setInterval(tick, 1000);
     setInterval(() => { report().catch(() => {}); }, 4000);
-    window.__tzb = { S, decideNow, handleSignal, onHook, poll, tick, report, kill, setEnabled, chooseAccount, fire, prepare };      // for the tests and for debugging in the console
+    window.__tzb = { S, decideNow, handleSignal, onHook, poll, tick, report, render, loadStrategies, kill, setEnabled, chooseAccount, fire, prepare };      // for the tests and for debugging in the console
     render(true);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();

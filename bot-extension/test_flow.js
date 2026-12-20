@@ -10,7 +10,7 @@ const code = ['core.js', 'page.js', 'content.js'].map((f) => fs.readFileSync(__d
 const NOW = () => Date.now() / 1000;
 const signal = (o = {}) => ({
   kind: 'signal', id: Math.floor(Math.random() * 1e6), symbol: 'USDDZD_otc', name: 'USD/DZD (OTC)', market: 'OTC', tf: 60, direction: 'CALL', tier: 'A', strength: 0.7, agree: 3, payout: 83,
-  target_t: NOW() - 1, expire_t: NOW() + 59, strategy: 'Zone reversal', factors: [{ name: 'Demand zone', vote: 1, note: 'fresh demand zone touched' }],
+  target_t: NOW() - 1, expire_t: NOW() + 59, strategy: 'Zone reversal', strategy_id: 7, factors: [{ name: 'Demand zone', vote: 1, note: 'fresh demand zone touched' }],
   tier_stats: { n: 400, wins: 240, acc: 0.6, lo: 0.552, hi: 0.646 }, pair_stats: { n: 30, wins: 18, acc: 0.6, lo: 0.4, hi: 0.77 }, ...o,
 });
 
@@ -27,6 +27,7 @@ async function start({ cfg = {}, pageOpts = {} } = {}) {
   const state = { armedUntil: 0, killed: null, reports: [], reportOk: true };
   const bg = (m) => {
     if (m.t === 'report') { if (state.reportOk) state.reports.push(m); return { ok: state.reportOk, err: state.reportOk ? '' : 'HTTP 500' }; }
+    if (m.t === 'strategies') return { ok: true, list: [{ id: '7', name: 'Zone reversal', status: 'live', source: 'own' }, { id: '9', name: 'Scalper', status: 'live', source: 'library' }] };
     if (m.t === 'poll') return { ok: true, err: '', skew: 0, armedUntil: state.armedUntil, killed: state.killed, events: [], seq: 1, ctx: null };
     if (m.t === 'kill') { state.killed = m.why; state.armedUntil = 0; return { ok: true }; }
     if (m.t === 'resume') { state.killed = null; return { ok: true }; }
@@ -71,6 +72,17 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
   assert(rep.decisions.length >= 3 && rep.decisions.some((x) => x.action === 'trade' && /Bullish bias/.test(x.explain)), 'decisions go with their explanation');
   assert.deepStrictEqual([rep.status.account, rep.status.enabled, rep.status.mode, rep.status.killed, rep.status.armed], ['demo', true, 'auto', null, false]);
   await t.bot.report(); assert.strictEqual(t.state.reports.at(-1).trades.length, 0, 'only a heartbeat when nothing changed'); assert.strictEqual(t.state.reports.at(-1).decisions.length, 0);
+
+  // ---- 1c. choosing strategies in the panel: the list comes from the server, a ticked strategy is the only one traded, and the choice is saved per account
+  const root1 = () => t.w.document.getElementById('tzb-host').shadowRoot;
+  await t.bot.loadStrategies(true); assert.deepStrictEqual(Object.keys(t.bot.S.known).sort(), ['7', '9']);
+  t.bot.S.ui.tab = 'set'; t.bot.S.settingsDirty = true; t.bot.render(true);
+  const boxes = [...root1().querySelectorAll('[data-st]')]; assert.strictEqual(boxes.length, 2, 'one tick box per known strategy'); assert(root1().querySelector('[data-sall]').checked, 'nothing ticked = all strategies');
+  boxes.find((b) => b.dataset.st === '7').checked = true; boxes.find((b) => b.dataset.st === '7').dispatchEvent(new t.w.Event('change', { bubbles: true })); await sleep(20);
+  assert.strictEqual(JSON.stringify(t.bot.S.cfg.demo.strategies), '["7"]'); assert.strictEqual(JSON.stringify(t.mem.cfg.demo.strategies), '["7"]', 'saved');
+  const buys = t.log.buy; await t.bot.handleSignal(signal({ id: 777, strategy_id: 9, strategy: 'Scalper' }));
+  assert.strictEqual(t.log.buy, buys, 'a strategy that is not ticked is not traded'); assert.strictEqual(t.bot.S.decisions.at(-1).code, 'strategy'); assert.strictEqual(t.bot.S.decisions.at(-1).strategy, 'Scalper');
+  t.bot.S.ui.tab = 'bot';
 
   // ---- 2. the order opened on the OTHER account: the bot stops itself
   t = await start(); await t.bot.setEnabled(true); ev = signal();
