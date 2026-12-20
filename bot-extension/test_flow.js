@@ -79,28 +79,36 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
   await t.bot.report(); assert.strictEqual(t.state.reports.at(-1).trades.length, 0, 'only a heartbeat when nothing changed'); assert.strictEqual(t.state.reports.at(-1).decisions.length, 0);
 
   // ---- 1c. strategies: the list comes from the server (only those made available to the bot), only ticked ones trade, the choice is saved per account
-  const root1 = () => t.w.document.getElementById('tzb-host').shadowRoot, tick = async (id, on) => { const el = [...root1().querySelectorAll('[data-st]')].find((b) => b.dataset.st === id); el.checked = on; el.dispatchEvent(new t.w.Event('change', { bubbles: true })); await sleep(20); };
+  const root1 = () => t.w.document.getElementById('tzb-host').shadowRoot, pick = async (id) => { t.bot.S.ui.tab = 'bot'; t.bot.render(true); const el = root1().querySelector('[data-strat]'); el.value = id; el.dispatchEvent(new t.w.Event('change', { bubbles: true })); await sleep(20); };
   await sleep(120); t.bot.S.killed = null; t.state.killed = null; t.bot.S.cfg.enabled = true; t.bot.S.busyExec = false; t.bot.S.awaiting = null; t.bot.S.pending = null;      // the unconfirmed trade of step 1 has stopped the bot by now: start clean
   await t.bot.loadStrategies(true); assert.deepStrictEqual(Object.keys(t.bot.S.known).sort(), ['7', '9']);
-  t.bot.S.ui.tab = 'set'; t.bot.S.settingsDirty = true; t.bot.render(true);
-  assert.strictEqual(root1().querySelectorAll('[data-st]').length, 3, 'one choice per available strategy, plus None'); assert(!root1().querySelector('[data-sall]'), 'there is no all strategies switch');
-  assert.strictEqual([...root1().querySelectorAll('[data-st]')].find((b) => b.dataset.st === '7').checked, true);
-  await tick('7', false); assert.strictEqual(JSON.stringify(t.mem.cfg.demo.strategies), '[]', 'saved');
+  t.bot.S.ui.tab = 'bot'; t.bot.S.settingsDirty = true; t.bot.render(true);
+  assert.strictEqual(root1().querySelector('[data-strat]').tagName, 'SELECT', 'the strategy is chosen from a drop-down'); assert.strictEqual(root1().querySelectorAll('[data-strat] option').length, 3, 'one entry per available strategy, plus None');
+  assert.strictEqual(root1().querySelector('[data-strat]').value, '7'); assert(!root1().querySelector('[data-sall]'), 'there is no all strategies switch');
+  await pick(''); assert.strictEqual(JSON.stringify(t.mem.cfg.demo.strategies), '[]', 'saved');
   let buys = t.log.buy; await t.bot.handleSignal(signal({ id: 771 }));
   assert.strictEqual(t.log.buy, buys, 'nothing ticked: nothing traded'); assert.strictEqual(t.bot.S.decisions.at(-1).code, 'no-strategy');
-  await tick('9', true); assert.strictEqual(JSON.stringify(t.mem.cfg.demo.strategies), '["9"]');
-  await tick('7', true); assert.strictEqual(JSON.stringify(t.mem.cfg.demo.strategies), '["7"]', 'one at a time: choosing 7 replaces 9'); await tick('9', true);
-  assert.strictEqual(root1().querySelector('[data-st=""]').type, 'radio'); await tick('', true); assert.strictEqual(JSON.stringify(t.mem.cfg.demo.strategies), '[]', 'None clears it'); await tick('9', true);
+  await pick('9'); assert.strictEqual(JSON.stringify(t.mem.cfg.demo.strategies), '["9"]');
+  await pick('7'); assert.strictEqual(JSON.stringify(t.mem.cfg.demo.strategies), '["7"]', 'one at a time: choosing 7 replaces 9'); await pick('9');
+  await pick(''); assert.strictEqual(JSON.stringify(t.mem.cfg.demo.strategies), '[]', 'None clears it'); await pick('9');
   await t.bot.handleSignal(signal({ id: 772 })); assert.strictEqual(t.log.buy, buys, 'a strategy that is not ticked is not traded'); assert.strictEqual(t.bot.S.decisions.at(-1).code, 'strategy'); assert.strictEqual(t.bot.S.decisions.at(-1).strategy, 'Zone reversal');
   await t.bot.handleSignal(signal({ id: 773, strategy_id: 9, strategy: 'Scalper', bot: false })); assert.strictEqual(t.bot.S.decisions.at(-1).code, 'strategy-not-bot', 'ticked but not made available to the bot by its owner');
   t.bot.S.busyExec = false; t.bot.S.pending = null;
   t.bot.S.ui.tab = 'bot'; t.bot.render(true); assert(/Chart timeframe: following 1 min/.test(root1().getElementById('c').textContent), root1().getElementById('c').textContent);
-  t.bot.S.ui.tab = 'set'; t.bot.render(true); await tick('7', true); t.bot.S.ui.tab = 'bot'; t.bot.render(true);
+  await pick('7'); t.bot.render(true);
   assert(/made 3 signals in the last 30 min/.test(root1().getElementById('c').textContent), root1().getElementById('c').textContent); assert(/Reached the bot: \d+ signal/.test(root1().getElementById('c').textContent));
-  t.bot.S.ui.tab = 'set'; t.bot.render(true); await tick('9', true);
-  t.bot.S.ui.tab = 'bot'; t.bot.render(true);
+  await pick('9'); t.bot.render(true);
   assert(/40 evaluations since the server started. Its answer: SKIP - no confluence/.test(root1().getElementById('c').textContent), 'what the strategy last answered is shown when it made no signals');
   t.bot.S.ui.tab = 'set'; t.bot.render(true);
+
+  // the running candle: time left and progress, painted without redrawing the panel; the drop-down is left alone while it is in use
+  t.bot.S.ui.tab = 'bot'; t.bot.render(true);
+  { const c = root1().getElementById('c'); t.bot.paintLive();
+    const left = c.querySelector('[data-live="cleft"]'), fill = c.querySelector('[data-live="cfill"]');
+    assert(/^\d:\d\d$/.test(left.textContent), 'time left in the candle: ' + left.textContent); assert(/%$/.test(fill.style.width), 'progress bar: ' + fill.style.width);
+    assert(/^\d:\d\d$/.test(root1().querySelector('[data-live="mini"]').textContent), 'the header shows it too');
+    const before = c.querySelector('[data-strat]'); before.focus(); t.bot.S.status = { tone: 'idle', text: 'changed while the list is open' }; t.bot.render();
+    assert.strictEqual(c.querySelector('[data-strat]'), before, 'the strategy list is not redrawn while it has focus'); before.blur(); t.bot.render(true); }
 
   // ---- 1d. the timeframe follows the chart the trader has open
   t.bot.S.ctx = { ...t.bot.S.ctx, chart: { tf: 300, age: 3 } }; await t.bot.handleSignal(signal({ id: 781, strategy_id: 9, strategy: 'Scalper', tf: 60 }));

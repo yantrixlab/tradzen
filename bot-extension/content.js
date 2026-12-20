@@ -19,7 +19,7 @@
   const S = {
     cfg: C.normalizeConfig(null), ledger: [], decisions: [], ui: { x: 24, y: 150, min: false, tab: 'bot' },
     conn: { ok: null, err: '' }, skew: 0, armedUntil: 0, killed: null, bal: { live: null, demo: null },
-    status: { tone: 'idle', text: 'Loading…' }, current: null, awaiting: null, pending: null, busyExec: false, result: null, check: null, ctx: { guard: null, advice: null, chart: null }, feedAge: undefined, rx: { n: 0, mine: 0, last: 0 }, activity: {}, probe: {}, activityAt: 0,
+    status: { tone: 'idle', text: 'Loading…' }, current: null, awaiting: null, pending: null, busyExec: false, result: null, check: null, ctx: { guard: null, advice: null, chart: null }, open: {}, feedAge: undefined, rx: { n: 0, mine: 0, last: 0 }, activity: {}, probe: {}, activityAt: 0,
     seen: new Set(), lastSeq: null, known: {}, knownAt: 0,
   };
   let page = PG.create(document, window, S.cfg.selectors);
@@ -62,12 +62,12 @@
     if (!k) return '';
     if (!S.activityAt) return 'Server: checking what your strategy made…';
     const x = S.activity[k], name = (S.known[k] && S.known[k].name) || 'your strategy';
-    return x && x.n ? `Server: ${esc(name)} made ${x.n} signal${x.n === 1 ? '' : 's'} in the last 30 min (last ${ago(x.last + S.skew)})` : `<b class="tone-ask">Server: ${esc(name)} has made no signal in the last 30 min, so there is nothing for the bot to do yet</b>` + probeText(k);
+    return x && x.n ? `Server: ${esc(name)} made ${x.n} signal${x.n === 1 ? '' : 's'} in the last 30 min (last ${agoSpan(x.last)})` : `<b class="tone-ask">Server: ${esc(name)} has made no signal in the last 30 min, so there is nothing for the bot to do yet</b>` + probeText(k);
   };
   /** What the strategy itself answered the last time the server asked it: separates "conditions not met" from "no candles / still warming up". */
   const probeText = (k) => {
     const p = S.probe[k];
-    return p ? `<div class="mut">The server last asked it ${ago(p.t + S.skew)} (${esc(p.sym)}, ${tfLabel(p.tf)}); ${p.n} evaluations since the server started. Its answer: ${esc(p.dir)}${p.reason ? ' - ' + esc(p.reason) : ''}</div>` : '<div class="mut">The server has not asked this strategy about any candle since it started: it has no finished 1, 5 or 15 minute candles for it to look at yet.</div>';
+    return p ? `<div class="mut">The server last asked it ${agoSpan(p.t)} (${esc(p.sym)}, ${tfLabel(p.tf)}); ${p.n} evaluations since the server started. Its answer: ${esc(p.dir)}${p.reason ? ' - ' + esc(p.reason) : ''}</div>` : '<div class="mut">The server has not asked this strategy about any candle since it started: it has no finished 1, 5 or 15 minute candles for it to look at yet.</div>';
   };
   const tfLabel = (s) => ({ 60: '1 min', 300: '5 min', 900: '15 min' })[s] || (s ? s + ' s' : '');
 
@@ -304,61 +304,87 @@
 
   // ------------------------------------------------------------------ the panel
   const CSS = `
-  :host{all:initial}
+  :host{all:initial;color-scheme:dark}
   *{box-sizing:border-box;font-family:Inter,"Segoe UI Variable","Segoe UI",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
-  :host{--bg:#0b0e15;--s1:rgba(255,255,255,.035);--s2:rgba(255,255,255,.06);--line:rgba(255,255,255,.08);--tx:#e8ebf2;--mut:#8a94a8;--acc:#8b7bff;--up:#2ecc8f;--dn:#ff5c64;--am:#f5b942;--ease:cubic-bezier(.2,.8,.2,1)}
-  @keyframes tzb-swap{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
-  @keyframes tzb-ping{0%{box-shadow:0 0 0 0 var(--c)}80%,100%{box-shadow:0 0 0 7px transparent}}
+  :host{--bg:#0b0e15;--s1:rgba(255,255,255,.035);--s2:rgba(255,255,255,.07);--line:rgba(255,255,255,.08);--tx:#e8ebf2;--mut:#8a94a8;--acc:#8b7bff;--up:#2ecc8f;--dn:#ff5c64;--am:#f5b942;--ease:cubic-bezier(.2,.8,.2,1)}
+  @keyframes tzb-swap{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:none}}
+  @keyframes tzb-rise{from{opacity:0;transform:translateY(7px)}to{opacity:1;transform:none}}
+  @keyframes tzb-ping{0%{box-shadow:0 0 0 0 var(--c)}80%,100%{box-shadow:0 0 0 6px transparent}}
   @keyframes tzb-glow{0%,100%{box-shadow:0 0 0 1px rgba(255,92,100,.35),0 14px 44px rgba(0,0,0,.6),0 0 0 0 rgba(255,92,100,.0)}50%{box-shadow:0 0 0 1px rgba(255,92,100,.55),0 14px 44px rgba(0,0,0,.6),0 0 26px 2px rgba(255,92,100,.22)}}
-  .w{position:fixed;z-index:2147483000;width:328px;max-height:88vh;display:flex;flex-direction:column;overflow:hidden;color:var(--tx);font-size:12.5px;line-height:1.4;
-    background:linear-gradient(180deg,rgba(24,28,40,.97),rgba(11,14,21,.98));backdrop-filter:blur(14px);border:1px solid var(--line);border-radius:18px;
+  @keyframes tzb-sheen{from{background-position:-120% 0}to{background-position:220% 0}}
+  @keyframes tzb-beat{0%,100%{opacity:1}50%{opacity:.45}}
+  .w{position:fixed;z-index:2147483000;width:308px;max-height:90vh;display:flex;flex-direction:column;overflow:hidden;color:var(--tx);font-size:12px;line-height:1.38;
+    background:linear-gradient(180deg,rgba(24,28,40,.97),rgba(11,14,21,.98));backdrop-filter:blur(14px);border:1px solid var(--line);border-radius:16px;
     box-shadow:0 14px 44px rgba(0,0,0,.6),inset 0 1px 0 rgba(255,255,255,.06);transition:border-color .3s,box-shadow .3s}
   .w.live{border-color:rgba(255,92,100,.55);animation:tzb-glow 3.2s ease-in-out infinite}
   .fx{position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:5}
-  .h{display:flex;align-items:center;gap:9px;padding:11px 12px;cursor:grab;user-select:none;flex:none;border-bottom:1px solid var(--line)}
-  .h:active{cursor:grabbing}.h b{font-size:13.5px;font-weight:700;letter-spacing:-.01em}
-  .logo{display:grid;place-items:center;width:24px;height:24px;border-radius:8px;background:linear-gradient(135deg,var(--acc),#5b8cff);font-size:13px;box-shadow:0 4px 14px rgba(139,123,255,.45)}
-  .chip{padding:3px 8px;border-radius:999px;font-size:9.5px;font-weight:800;letter-spacing:.08em;transition:background .3s,color .3s,border-color .3s}
+  .h{display:flex;align-items:center;gap:7px;padding:8px 10px;cursor:grab;user-select:none;flex:none;border-bottom:1px solid var(--line)}
+  .h:active{cursor:grabbing}.h b{font-size:12.5px;font-weight:700;letter-spacing:-.01em}
+  .logo{display:grid;place-items:center;width:20px;height:20px;border-radius:7px;background:linear-gradient(135deg,var(--acc),#5b8cff);font-size:11px;box-shadow:0 3px 10px rgba(139,123,255,.45)}
+  .chip{padding:2px 7px;border-radius:999px;font-size:9px;font-weight:800;letter-spacing:.08em;transition:background .3s,color .3s,border-color .3s}
   .demo{background:rgba(245,185,66,.12);color:var(--am);border:1px solid rgba(245,185,66,.35)}.livec{background:rgba(255,92,100,.14);color:var(--dn);border:1px solid rgba(255,92,100,.45)}
-  .dot{width:8px;height:8px;border-radius:50%;background:#4a5366;transition:background .3s;--c:transparent}
+  .dot{width:7px;height:7px;border-radius:50%;background:#4a5366;transition:background .3s;--c:transparent}
   .dot.run{background:var(--up);--c:rgba(46,204,143,.55);animation:tzb-ping 1.8s ease-out infinite}.dot.live{background:var(--dn);--c:rgba(255,92,100,.6);animation:tzb-ping 1.2s ease-out infinite}.dot.bad{background:var(--dn)}
-  .sp{flex:1}.ib{all:unset;cursor:pointer;display:grid;place-items:center;width:26px;height:26px;border-radius:8px;color:var(--mut);transition:background .2s,color .2s,transform .3s var(--ease)}
+  .mini{font-variant-numeric:tabular-nums;font-size:10.5px;font-weight:700;color:var(--mut);padding:1px 6px;border-radius:6px;background:var(--s1)}
+  .sp{flex:1}.ib{all:unset;cursor:pointer;display:grid;place-items:center;width:22px;height:22px;border-radius:7px;color:var(--mut);transition:background .2s,color .2s,transform .3s var(--ease)}
   .ib:hover{background:var(--s2);color:#fff}.w.min #min{transform:rotate(-90deg)}
   .fold{display:grid;grid-template-rows:1fr;flex:1;min-height:0;transition:grid-template-rows .38s var(--ease)}.w.min .fold{grid-template-rows:0fr}
   .inner{min-height:0;overflow:auto;scrollbar-width:thin;scrollbar-color:#2c3446 transparent}.w.min .inner{overflow:hidden}
-  .tabs{position:relative;display:flex;margin:10px 12px 0;padding:3px;background:var(--s1);border:1px solid var(--line);border-radius:11px}
-  .tab{all:unset;position:relative;z-index:1;flex:1;text-align:center;cursor:pointer;padding:6px 0;border-radius:8px;color:var(--mut);font-weight:650;transition:color .25s}
+  .tabs{position:relative;display:flex;margin:8px 10px 0;padding:2px;background:var(--s1);border:1px solid var(--line);border-radius:10px}
+  .tab{all:unset;position:relative;z-index:1;flex:1;text-align:center;cursor:pointer;padding:4px 0;border-radius:8px;color:var(--mut);font-weight:650;font-size:11.5px;transition:color .25s}
   .tab:hover{color:#cfd5e3}.tab.on{color:#fff}
-  .ind{position:absolute;top:3px;bottom:3px;left:3px;width:calc((100% - 6px)/3);border-radius:8px;background:var(--s2);box-shadow:inset 0 0 0 1px rgba(255,255,255,.07),0 2px 8px rgba(0,0,0,.3);transition:transform .35s var(--ease)}
-  #c.swap{animation:tzb-swap .28s var(--ease)}
-  .b{padding:12px}
-  .card{background:var(--s1);border:1px solid var(--line);border-radius:13px;padding:11px;margin-bottom:9px;transition:border-color .3s,background .3s}
-  .seg{display:flex;padding:3px;gap:3px;background:var(--s1);border:1px solid var(--line);border-radius:12px}
-  .seg button{all:unset;flex:1;text-align:center;padding:7px 0;border-radius:9px;cursor:pointer;font-weight:750;letter-spacing:.03em;color:var(--mut);transition:background .25s,color .25s,transform .15s}
+  .ind{position:absolute;top:2px;bottom:2px;left:2px;width:calc((100% - 4px)/3);border-radius:8px;background:var(--s2);box-shadow:inset 0 0 0 1px rgba(255,255,255,.07),0 2px 8px rgba(0,0,0,.3);transition:transform .35s var(--ease)}
+  #c.swap .stg{animation:tzb-rise .32s var(--ease) both;animation-delay:calc(var(--i,0)*28ms)}
+  .b{padding:8px 10px 10px}
+  .card{background:var(--s1);border:1px solid var(--line);border-radius:11px;padding:8px 9px;margin-bottom:7px;transition:border-color .3s,background .3s}
+  .seg{display:flex;padding:2px;gap:2px;background:var(--s1);border:1px solid var(--line);border-radius:10px}
+  .seg button{all:unset;box-sizing:border-box;flex:1;text-align:center;padding:5px 0;border-radius:8px;cursor:pointer;font-weight:750;font-size:11px;letter-spacing:.04em;color:var(--mut);transition:background .25s,color .25s,transform .15s}
   .seg button:hover{color:#fff}.seg button:active{transform:scale(.97)}
   .seg button.on.d{background:rgba(245,185,66,.15);color:var(--am);box-shadow:inset 0 0 0 1px rgba(245,185,66,.35)}.seg button.on.l{background:rgba(255,92,100,.16);color:var(--dn);box-shadow:inset 0 0 0 1px rgba(255,92,100,.45)}
-  .big{font-size:14px;font-weight:700;line-height:1.35;letter-spacing:-.01em}.mut{color:var(--mut)}.row{display:flex;gap:8px;align-items:center;justify-content:space-between}
+  .acc{margin:5px 1px 7px;font-size:11px}
+  .big{font-size:12.5px;font-weight:700;line-height:1.32;letter-spacing:-.01em}.mut{color:var(--mut)}.sm{font-size:11px}.row{display:flex;gap:8px;align-items:center;justify-content:space-between}
   .tone-win{color:var(--up)}.tone-bad{color:var(--dn)}.tone-ask{color:var(--am)}.tone-open{color:#6aa8ff}.tone-skip{color:#b4bccd}.tone-work{color:#b9b0ff}
   .btn,.tab,.seg button,.ib{box-sizing:border-box}
-  .btn{all:unset;box-sizing:border-box;cursor:pointer;text-align:center;padding:10px;border-radius:11px;font-weight:700;display:block;width:100%;letter-spacing:.01em;
+  .btn{all:unset;box-sizing:border-box;cursor:pointer;text-align:center;padding:8px;border-radius:10px;font-weight:700;display:block;width:100%;letter-spacing:.01em;
     transition:transform .15s var(--ease),filter .2s,box-shadow .25s,background .25s}
   .btn:hover{filter:brightness(1.12);transform:translateY(-1px)}.btn:active{transform:translateY(0) scale(.98)}.btn:focus-visible,.tab:focus-visible,.ib:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
-  .go{background:linear-gradient(180deg,#27b97a,#1b9462);color:#fff;box-shadow:0 6px 18px rgba(39,185,122,.28)}.stop{background:var(--s2);color:#fff;box-shadow:inset 0 0 0 1px var(--line)}
-  .dang{background:linear-gradient(180deg,#e5484d,#bd2a31);color:#fff;box-shadow:0 6px 18px rgba(229,72,77,.28)}.warn{background:linear-gradient(180deg,#b88a16,#8f6a0f);color:#fff}
+  .go{background:linear-gradient(180deg,#27b97a,#1b9462);color:#fff;box-shadow:0 5px 14px rgba(39,185,122,.28)}.stop{background:var(--s2);color:#fff;box-shadow:inset 0 0 0 1px var(--line)}
+  .dang{background:linear-gradient(180deg,#e5484d,#bd2a31);color:#fff;box-shadow:0 5px 14px rgba(229,72,77,.28)}.warn{background:linear-gradient(180deg,#b88a16,#8f6a0f);color:#fff}
   .btn:disabled,.btn.off{opacity:.4;cursor:not-allowed;filter:none;transform:none}
-  .grid{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;text-align:center}.grid div{padding:7px 2px;border-radius:10px;background:var(--s1);font-size:10.5px}
-  .grid div b{display:block;margin-top:2px;font-size:15px;font-weight:750;letter-spacing:-.02em;font-variant-numeric:tabular-nums;color:var(--tx)}
+  .grid{display:grid;grid-template-columns:repeat(4,1fr);gap:5px;text-align:center}.grid div{padding:5px 2px;border-radius:9px;background:var(--s1);font-size:9.5px;color:var(--mut);text-transform:uppercase;letter-spacing:.04em}
+  .grid div b{display:block;margin-top:1px;font-size:13px;font-weight:750;letter-spacing:-.02em;font-variant-numeric:tabular-nums;color:var(--tx);text-transform:none}
   .grid div b.tone-win{color:var(--up)}.grid div b.tone-bad{color:var(--dn)}
-  .why{white-space:pre-wrap;line-height:1.5;color:#cdd3e1;max-height:210px;overflow:auto;scrollbar-width:thin;scrollbar-color:#2c3446 transparent}
-  .side{font-weight:800;font-size:15px;letter-spacing:-.01em}.up{color:var(--up)}.dn{color:var(--dn)}
-  label{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:4px 0}label span{color:#b3bccd;flex:1}
-  input,select,textarea{background:rgba(0,0,0,.28);color:var(--tx);border:1px solid var(--line);border-radius:8px;padding:5px 8px;width:112px;font-size:12px;transition:border-color .2s,box-shadow .2s}
-  input:focus,select:focus,textarea:focus{outline:none;border-color:var(--acc);box-shadow:0 0 0 3px rgba(139,123,255,.2)}input[type=checkbox],input[type=radio]{width:auto;accent-color:var(--acc)}textarea{width:100%}
-  h4{margin:14px 0 5px;font-size:10.5px;font-weight:750;letter-spacing:.09em;color:var(--mut);text-transform:uppercase}.ok{color:var(--up)}.no{color:var(--dn)}
-  .log div{border-top:1px solid var(--line);padding:8px 0}.log small{color:var(--mut);display:block;margin-top:1px}
-  .banner{padding:9px 11px;border-radius:11px;margin-bottom:9px;font-weight:600;animation:tzb-swap .3s var(--ease)}
+  .why{white-space:pre-wrap;line-height:1.48;color:#cdd3e1;max-height:190px;overflow:auto;scrollbar-width:thin;scrollbar-color:#2c3446 transparent;margin-top:5px}
+  .side{font-weight:800;font-size:13px;letter-spacing:-.01em}.up{color:var(--up)}.dn{color:var(--dn)}
+  .tag{padding:1px 7px;border-radius:999px;font-size:9.5px;font-weight:800;letter-spacing:.06em}.tag.t{background:rgba(46,204,143,.14);color:var(--up)}.tag.s{background:var(--s2);color:#b4bccd}
+  label{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:3px 0}label span{color:#b3bccd;flex:1;font-size:11.5px}
+  input,select,textarea{background:rgba(0,0,0,.28);color:var(--tx);border:1px solid var(--line);border-radius:8px;padding:4px 7px;width:104px;font-size:11.5px;transition:border-color .2s,box-shadow .2s,background .2s}
+  select{appearance:none;-webkit-appearance:none;cursor:pointer;padding-right:22px;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' fill='none' stroke='%238a94a8' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1 1l4 4 4-4'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 8px center}
+  label select{width:138px;text-overflow:ellipsis}
+  select:hover,input:hover{border-color:rgba(255,255,255,.18)}
+  input:focus,select:focus,textarea:focus{outline:none;border-color:var(--acc);box-shadow:0 0 0 3px rgba(139,123,255,.2)}textarea{width:100%}
+  input[type=checkbox]{appearance:none;-webkit-appearance:none;width:28px;height:16px;padding:0;border:0;border-radius:99px;background:#2a3142;position:relative;cursor:pointer;flex:none;transition:background .25s}
+  input[type=checkbox]::after{content:"";position:absolute;top:2px;left:2px;width:12px;height:12px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.4);transition:transform .25s var(--ease)}
+  input[type=checkbox]:checked{background:var(--acc)}input[type=checkbox]:checked::after{transform:translateX(12px)}
+  .strat{width:100%;padding:7px 26px 7px 9px;font-size:12px;font-weight:650;border-radius:10px;background-color:rgba(255,255,255,.05)}
+  .cap{display:block;margin:0 0 3px 2px;font-size:9.5px;font-weight:750;letter-spacing:.09em;color:var(--mut);text-transform:uppercase}
+  .pick{margin-bottom:7px}.pick .hint{margin:4px 2px 0;color:var(--am);font-size:11px}
+  .strip{padding:8px 9px}.strip .lbl{font-size:9.5px;font-weight:750;letter-spacing:.09em;color:var(--mut);text-transform:uppercase}.mono{font-variant-numeric:tabular-nums;font-weight:750;font-size:13px;letter-spacing:-.01em}
+  .bar{position:relative;height:5px;margin-top:5px;border-radius:99px;background:rgba(255,255,255,.07);overflow:hidden}
+  .bar i{display:block;height:100%;width:0;border-radius:inherit;background:linear-gradient(90deg,#6c5cf0,var(--acc));transition:width 1s linear,background .4s;position:relative}
+  .bar i::after{content:"";position:absolute;inset:0;background:linear-gradient(100deg,transparent 30%,rgba(255,255,255,.38) 50%,transparent 70%);background-size:60% 100%;background-repeat:no-repeat;animation:tzb-sheen 2.4s linear infinite}
+  .bar i.hot{background:linear-gradient(90deg,#d99a1f,var(--am))}.bar i.hot::after{animation-duration:1s}
+  .bar.tr i{background:linear-gradient(90deg,#1b9462,var(--up))}.bar.tr.d i{background:linear-gradient(90deg,#c43a41,var(--dn))}
+  .trk{margin-top:8px;padding-top:7px;border-top:1px dashed var(--line);animation:tzb-swap .3s var(--ease)}
+  h4{margin:11px 0 3px;font-size:9.5px;font-weight:750;letter-spacing:.09em;color:var(--mut);text-transform:uppercase}.ok{color:var(--up)}.no{color:var(--dn)}
+  .log .it{border-top:1px solid var(--line);padding:6px 0}.log .it:first-child{border-top:0}.log small{color:var(--mut);display:block;margin-top:1px;font-size:11px}
+  .banner{padding:7px 9px;border-radius:10px;margin-bottom:7px;font-weight:600;font-size:11.5px;animation:tzb-swap .3s var(--ease)}
   .banner.bad{background:rgba(255,92,100,.1);color:#ffb7bb;border:1px solid rgba(255,92,100,.35)}.banner.warn{background:rgba(245,185,66,.09);color:#f5d68a;border:1px solid rgba(245,185,66,.3)}
-  details summary{cursor:pointer;color:var(--mut);margin-top:5px;transition:color .2s}details summary:hover{color:#fff}
+  details{margin:0}details>summary{list-style:none;cursor:pointer;color:var(--mut);display:flex;align-items:center;gap:6px;padding:3px 0;transition:color .2s;font-size:11.5px;user-select:none}
+  details>summary::-webkit-details-marker{display:none}details>summary::before{content:"";width:5px;height:5px;border-right:1.6px solid currentColor;border-bottom:1.6px solid currentColor;transform:rotate(-45deg);transition:transform .25s var(--ease);flex:none;margin:0 2px}
+  details[open]>summary::before{transform:rotate(45deg)}details>summary:hover{color:#fff}
+  details.sec{border-top:1px solid var(--line);margin-top:2px}details.sec>summary{font-size:10px;font-weight:750;letter-spacing:.09em;text-transform:uppercase;padding:7px 0 4px}details.sec>div{padding-bottom:5px}
+  .diag{font-size:11px;line-height:1.5}.diag div{padding:1px 0}.pill{display:inline-block;width:6px;height:6px;border-radius:50%;background:#4a5366;margin-right:1px}.pill.g{background:var(--up)}.pill.r{background:var(--dn)}.pill.a{background:var(--am);animation:tzb-beat 1.4s ease-in-out infinite}
   @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.001s!important;animation-iteration-count:1!important;transition-duration:.001s!important}}
   `;
 
@@ -369,7 +395,7 @@
     host = document.createElement('div'); host.id = 'tzb-host';
     root = host.attachShadow({ mode: 'open' });
     const tabsHtml = TABS.map(([id, t]) => `<button class="tab" data-a="tab" data-v="${id}">${t}</button>`).join('');
-    root.innerHTML = `<style>${CSS}</style><div class="w" id="w"><div class="h" id="h"><span class="logo">⚡</span><b>Tradzen Bot</b><span class="chip" id="chip"></span><span class="dot" id="dot"></span><span class="sp"></span><button class="ib" id="min" title="Minimise" aria-label="Minimise">▾</button></div><div class="fold"><div class="inner"><div class="tabs" id="tabs">${tabsHtml}<i class="ind" id="ind"></i></div><div id="c"></div></div></div><div class="fx" id="fx"></div></div>`;
+    root.innerHTML = `<style>${CSS}</style><div class="w" id="w"><div class="h" id="h"><span class="logo">⚡</span><b>Tradzen Bot</b><span class="chip" id="chip"></span><span class="dot" id="dot"></span><span class="sp"></span><span class="mini" data-live="mini" title="Time left in the current candle"></span><button class="ib" id="min" title="Minimise" aria-label="Minimise">▾</button></div><div class="fold"><div class="inner"><div class="tabs" id="tabs">${tabsHtml}<i class="ind" id="ind"></i></div><div id="c"></div></div></div><div class="fx" id="fx"></div></div>`;
     document.documentElement.appendChild(host);
     const w = root.getElementById('w'), h = root.getElementById('h');
     try { w.animate([{ opacity: 0, transform: 'translateY(12px) scale(.97)' }, { opacity: 1, transform: 'none' }], { duration: 450, easing: 'cubic-bezier(.2,.8,.2,1)' }); } catch (_) { /* no animation support: it just appears */ }
@@ -383,8 +409,10 @@
     bodyEl.addEventListener('click', onClick);
     root.getElementById('tabs').addEventListener('click', onClick);
     bodyEl.addEventListener('change', onChange);
+    bodyEl.addEventListener('toggle', (e) => { const d = e.target; if (d && d.dataset && d.dataset.d) { S.open[d.dataset.d] = d.open; const ks = Object.keys(S.open); if (ks.length > 300) delete S.open[ks[0]]; } }, true);   // a section you opened stays open when the panel redraws
   }
 
+  // Sections of the settings: a heading starts a section; the first one is open, the others fold away.
   const FIELDS = [
     ['h', 'How it trades'], ['mode', 'Mode', 'sel', [['confirm', 'Ask me for each trade'], ['auto', 'Fully automatic']]],
     ['stakeKind', 'Stake', 'sel', [['fixed', 'Fixed amount'], ['percent', '% of balance'], ['advice', 'Money management advice']]],
@@ -397,10 +425,48 @@
     ['cooldown', 'Seconds between trades', 'num'], ['followGuard', 'Obey the Trading guard', 'bool'],
   ];
 
+  const isOpen = (key, dflt) => (key in S.open ? !!S.open[key] : dflt);
+  const det = (key, title, inner, dflt, cls = '') => `<details class="${cls}" data-d="${esc(key)}" ${isOpen(key, dflt) ? 'open' : ''}><summary>${title}</summary><div>${inner}</div></details>`;
+  /** a time that keeps counting without redrawing the panel: painted every second by paintLive() */
+  const agoSpan = (t) => `<span data-ago="${+t || 0}"></span>`;
+  const candleTf = () => { const t = S.ctx.chart && S.ctx.chart.tf; return [60, 300, 900].includes(t) ? t : 60; };
+  const mmss = (s) => { s = Math.max(0, Math.ceil(s)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+
   function statsHtml() {
     const t = C.todayStats(S.ledger, S.cfg.account, nowS()), p = S.current && S.current.d && S.current.d.payout, be = C.breakEven(p || (S.current && S.current.ev && S.current.ev.payout) || 85);
-    return `<div class="card"><div class="grid"><div><span class="mut">Won / lost</span><b>${t.wins} / ${t.losses}</b></div><div><span class="mut">Win rate</span><b>${t.winRate === null ? '-' : C.pct(t.winRate, 0)}</b></div><div><span class="mut">Needs</span><b>${C.pct(be, 1)}</b></div><div><span class="mut">Today</span><b class="${t.net > 0 ? 'tone-win' : t.net < 0 ? 'tone-bad' : ''}">${t.net > 0 ? '+' : ''}${C.money(t.net)}</b></div></div>
-      <div class="mut" style="margin-top:6px">${t.trades} trade${t.trades === 1 ? '' : 's'} today on the ${S.cfg.account.toUpperCase()} account${t.open ? `, ${t.open} open` : ''}. Win rate needs to beat the "needs" figure just to break even; a few trades prove nothing.</div></div>`;
+    return `<div class="card stg" style="--i:4"><div class="grid"><div>Won / lost<b>${t.wins} / ${t.losses}</b></div><div>Win rate<b>${t.winRate === null ? '-' : C.pct(t.winRate, 0)}</b></div><div>Needs<b>${C.pct(be, 1)}</b></div><div>Today<b class="${t.net > 0 ? 'tone-win' : t.net < 0 ? 'tone-bad' : ''}">${t.net > 0 ? '+' : ''}${C.money(t.net)}</b></div></div>
+      <div class="mut sm" style="margin-top:5px">${t.trades} trade${t.trades === 1 ? '' : 's'} today on the ${S.cfg.account.toUpperCase()} account${t.open ? `, ${t.open} open` : ''}. A few trades prove nothing: the win rate must beat "needs" to break even.</div></div>`;
+  }
+
+  /** Strategy drop-down: the strategies made available to the bot (Strategies page > Bot switch), live ones first. The bot follows the one chosen here, or none. */
+  function pickerHtml(a) {
+    const order = { live: 0, paper: 1 };
+    const list = Object.entries(S.known).map(([id, v]) => ({ id, name: v.name, status: v.status })).sort((x, y) => (order[x.status] ?? 2) - (order[y.status] ?? 2) || x.name.localeCompare(y.name));
+    const gone = a.strategies.filter((k) => !S.known[k]);
+    const opt = (x) => `<option value="${esc(x.id)}" ${a.strategies.includes(x.id) ? 'selected' : ''}>${esc(x.name)}${x.status ? ' · ' + esc(x.status) : ''}</option>`;
+    const grp = (label, items) => (items.length ? `<optgroup label="${label}">${items.map(opt).join('')}</optgroup>` : '');
+    const sel = `<select class="strat" data-strat aria-label="Strategy the bot follows"><option value="" ${a.strategies.length ? '' : 'selected'}>None: the bot trades nothing</option>${grp('Live', list.filter((x) => x.status === 'live'))}${grp('Paper (demo only)', list.filter((x) => x.status === 'paper'))}${grp('Other', list.filter((x) => x.status !== 'live' && x.status !== 'paper'))}${gone.map((k) => `<option value="${esc(k)}" selected>${esc(k)} · no longer available</option>`).join('')}</select>`;
+    const hint = !a.strategies.length ? `<div class="hint">${list.length ? 'Pick a strategy: the bot trades nothing until you do.' : S.listErr ? 'Could not read the list from Tradzen: ' + esc(S.listErr) : 'No strategy is available to the bot yet. Switch "Bot" on for one on the Strategies page in Tradzen.'}</div>` : '';
+    return `<div class="pick stg" style="--i:2"><span class="cap">Strategy</span>${sel}${hint}</div>`;
+  }
+
+  /** The running candle (progress and time left) and, while a trade is open, that trade's own progress and time left. The numbers are painted by paintLive(), once a second. */
+  function stripHtml() {
+    const tf = candleTf(), open = [...S.ledger].reverse().find((t) => t.status === 'open' && t.expireAt);
+    let h = `<div class="card strip stg" style="--i:3"><div class="row"><span class="lbl">Candle · ${tfLabel(tf)}</span><span class="mono" data-live="cleft"></span></div><div class="bar"><i data-live="cfill"></i></div>`;
+    if (open) { const up = open.side === 'CALL'; h += `<div class="trk"><div class="row"><span><span class="side ${up ? 'up' : 'dn'}">${up ? '▲' : '▼'} ${esc(open.side)}</span> <span class="mut sm">${esc(open.name || '')} · ${C.money(open.stake)}</span></span><span class="mono" data-live="left" data-t1="${open.expireAt}"></span></div><div class="bar tr ${up ? '' : 'd'}"><i data-live="fill" data-t0="${open.ts}" data-t1="${open.expireAt}"></i></div><div class="mut sm" style="margin-top:3px">${open.confirmed ? 'Open: the broker confirmed it.' : 'Placed: waiting for the broker to confirm.'}</div></div>`; }
+    return h + '</div>';
+  }
+
+  function diagHtml(a) {
+    const chartTxt = S.ctx.chart && S.ctx.chart.tf ? ([60, 300, 900].includes(S.ctx.chart.tf) ? (a.followChart ? 'following ' : 'seen ') + tfLabel(S.ctx.chart.tf) : tfLabel(S.ctx.chart.tf) + ' (the server makes signals for 1, 5 and 15 minute candles only, so the chart is not used to filter)') : 'not known yet (open the Tradzen Sniffer on this tab)';
+    const feedOk = S.feedAge !== undefined && S.feedAge !== null && S.feedAge <= 90;
+    const k = a.strategies[0], x = k && S.activity[k];
+    const dot = !S.activityAt && S.feedAge === undefined ? 'a' : !feedOk ? 'r' : (k && !(x && x.n)) ? 'a' : 'g';
+    const strat = a.strategies.length ? esc(followed().join(', ')) : '<b class="tone-ask">none picked: the bot will not trade</b>';
+    return `<details class="stg" style="--i:6" data-d="diag" ${isOpen('diag', false) ? 'open' : ''}><summary><span class="pill ${dot}"></span> Diagnostics <span class="mut">· ${S.rx.n} signal${S.rx.n === 1 ? '' : 's'} received</span></summary><div class="diag card">
+      <div>Strategy: ${strat}</div><div>Chart timeframe: ${chartTxt}</div><div>Signal feed: ${feedText()}</div><div>${serverSaw() || 'Server: no strategy picked'}</div>
+      <div>Reached the bot: ${S.rx.n} signal${S.rx.n === 1 ? '' : 's'}${S.rx.n ? ' (last ' + agoSpan(S.rx.last) + '), of your strategy: ' + S.rx.mine : ''}</div></div></details>`;
   }
 
   function botHtml() {
@@ -409,66 +475,61 @@
     if (S.killed) h += `<div class="banner bad">STOPPED: ${esc(S.killed)}<button class="btn warn" style="margin-top:6px" data-a="resume">I have checked it: Resume bot</button></div>`;
     if (!S.conn.ok && S.conn.ok !== null) h += `<div class="banner warn">Cannot reach Tradzen: ${esc(S.conn.err || 'no answer')}. Open the extension popup to set the address and token.</div>`;
     if (document.hidden) h += '<div class="banner warn">This tab is in the background. The bot may be late; keep Quotex in front.</div>';
-    h += `<div class="seg"><button class="d ${kind === 'demo' ? 'on' : ''}" data-a="acct" data-v="demo">DEMO</button><button class="l ${kind === 'live' ? 'on' : ''}" data-a="acct" data-v="live">REAL MONEY</button></div>`;
+    h += `<div class="seg stg" style="--i:0"><button class="d ${kind === 'demo' ? 'on' : ''}" data-a="acct" data-v="demo">DEMO</button><button class="l ${kind === 'live' ? 'on' : ''}" data-a="acct" data-v="live">REAL MONEY</button></div>`;
     const pa = snap.account;
-    h += `<div style="margin:6px 0 8px" class="${pa === kind ? 'ok' : 'no'}">${pa === kind ? `✓ This page is on the ${kind.toUpperCase()} account` : pa ? `✗ This page is on the ${pa.toUpperCase()} account` : '✗ Cannot tell which account this page is on'}${snap.balance !== null ? ` <span class="mut">· balance ${C.money(snap.balance)}</span>` : ''}</div>`;
-    if (pa !== kind) { const u = page.otherAccountUrl(kind); if (u) h += `<button class="btn stop" style="margin-bottom:8px" data-a="goto" data-v="${esc(u)}">Open the ${kind.toUpperCase()} account page</button>`; }
+    h += `<div class="acc stg ${pa === kind ? 'ok' : 'no'}" style="--i:1">${pa === kind ? `✓ This page is on the ${kind.toUpperCase()} account` : pa ? `✗ This page is on the ${pa.toUpperCase()} account` : '✗ Cannot tell which account this page is on'}${snap.balance !== null ? ` <span class="mut">· balance ${C.money(snap.balance)}</span>` : ''}</div>`;
+    if (pa !== kind) { const u = page.otherAccountUrl(kind); if (u) h += `<button class="btn stop" style="margin-bottom:7px" data-a="goto" data-v="${esc(u)}">Open the ${kind.toUpperCase()} account page</button>`; }
+    h += pickerHtml(a);
     const st = S.status;
-    h += `<div class="card"><div class="big tone-${st.tone}">${esc(st.text)}</div>${S.cfg.enabled ? `<div class="mut" style="margin-top:4px">${a.mode === 'auto' ? 'Automatic' : 'Asks you for each trade'} · stake ${a.stakeKind === 'fixed' ? C.money(a.stake) : a.stakeKind === 'percent' ? a.stakePct + '%' : 'advice'} (cap ${C.money(a.maxStake)}) · proof: ${a.proof}</div>` : ''}<div class="mut" style="margin-top:4px">Strategy: ${a.strategies.length ? esc(followed().join(', ')) : '<b class="tone-ask">none picked: the bot will not trade</b>'}</div><div class="mut" style="margin-top:2px">Chart timeframe: ${S.ctx.chart && S.ctx.chart.tf ? ([60, 300, 900].includes(S.ctx.chart.tf) ? (a.followChart ? 'following ' : 'seen ') + tfLabel(S.ctx.chart.tf) : tfLabel(S.ctx.chart.tf) + ' (the server makes signals for 1, 5 and 15 minute candles only, so the chart is not used to filter)') : 'not known yet (open the Tradzen Sniffer on this tab)'}</div><div class="mut" style="margin-top:2px">Signal feed: ${feedText()}</div><div class="mut" style="margin-top:2px">${serverSaw()}</div><div class="mut" style="margin-top:2px">Reached the bot: ${S.rx.n} signal${S.rx.n === 1 ? '' : 's'}${S.rx.n ? ' (last ' + ago(S.rx.last) + '), of your strategy: ' + S.rx.mine : ''}</div></div>`;
+    h += `<div class="card stg" style="--i:2"><div class="big tone-${st.tone}">${esc(st.text)}</div>${S.cfg.enabled ? `<div class="mut sm" style="margin-top:3px">${a.mode === 'auto' ? 'Automatic' : 'Asks you for each trade'} · stake ${a.stakeKind === 'fixed' ? C.money(a.stake) : a.stakeKind === 'percent' ? a.stakePct + '%' : 'advice'} (cap ${C.money(a.maxStake)}) · proof: ${a.proof}</div>` : ''}</div>`;
+    h += stripHtml();
     if (S.awaiting) {
-      const left = Math.max(0, Math.ceil(S.awaiting.until - nowS())), p = S.awaiting.plan;
-      h += `<button class="btn go" data-a="take">Take trade ${p.d.side} · ${C.money(p.stake)} · ${p.sec}s  (${left}s left)</button><button class="btn stop" style="margin:6px 0 8px" data-a="drop">Skip this one</button>`;
+      const p = S.awaiting.plan;
+      h += `<button class="btn go" data-a="take">Take trade ${p.d.side} · ${C.money(p.stake)} · ${p.sec}s  (<span data-cd="${S.awaiting.until}"></span>s left)</button><button class="btn stop" style="margin:5px 0 7px" data-a="drop">Skip this one</button>`;
     }
     if (S.current) {
-      const ex = (S.current.d.explain) || C.explain(S.current.ev, S.current.ev.payout), up = ex.side === 'CALL';
-      h += `<div class="card"><div class="row"><span class="side ${up ? 'up' : 'dn'}">${up ? '▲ CALL' : '▼ PUT'}</span><span>${esc(S.current.ev.name || S.current.ev.symbol)}</span></div>
-        <div class="mut" style="margin:2px 0 6px">${esc(S.current.ev.strategy || '')} · tier ${esc(S.current.ev.tier || '?')} · ${S.current.d.action === 'trade' ? 'TRADE' : 'SKIPPED'}</div>
-        <div class="why">${esc(S.current.d.action === 'trade' ? ex.text : `Not traded: ${S.current.d.why}\n\n${ex.text}`)}</div></div>`;
+      const ex = (S.current.d.explain) || C.explain(S.current.ev, S.current.ev.payout), up = ex.side === 'CALL', taken = S.current.d.action === 'trade';
+      h += `<div class="card stg" style="--i:4"><div class="row"><span><span class="side ${up ? 'up' : 'dn'}">${up ? '▲ CALL' : '▼ PUT'}</span> <span>${esc(S.current.ev.name || S.current.ev.symbol)}</span></span><span class="tag ${taken ? 't' : 's'}">${taken ? 'TRADE' : 'SKIPPED'}</span></div>
+        <div class="mut sm">${esc(S.current.ev.strategy || '')} · tier ${esc(S.current.ev.tier || '?')} · ${agoSpan(S.current.at)}</div>${taken ? '' : `<div class="sm tone-ask" style="margin-top:3px">${esc(S.current.d.why)}</div>`}
+        <details data-d="why" ${isOpen('why', false) ? 'open' : ''}><summary>Why</summary><div class="why">${esc(ex.text)}</div></details></div>`;
     }
     if (S.result) h += `<div class="card tone-${S.result.status === 'win' ? 'win' : 'bad'} big">${S.result.status.toUpperCase()} ${S.result.net >= 0 ? '+' : ''}${C.money(S.result.net || 0)} · ${esc(S.result.name)}</div>`;
     h += statsHtml();
     if (live) {
       h += armed ? `<div class="banner warn">REAL MONEY armed until ${new Date((S.armedUntil) * 1000).toLocaleTimeString()}. <button class="ib" data-a="disarm">Disarm</button></div>` : '<div class="banner bad">Real-money trading is LOCKED. Arm it to allow trades.</div>';
-      if (!armed) h += '<button class="btn warn" data-a="arm" style="margin-bottom:8px">Arm real-money trading…</button>';
+      if (!armed) h += '<button class="btn warn" data-a="arm" style="margin-bottom:7px">Arm real-money trading…</button>';
     }
-    h += `<div class="row" style="gap:6px"><button class="btn ${S.cfg.enabled ? 'stop' : 'go'}" data-a="toggle" ${live && !armed && !S.cfg.enabled ? 'disabled' : ''}>${S.cfg.enabled ? 'Stop bot' : 'Start bot'}</button><button class="btn dang" style="width:auto;padding:9px 12px" data-a="kill" title="Stops everything immediately">KILL</button></div>`;
+    h += `<div class="row stg" style="gap:6px;--i:5"><button class="btn ${S.cfg.enabled ? 'stop' : 'go'}" data-a="toggle" ${live && !armed && !S.cfg.enabled ? 'disabled' : ''}>${S.cfg.enabled ? 'Stop bot' : 'Start bot'}</button><button class="btn dang" style="width:auto;padding:8px 11px" data-a="kill" title="Stops everything immediately">KILL</button></div>`;
+    h += `<div style="margin-top:7px">${diagHtml(a)}</div>`;
     return h;
   }
 
   function logHtml() {
     const rows = [...S.decisions].reverse().slice(0, 40);
     if (!rows.length) return '<div class="mut">No signals handled yet.</div>';
-    return `<div class="log">${rows.map((r) => `<div><b class="${r.action === 'trade' ? 'tone-win' : 'tone-skip'}">${r.action === 'trade' ? 'TRADE' : 'SKIP'}</b> ${esc(r.side)} ${esc(r.name)} <small>${new Date(r.ts * 1000).toLocaleTimeString()} · ${esc(r.account)} · ${esc(r.action === 'trade' ? (r.note || '') : r.why)}</small><details><summary>why</summary><div class="why">${esc(r.explain)}</div></details></div>`).join('')}</div>
-      <h4>Trades</h4><div class="log">${[...S.ledger].reverse().slice(0, 25).map((t) => `<div>${esc(t.side)} ${esc(t.name)} · ${C.money(t.stake)} <b class="${t.status === 'win' ? 'tone-win' : t.status === 'loss' ? 'tone-bad' : ''}">${esc(t.status)}${t.net !== null && t.net !== undefined ? ' ' + (t.net >= 0 ? '+' : '') + C.money(t.net) : ''}</b><small>${new Date(t.ts * 1000).toLocaleString()} · ${esc(t.account)} · ${esc(t.why || '')}</small></div>`).join('') || '<div class="mut">None yet.</div>'}</div>`;
-  }
-
-  function strategiesHtml(a) {
-    const list = Object.entries(S.known).map(([id, v]) => ({ id, name: v.name, status: v.status, gone: false })).sort((x, y) => x.name.localeCompare(y.name));
-    for (const k of a.strategies) if (!S.known[k]) list.push({ id: k, name: k, status: 'no longer available', gone: true });
-    let h = '<h4>Strategies</h4><div class="mut" style="margin-bottom:6px">The bot follows <b>one strategy at a time: the one you pick</b>, and only if its owner made it available to the bot (Strategies page in Tradzen, Bot switch). The server sends the bot every signal of those strategies; all others are ignored. None = nothing is traded.</div>';
-    h += list.map((x) => `<label><span>${esc(x.name)} <small class="mut">${esc(x.status)}</small></span><input type="radio" name="st" data-st="${esc(x.id)}" ${a.strategies.includes(x.id) ? 'checked' : ''}></label>`).join('');
-    h += `<label><span>None <small class="mut">the bot trades nothing</small></span><input type="radio" name="st" data-st="" ${a.strategies.length ? '' : 'checked'}></label>`;
-    if (!list.length) h += '<div class="banner warn">' + (S.listErr ? 'Could not read the list from Tradzen: ' + esc(S.listErr) : 'No strategy is available to the bot yet. Switch "Bot" on for a strategy on the Strategies page in Tradzen.') + '</div>';
-    h += `<label><span>Follow my chart's timeframe <small class="mut">now: ${S.ctx.chart && S.ctx.chart.tf ? tfLabel(S.ctx.chart.tf) : 'unknown'}</small></span><input type="checkbox" data-k="followChart" ${a.followChart ? 'checked' : ''}></label>`;
-    h += '<div class="mut">Only signals for the timeframe your own Quotex chart is on are traded, and it changes by itself when you change the chart.</div>';
-    return h + '<button class="btn stop" style="margin-top:6px" data-a="strategies">Refresh the list</button>';
+    const trades = [...S.ledger].reverse().slice(0, 25);
+    return `<div class="log">${rows.map((r, i) => `<div class="it stg" style="--i:${Math.min(i, 8)}"><div class="row"><span><b class="${r.action === 'trade' ? 'tone-win' : 'tone-skip'}">${r.action === 'trade' ? 'TRADE' : 'SKIP'}</b> <span class="${r.side === 'CALL' ? 'up' : 'dn'}">${r.side === 'CALL' ? '▲' : '▼'}</span> ${esc(r.name)}</span><span class="mut sm">${new Date(r.ts * 1000).toLocaleTimeString()}</span></div><small>${esc(r.account)} · ${esc(r.action === 'trade' ? (r.note || '') : r.why)}</small><details data-d="log:${esc(r.sig)}:${esc(r.ts)}" ${isOpen('log:' + r.sig + ':' + r.ts, false) ? 'open' : ''}><summary>why</summary><div class="why">${esc(r.explain)}</div></details></div>`).join('')}</div>
+      <h4>Trades</h4><div class="log">${trades.map((t) => `<div class="it"><div class="row"><span>${esc(t.side)} ${esc(t.name)} · ${C.money(t.stake)}</span><b class="${t.status === 'win' ? 'tone-win' : t.status === 'loss' ? 'tone-bad' : ''}">${esc(t.status)}${t.net !== null && t.net !== undefined ? ' ' + (t.net >= 0 ? '+' : '') + C.money(t.net) : ''}</b></div><small>${new Date(t.ts * 1000).toLocaleString()} · ${esc(t.strategy || '')}${t.why ? ' · ' + esc(t.why) : ''}</small></div>`).join('') || '<div class="mut">No trades yet.</div>'}</div>`;
   }
 
   function settingsHtml() {
     const kind = S.cfg.account, a = S.cfg[kind];
-    let h = `<div class="mut" style="margin-bottom:6px">Settings for the <b>${kind.toUpperCase()}</b> account (the other account has its own). Live defaults are strict on purpose.</div>`;
-    h += strategiesHtml(a);
+    const ctl = (k, type, opts, v) => (type === 'sel' ? `<select data-k="${k}">${opts.map(([val, t]) => `<option value="${val}" ${val === v ? 'selected' : ''}>${t}</option>`).join('')}</select>` : type === 'bool' ? `<input type="checkbox" data-k="${k}" ${v ? 'checked' : ''}>` : `<input data-k="${k}" ${type === 'num' ? 'inputmode="decimal"' : ''} value="${esc(v)}">`);
+    let h = `<div class="mut sm" style="margin-bottom:4px">Settings for the <b>${kind.toUpperCase()}</b> account (the other account has its own). Live defaults are strict on purpose. Pick the strategy on the Bot tab.</div>`;
+    h += det('s:chart', 'Strategy list & chart', `<label><span>Follow my chart's timeframe <small class="mut">now: ${S.ctx.chart && S.ctx.chart.tf ? tfLabel(S.ctx.chart.tf) : 'unknown'}</small></span><input type="checkbox" data-k="followChart" ${a.followChart ? 'checked' : ''}></label><div class="mut sm">Only signals for the timeframe your own Quotex chart is on are traded, and it changes by itself when you change the chart.</div><button class="btn stop" style="margin-top:6px" data-a="strategies">Refresh the strategy list</button>`, true, 'sec');
+    let title = null, body = '', first = true;
+    const flush = () => { if (title !== null) { h += det('s:' + title, title, body, first, 'sec'); first = false; } };
     for (const f of FIELDS) {
-      if (f[0] === 'h') { h += `<h4>${f[1]}</h4>`; continue; }
-      const [k, label, type, opts] = f, v = a[k];
-      h += `<label><span>${label}</span>${type === 'sel' ? `<select data-k="${k}">${opts.map(([val, t]) => `<option value="${val}" ${val === v ? 'selected' : ''}>${t}</option>`).join('')}</select>` : type === 'bool' ? `<input type="checkbox" data-k="${k}" ${v ? 'checked' : ''}>` : `<input data-k="${k}" ${type === 'num' ? 'inputmode="decimal"' : ''} value="${esc(v)}">`}</label>`;
+      if (f[0] === 'h') { flush(); title = f[1]; body = ''; continue; }
+      const [k, label, type, opts] = f;
+      body += `<label><span>${label}</span>${ctl(k, type, opts, a[k])}</label>`;
     }
-    h += `<h4>Voice</h4><label><span>Voice explanation</span><select data-g="voice"><option value="trades" ${S.cfg.voice === 'trades' ? 'selected' : ''}>Trades, results, stops</option><option value="all" ${S.cfg.voice === 'all' ? 'selected' : ''}>Also skipped signals</option><option value="off" ${S.cfg.voice === 'off' ? 'selected' : ''}>Off</option></select></label><div class="mut">Speaks the same explanation the panel shows, with your browser's own voice. Click anywhere on the Quotex page once after loading it, or Chrome stays silent.</div><button class="btn stop" style="margin-top:6px" data-a="voice">Test the voice</button>`;
-    h += `<h4>Live arming</h4><label><span>Stay armed (minutes)</span><input data-g="armMinutes" value="${S.cfg.armMinutes}"></label>`;
-    h += `<h4>Page check</h4><button class="btn stop" data-a="check">Check this page now</button>`;
-    if (S.check) h += `<div style="margin-top:6px">${S.check.map((r) => `<div class="${r.ok ? 'ok' : 'no'}">${r.ok ? '✓' : '✗'} ${esc(r.label)} <span class="mut">${esc(r.detail || '')}</span></div>`).join('')}</div>`;
-    h += `<details><summary>Page selectors (only if a control is not found)</summary><div class="mut">CSS selector per control; leave empty to find it by its text.</div>${['buy', 'sell', 'stake', 'time', 'pair'].map((k) => `<label><span>${k}</span><input style="width:160px" data-s="${k}" value="${esc(S.cfg.selectors[k] || '')}"></label>`).join('')}</details>`;
-    h += `<details><summary>Reset this account's settings</summary><button class="btn stop" data-a="reset" style="margin-top:6px">Reset to defaults</button></details>`;
+    flush();
+    h += det('s:voice', 'Voice', `<label><span>Voice explanation</span><select data-g="voice"><option value="trades" ${S.cfg.voice === 'trades' ? 'selected' : ''}>Trades, results, stops</option><option value="all" ${S.cfg.voice === 'all' ? 'selected' : ''}>Also skipped signals</option><option value="off" ${S.cfg.voice === 'off' ? 'selected' : ''}>Off</option></select></label><div class="mut sm">Speaks the same explanation the panel shows, with your browser's own voice. Click anywhere on the Quotex page once after loading it, or Chrome stays silent.</div><button class="btn stop" style="margin-top:6px" data-a="voice">Test the voice</button>`, false, 'sec');
+    h += det('s:arm', 'Live arming', `<label><span>Stay armed (minutes)</span><input data-g="armMinutes" value="${S.cfg.armMinutes}"></label>`, false, 'sec');
+    h += det('s:check', 'Page check', `<button class="btn stop" data-a="check">Check this page now</button>${S.check ? `<div style="margin-top:6px">${S.check.map((r) => `<div class="${r.ok ? 'ok' : 'no'}">${r.ok ? '✓' : '✗'} ${esc(r.label)} <span class="mut">${esc(r.detail || '')}</span></div>`).join('')}</div>` : ''}`, false, 'sec');
+    h += det('s:sel', 'Page selectors', `<div class="mut sm">Only if a control is not found: a CSS selector per control; leave empty to find it by its text.</div>${['buy', 'sell', 'stake', 'time', 'pair'].map((k) => `<label><span>${k}</span><input style="width:150px" data-s="${k}" value="${esc(S.cfg.selectors[k] || '')}"></label>`).join('')}`, false, 'sec');
+    h += det('s:reset', 'Reset', `<button class="btn stop" data-a="reset">Reset this account's settings to defaults</button>`, false, 'sec');
     return h;
   }
 
@@ -479,6 +540,28 @@
       if (kind === 'win') root.getElementById('fx').animate([{ boxShadow: 'inset 0 0 0 2px rgba(46,204,143,.9), inset 0 0 40px rgba(46,204,143,.35)' }, { boxShadow: 'inset 0 0 0 2px rgba(46,204,143,0), inset 0 0 0 rgba(46,204,143,0)' }], { duration: 1100, easing: 'ease-out' });
       else root.getElementById('w').animate([{ transform: 'none' }, { transform: 'translateX(-6px)' }, { transform: 'translateX(6px)' }, { transform: 'translateX(-3px)' }, { transform: 'none' }], { duration: 420, easing: 'ease-in-out' });
     } catch (_) { /* no animation support */ }
+  }
+
+  /** Sets a progress bar: moves smoothly (CSS transition) and jumps back without sweeping when a candle ends. */
+  function setFill(el, pct, hot) {
+    pct = Math.max(0, Math.min(100, pct));
+    const prev = +el.dataset.p || 0;
+    if (pct < prev - 1) { el.style.transition = 'none'; el.style.width = pct + '%'; void el.offsetWidth; el.style.transition = ''; } else el.style.width = pct + '%';
+    el.dataset.p = pct; el.classList.toggle('hot', !!hot);
+  }
+  /** Everything that counts with the clock is painted here, once a second, without redrawing the panel (so an open drop-down or a field you are typing in is left alone). */
+  function paintLive() {
+    if (!root) return;
+    const n = nowS(), tf = candleTf(), into = n % tf, rem = tf - into;
+    root.querySelectorAll('[data-live]').forEach((el) => {
+      const k = el.dataset.live;
+      if (k === 'cleft' || k === 'mini') el.textContent = mmss(rem);
+      else if (k === 'cfill') setFill(el, (into / tf) * 100, rem <= 5);
+      else if (k === 'left') el.textContent = mmss(+el.dataset.t1 - n);
+      else if (k === 'fill') setFill(el, ((n - +el.dataset.t0) / Math.max(1, +el.dataset.t1 - +el.dataset.t0)) * 100);
+    });
+    root.querySelectorAll('[data-ago]').forEach((el) => { el.textContent = +el.dataset.ago ? ago(+el.dataset.ago) : ''; });
+    root.querySelectorAll('[data-cd]').forEach((el) => { el.textContent = Math.max(0, Math.ceil(+el.dataset.cd - n)); });
   }
 
   let lastTab = null, lastHtml = '';
@@ -493,15 +576,16 @@
     const tab = S.ui.tab, idx = Math.max(0, TABS.findIndex(([id]) => id === tab));
     root.getElementById('ind').style.transform = `translateX(${idx * 100}%)`;
     root.querySelectorAll('.tab').forEach((b) => b.classList.toggle('on', b.dataset.v === tab));
-    if (S.ui.min) return;                                              // folded away by CSS; the content is refreshed when it is opened again
-    const keep = root.activeElement && bodyEl.contains(root.activeElement) && tab === 'set';
-    if (keep && !force && !S.settingsDirty) return;                    // never rebuild the settings while a field is being edited
+    if (S.ui.min) { paintLive(); return; }                           // folded away by CSS; the content is refreshed when it is opened again
+    const ae = root.activeElement, keep = ae && bodyEl.contains(ae) && /^(SELECT|INPUT|TEXTAREA)$/.test(ae.tagName);
+    if (keep && !force && !S.settingsDirty) { paintLive(); return; } // never rebuild while a drop-down is open or a field is being edited
     const html = `<div class="b">${tab === 'bot' ? botHtml() : tab === 'log' ? logHtml() : settingsHtml()}</div>`;
-    if (html === lastHtml && !force) return;                          // nothing changed: do not rebuild (it would close the "why" sections you opened)
-    const swap = lastTab !== null && lastTab !== tab;
+    if (html === lastHtml && !force) { paintLive(); return; }         // nothing changed: do not rebuild (it would close the sections you opened)
+    const swap = lastTab !== tab;
     lastHtml = html; bodyEl.innerHTML = html;
-    if (swap) { bodyEl.classList.remove('swap'); void bodyEl.offsetWidth; bodyEl.classList.add('swap'); }
+    if (swap) { bodyEl.classList.remove('swap'); void bodyEl.offsetWidth; bodyEl.classList.add('swap'); setTimeout(() => bodyEl.classList.remove('swap'), 900); }
     S.settingsDirty = false; lastTab = tab;
+    paintLive();
   }
 
   async function onClick(e) {
@@ -525,9 +609,9 @@
   async function onChange(e) {
     const el = e.target, k = el.dataset.k, g = el.dataset.g, s = el.dataset.s;
     if (k) { const kind = S.cfg.account, raw = { ...S.cfg[kind] }; raw[k] = el.type === 'checkbox' ? el.checked : el.value; const was = S.cfg[kind]; S.cfg[kind] = C.normalizeAccount(raw, kind); if (kind === 'live' && S.cfg.enabled && JSON.stringify(was) !== JSON.stringify(S.cfg.live)) { S.cfg.enabled = false; setStatus('idle', 'Live settings changed: the bot stopped. Press Start to continue.'); } }
-    else if (el.dataset.st !== undefined) {
+    else if (el.dataset.strat !== undefined) {
       const kind = S.cfg.account, was = S.cfg[kind];
-      const list = el.dataset.st && el.checked ? [el.dataset.st] : [];                  // one strategy at a time (radio): picking one replaces the other, 'none' clears it
+      const list = el.value ? [el.value] : [];                                          // one strategy at a time: the drop-down holds one value, empty = none
       S.cfg[kind] = C.normalizeAccount({ ...was, strategies: list }, kind);
       if (kind === 'live' && S.cfg.enabled && JSON.stringify(was) !== JSON.stringify(S.cfg.live)) { S.cfg.enabled = false; setStatus('idle', 'Live settings changed: the bot stopped. Press Start to continue.'); }
     }
@@ -549,7 +633,7 @@
     setInterval(() => { poll().catch(() => {}); }, 1500);
     setInterval(tick, 1000);
     setInterval(() => { report().catch(() => {}); }, 4000);
-    window.__tzb = { voice, S, decideNow, handleSignal, onHook, poll, tick, report, render, loadStrategies, kill, setEnabled, chooseAccount, fire, prepare };      // for the tests and for debugging in the console
+    window.__tzb = { paintLive, voice, S, decideNow, handleSignal, onHook, poll, tick, report, render, loadStrategies, kill, setEnabled, chooseAccount, fire, prepare };      // for the tests and for debugging in the console
     render(true);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
