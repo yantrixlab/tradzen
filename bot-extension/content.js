@@ -278,7 +278,7 @@
       const s = snapshot();
       if (s.account !== S.cfg.account) return setStatus('bad', `Cannot start: this page is on the ${(s.account || 'unknown').toUpperCase()} account but the bot is set to ${S.cfg.account.toUpperCase()}.`);
     }
-    S.cfg.enabled = on; await saveCfg();
+    S.cfg.enabled = on; if (on) playBeam(); await saveCfg();
     setStatus(on ? 'idle' : 'idle', on ? `Running on the ${S.cfg.account.toUpperCase()} account. Waiting for a signal…` : 'Stopped.');
   }
   async function chooseAccount(kind) {
@@ -409,7 +409,7 @@
   .pick{margin-bottom:7px}.pick .hint{margin:4px 2px 0;color:var(--am);font-size:11px}
   .strip{padding:8px 9px}.strip .lbl{font-size:9.5px;font-weight:750;letter-spacing:.09em;color:var(--mut);text-transform:uppercase}.mono{font-variant-numeric:tabular-nums;font-weight:750;font-size:13px;letter-spacing:-.01em}
   .bar{position:relative;height:5px;margin-top:5px;border-radius:99px;background:rgba(255,255,255,.07);overflow:hidden}
-  .bar i{display:block;height:100%;width:0;border-radius:inherit;background:linear-gradient(90deg,#6c5cf0,var(--acc));transition:width 1s linear,background .4s;position:relative}
+  .bar i{display:block;height:100%;width:0;border-radius:inherit;background:linear-gradient(90deg,#6c5cf0,var(--acc));transition:background .4s;position:relative}
   .bar i::after{content:"";position:absolute;inset:0;background:linear-gradient(100deg,transparent 30%,rgba(255,255,255,.38) 50%,transparent 70%);background-size:60% 100%;background-repeat:no-repeat;animation:tzb-sheen 2.4s linear infinite}
   .bar i.hot{background:linear-gradient(90deg,#d99a1f,var(--am))}.bar i.hot::after{animation-duration:1s}
   .bar.tr i{background:linear-gradient(90deg,#1b9462,var(--up))}.bar.tr.d i{background:linear-gradient(90deg,#c43a41,var(--dn))}
@@ -447,16 +447,18 @@
   .fr select,.fr input:not([type=checkbox]){width:100%}.fr input[type=checkbox]{justify-self:end}
   .bd{width:50px;height:50px;border:0;background:none;place-content:unset}.bd.up,.bd.dn{background:none}
   .bd svg{position:absolute;inset:0;width:100%;height:100%;transform:rotate(-90deg)}.bd .tr{fill:none;stroke:rgba(255,255,255,.09);stroke-width:3}
-  .bd .pg{fill:none;stroke:var(--acc);stroke-width:3;stroke-linecap:round;stroke-dasharray:131.95;stroke-dashoffset:131.95;transition:stroke-dashoffset 1s linear,stroke .4s}
+  .bd .pg{fill:none;stroke:var(--acc);stroke-width:3;stroke-linecap:round;stroke-dasharray:131.95;stroke-dashoffset:131.95;transition:stroke .4s}
   .bd.up .pg{stroke:var(--up)}.bd.dn .pg{stroke:var(--dn)}.bd.scan .pg{stroke:var(--am)}.bd.scan::after{display:none}
   .bd .bt{position:absolute;inset:0;display:grid;place-content:center;text-align:center}.bd .bt b{font-size:15px;font-weight:800;letter-spacing:-.02em;color:#e8ebf2;font-variant-numeric:tabular-nums}.bd.up .bt b{color:var(--up)}.bd.dn .bt b{color:var(--dn)}
   .bd .bt small{margin-top:0}.bd.pop{animation:tzb-pop .7s var(--ease)}.pn.fresh{animation:tzb-swap .45s var(--ease)}
   @keyframes tzb-pop{0%{transform:scale(.82);opacity:.3}60%{transform:scale(1.08);opacity:1}100%{transform:none}}
   .w.scanning:not(.live){border-color:rgba(245,166,35,.5);animation:tzb-amber 3s ease-in-out infinite}
   @keyframes tzb-amber{0%,100%{box-shadow:0 14px 44px rgba(0,0,0,.6),0 0 0 0 rgba(245,166,35,0)}50%{box-shadow:0 14px 44px rgba(0,0,0,.6),0 0 22px 1px rgba(245,166,35,.22)}}
-  .scan{position:fixed;left:76px;right:340px;top:118px;bottom:40px;z-index:2146999990;pointer-events:none;overflow:hidden;opacity:0;transition:opacity .6s}.scan.on{opacity:1}
-  .scan i{position:absolute;left:0;right:0;top:0;height:2px;background:linear-gradient(90deg,transparent,rgba(245,166,35,.9) 30%,rgba(255,214,140,1) 50%,rgba(245,166,35,.9) 70%,transparent);box-shadow:0 0 14px 2px rgba(245,166,35,.55),0 0 40px 8px rgba(245,166,35,.18);animation:tzb-scan 4.2s cubic-bezier(.45,.05,.55,.95) infinite alternate}
-  @keyframes tzb-scan{from{top:0}to{top:calc(100% - 2px)}}
+  .beam{position:fixed;left:96px;right:300px;top:118px;bottom:40px;z-index:2146999990;pointer-events:none;overflow:hidden;opacity:0}
+  .beam.go{opacity:1}
+  .beam i{position:absolute;left:0;right:0;top:0;height:2px;opacity:0;background:linear-gradient(90deg,rgba(245,166,35,0),rgba(245,166,35,.9) 12%,rgba(255,214,140,1) 50%,rgba(245,166,35,.9) 88%,rgba(245,166,35,0));box-shadow:0 0 14px 2px rgba(245,166,35,.55),0 0 40px 8px rgba(245,166,35,.18)}
+  .beam.go i{animation:tzb-scan 1.5s cubic-bezier(.45,.05,.55,.95) 2 both}
+  @keyframes tzb-scan{0%{top:0;opacity:0}12%{opacity:1}88%{opacity:1}100%{top:calc(100% - 2px);opacity:0}}
   .toasts{position:fixed;left:50%;top:84px;transform:translateX(-50%);z-index:2147483600;pointer-events:none;display:flex;flex-direction:column;align-items:center;gap:8px}
   .toast{display:flex;align-items:center;gap:12px;padding:10px 20px 10px 10px;min-width:260px;border-radius:999px;color:#fff;background:linear-gradient(180deg,rgba(26,31,43,.97),rgba(12,15,22,.98));border:1px solid rgba(255,255,255,.12);box-shadow:0 14px 40px rgba(0,0,0,.55),0 0 0 1px rgba(0,0,0,.4);animation:tzb-in .5s var(--ease) both}
   .toast.out{animation:tzb-out .45s ease-in both}
@@ -467,7 +469,7 @@
   @keyframes tzb-out{to{opacity:0;transform:translateY(-12px) scale(.96)}}
   @keyframes tzb-ripple{0%{box-shadow:0 0 0 0 rgba(46,204,143,.55)}100%{box-shadow:0 0 0 14px rgba(46,204,143,0)}}
   .toast.dn .ti{animation-name:tzb-rippled}@keyframes tzb-rippled{0%{box-shadow:0 0 0 0 rgba(255,92,100,.55)}100%{box-shadow:0 0 0 14px rgba(255,92,100,0)}}
-  @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.001s!important;animation-iteration-count:1!important;transition-duration:.001s!important}}
+  @media (prefers-reduced-motion:reduce){:host(.sys) *,:host(.sys) *::before,:host(.sys) *::after{animation-duration:.001s!important;animation-iteration-count:1!important;transition-duration:.001s!important}:host(.sys) .scan i{animation:none}}
   `;
 
   const TABS = [['bot', 'Bot'], ['log', 'Log'], ['set', 'Settings']];
@@ -477,7 +479,7 @@
     host = document.createElement('div'); host.id = 'tzb-host';
     root = host.attachShadow({ mode: 'open' });
     const tabsHtml = TABS.map(([id, t]) => `<button class="tab" data-a="tab" data-v="${id}">${t}</button>`).join('');
-    root.innerHTML = `<style>${CSS}</style><div class="w" id="w"><div class="h" id="h"><span class="logo">⚡</span><b>Tradzen Bot</b><span class="chip" id="chip"></span><span class="dot" id="dot"></span><span class="sp"></span><span class="mini" data-live="mini" title="Time left in the current candle"></span><button class="ib" id="min" title="Minimise" aria-label="Minimise">▾</button></div><div class="fold"><div class="inner"><div class="tabs" id="tabs">${tabsHtml}<i class="ind" id="ind"></i></div><div id="c"></div></div></div><div class="fx" id="fx"></div></div><div class="scan" id="scan"><i></i></div><div class="toasts" id="toasts"></div>`;
+    root.innerHTML = `<style>${CSS}</style><div class="w" id="w"><div class="h" id="h"><span class="logo">⚡</span><b>Tradzen Bot</b><span class="chip" id="chip"></span><span class="dot" id="dot"></span><span class="sp"></span><span class="mini" data-live="mini" title="Time left in the current candle"></span><button class="ib" id="min" title="Minimise" aria-label="Minimise">▾</button></div><div class="fold"><div class="inner"><div class="tabs" id="tabs">${tabsHtml}<i class="ind" id="ind"></i></div><div id="c"></div></div></div><div class="fx" id="fx"></div></div><div class="beam" id="beam"><i></i></div><div class="toasts" id="toasts"></div>`;
     document.documentElement.appendChild(host);
     const w = root.getElementById('w'), h = root.getElementById('h');
     try { w.animate([{ opacity: 0, transform: 'translateY(12px) scale(.97)' }, { opacity: 1, transform: 'none' }], { duration: 450, easing: 'cubic-bezier(.2,.8,.2,1)' }); } catch (_) { /* no animation support: it just appears */ }
@@ -534,17 +536,11 @@
     const grp = (label, items) => (items.length ? `<optgroup label="${label}">${items.map(opt).join('')}</optgroup>` : '');
     return { list, html: `<select class="${cls}" data-strat aria-label="Strategy the bot follows"><option value="" ${a.strategies.length ? '' : 'selected'}>None: trades nothing</option>${grp('Live', list.filter((x) => x.status === 'live'))}${grp('Paper (demo only)', list.filter((x) => x.status === 'paper'))}${grp('Other', list.filter((x) => x.status !== 'live' && x.status !== 'paper'))}${gone.map((k) => `<option value="${esc(k)}" selected>${esc(k)} · no longer available</option>`).join('')}</select>` };
   }
-  function pickerHtml(a) {
-    const { list, html } = stratSelect(a);
-    const hint = !a.strategies.length ? `<div class="hint">${list.length ? 'Pick a strategy: the bot trades nothing until you do.' : S.listErr ? 'Could not read the list from Tradzen: ' + esc(S.listErr) : 'No strategy is available to the bot yet. Switch "Bot" on for one on the Strategies page in Tradzen.'}</div>` : '';
-    return `<div class="pick stg" style="--i:3"><span class="cap">Strategy</span>${html}${hint}</div>`;
-  }
-
   /** The running candle (time left and progress), the strategy being watched, and while a trade is open that trade's own time left and progress. Numbers are painted by paintLive(), once a second. */
   function stripHtml(a, snap) {
     const tf = candleTf(), open = [...S.ledger].reverse().find((t) => t.status === 'open' && t.expireAt), sname = a.strategies[0] && S.known[a.strategies[0]] ? S.known[a.strategies[0]].name : null;
     let h = `<div class="card strip stg" style="--i:4"><div class="row"><span class="lbl">Candle closes in <span class="mut">· ${tfLabel(tf)}</span></span><span class="mono" data-live="cleft"></span></div><div class="bar"><i data-live="cfill"></i></div>`;
-    h += `<div class="watch">${sname ? `Watching <b>${esc(snap.pair || 'the chart')}</b> with <b>${esc(sname)}</b>. ${S.rx.n} signal${S.rx.n === 1 ? '' : 's'} so far${S.rx.n ? ` (${S.rx.mine} yours)` : ''}.` : 'No strategy picked: nothing is watched.'}</div>`;
+    h += `<div class="watch">${sname ? `Watching <b>${esc(snap.pair || 'the chart')}</b> with <b>${esc(sname)}</b>. ${S.rx.n} signal${S.rx.n === 1 ? '' : 's'} so far${S.rx.n ? ` (${S.rx.mine} yours)` : ''}.` : 'No strategy picked, so nothing is watched. <button class="lnk" data-a="tab" data-v="set">Choose one in Settings</button>'}</div>`;
     if (open) { const up = open.side === 'CALL'; h += `<div class="trk"><div class="row"><span><span class="side ${up ? 'up' : 'dn'}">${up ? '▲' : '▼'} ${esc(open.side)}</span> <span class="mut sm">${esc(open.name || '')} · ${C.money(open.stake)}</span></span><span class="mono" data-live="left" data-t1="${open.expireAt}"></span></div><div class="bar tr ${up ? '' : 'd'}"><i data-live="fill" data-t0="${open.ts}" data-t1="${open.expireAt}"></i></div><div class="mut sm" style="margin-top:3px">${open.confirmed ? 'Open: the broker confirmed it.' : 'Placed: waiting for the broker to confirm.'}</div></div>`; }
     return h + '</div>';
   }
@@ -574,7 +570,6 @@
     if (S.killed) h += `<div class="banner bad">STOPPED: ${esc(S.killed)}<button class="btn warn" style="margin-top:6px" data-a="resume">I have checked it: Resume bot</button></div>`;
     if (!S.conn.ok && S.conn.ok !== null) h += `<div class="banner warn">Cannot reach Tradzen: ${esc(S.conn.err || 'no answer')}. Open the extension popup to set the address and token.</div>`;
     if (document.hidden) h += '<div class="banner warn">This tab is in the background. The bot may be late; keep Quotex in front.</div>';
-    h += `<div class="seg stg" style="--i:0"><button class="d ${kind === 'demo' ? 'on' : ''}" data-a="acct" data-v="demo">DEMO</button><button class="l ${kind === 'live' ? 'on' : ''}" data-a="acct" data-v="live">REAL MONEY</button></div>`;
     const pa = snap.account;
     if (pa !== kind) {
       h += `<div class="acc no stg" style="--i:1">${pa ? `✗ This page is on the ${pa.toUpperCase()} account` : '✗ Cannot tell which account this page is on'}</div>`;
@@ -588,7 +583,6 @@
       <div class="pi"><div class="pn ${S.pairFresh ? 'fresh' : ''}" title="The pair open on this page">${snap.pair ? esc(snap.pair) : '<span class="mut">No pair detected</span>'}</div>
       <div class="chips"><span class="cp">⏱ ${len}</span><span class="cp">${stake}</span><span class="cp ${lowPay ? 'warnc' : ''}" title="${lowPay ? 'Below your lowest payout: signals on this pair are skipped' : 'Payout'}">${pay ? '+' + pay + '%' : 'payout –'}</span><span class="cp">${a.mode === 'auto' ? 'Auto' : 'Ask me'}</span>${snap.balance !== null ? `<span class="cp mut" title="Balance on this page">${C.money(snap.balance)}</span>` : ''}</div></div></div>`;
     h += `<div class="state ${state[1]} stg" style="--i:2"><b>${state[0]}</b><small>${esc(S.status.text)}</small></div>`;
-    h += pickerHtml(a);
     h += stripHtml(a, snap);
     if (S.awaiting) {
       const p = S.awaiting.plan;
@@ -645,6 +639,7 @@
     h += det('s:pairs', 'Proof and pairs', fr('Proof needed', sel('proof', [['off', 'None (testing)'], ['breakeven', 'Above break-even'], ['proven', 'Proven']], a.proof)) + fr('Min settled trades', num('minSample', a.minSample)) + fr('OTC pairs', chk('otc', a.otc)) + fr('Real-market pairs', chk('live', a.live)) + fr('Only these pairs', txt('allow', a.allow), 'comma list') + fr('Never these pairs', txt('block', a.block)), false, 'sec');
     h += det('s:tap', 'Test the Buy / Sell buttons', `<div class="mut sm">Taps the button once so you can watch the bot press it and Quotex take the trade. <b>DEMO account only</b>: stake ${C.money(Math.max(1, Math.min(S.cfg.demo.stake, S.cfg.demo.maxStake)))} (your demo stake), 15 seconds, on the pair open on this page. You are asked to confirm first.</div><div class="row" style="gap:6px;margin-top:6px"><button class="btn go" data-a="tap" data-v="CALL">Tap Buy</button><button class="btn dang" data-a="tap" data-v="PUT">Tap Sell</button></div>`, true, 'sec');
     h += det('s:chart', 'Chart and strategy list', fr(`Follow my chart's timeframe`, chk('followChart', a.followChart), `now: ${chartNow() ? tfLabel(chartNow()) : 'unknown'}`) + `<div class="mut sm">Only signals for the timeframe your own Quotex chart is on are traded (1, 5 and 15 minute signals exist).</div><button class="btn stop" style="margin-top:6px" data-a="strategies">Refresh the strategy list</button>`, false, 'sec');
+    h += det('s:look', 'Look and motion', fr('Animations', `<select data-ui="motion"><option value="full" ${S.ui.motion === 'system' ? '' : 'selected'}>Always on</option><option value="system" ${S.ui.motion === 'system' ? 'selected' : ''}>Follow my system setting</option></select>`, 'progress, scan line, pills') + `<div class="mut sm">If Windows has "Show animations" switched off, Chrome tells pages to hold still: with "Follow my system setting" the panel then stops its decorative motion (the progress bars keep moving).</div>`, false, 'sec');
     h += det('s:voice', 'Voice', fr('Voice explanation', `<select data-g="voice"><option value="trades" ${S.cfg.voice === 'trades' ? 'selected' : ''}>Trades, results, stops</option><option value="all" ${S.cfg.voice === 'all' ? 'selected' : ''}>Also skipped signals</option><option value="off" ${S.cfg.voice === 'off' ? 'selected' : ''}>Off</option></select>`) + `<div class="mut sm">Speaks the same explanation the panel shows, with your browser's own voice. Click anywhere on the Quotex page once after loading it, or Chrome stays silent.</div><button class="btn stop" style="margin-top:6px" data-a="voice">Test the voice</button>`, false, 'sec');
     h += det('s:arm', 'Live arming', fr('Stay armed (minutes)', `<input data-g="armMinutes" value="${S.cfg.armMinutes}">`), false, 'sec');
     h += det('s:check', 'Page check', `<button class="btn stop" data-a="check">Check this page now</button>${S.check ? `<div style="margin-top:6px">${S.check.map((r) => `<div class="${r.ok ? 'ok' : 'no'}">${r.ok ? '✓' : '✗'} ${esc(r.label)} <span class="mut">${esc(r.detail || '')}</span></div>`).join('')}</div>` : ''}`, false, 'sec');
@@ -674,19 +669,23 @@
     } catch (_) { /* no animation support */ }
   }
 
-  /** Sets a progress bar: moves smoothly (CSS transition) and jumps back without sweeping when a candle ends. */
-  function setFill(el, pct, hot) {
-    pct = Math.max(0, Math.min(100, pct));
-    const prev = +el.dataset.p || 0;
-    if (pct < prev - 1) { el.style.transition = 'none'; el.style.width = pct + '%'; void el.offsetWidth; el.style.transition = ''; } else el.style.width = pct + '%';
-    el.dataset.p = pct; el.classList.toggle('hot', !!hot);
-  }
-  /** The circular progress: a fresh element (the panel was redrawn) starts from where the old one was, then moves, so it never jumps; a new pair starts it from empty. */
-  function setRing(el, pct) {
-    const C = 131.95, off = C * (1 - Math.max(0, Math.min(100, pct)) / 100);
-    if (!el.dataset.init) { el.style.transition = 'none'; el.style.strokeDashoffset = String(typeof S.ringOff === 'number' ? S.ringOff : C); void el.getBoundingClientRect(); el.style.transition = ''; el.dataset.init = '1'; }
-    if (Math.abs(off - (S.ringOff === undefined ? -1 : S.ringOff)) > 0.01 || !el.style.strokeDashoffset) el.style.strokeDashoffset = String(off);
-    S.ringOff = off;
+  /** The progress bars and the ring, painted from the clock on every animation frame, so they move continuously instead of stepping once a second (and do not rely on CSS transitions,
+   *  which a "reduce motion" system setting switches off). The ring eases towards its target; a new pair starts it from empty; a candle that ends snaps it back. */
+  function paintBars() {
+    if (!root || S.ui.min) return;
+    const n = nowS(), tf = candleTf(), into = n % tf, rem = tf - into, C0 = 131.95;
+    for (const el of root.querySelectorAll('[data-live="cfill"],[data-live="fill"],[data-live="ring"]')) {
+      const k = el.dataset.live;
+      if (k === 'cfill') { el.style.width = ((into / tf) * 100).toFixed(2) + '%'; el.classList.toggle('hot', rem <= 5); }
+      else if (k === 'fill') el.style.width = Math.max(0, Math.min(100, ((n - +el.dataset.t0) / Math.max(1, +el.dataset.t1 - +el.dataset.t0)) * 100)).toFixed(2) + '%';
+      else {
+        const target = Math.max(0, Math.min(100, el.dataset.mode === 'sig' ? +el.dataset.v : (into / tf) * 100));
+        let sh = typeof S.ringShown === 'number' ? S.ringShown : 0;
+        if (target < sh - 30) sh = target; else sh += (target - sh) * 0.2;
+        if (Math.abs(target - sh) < 0.05) sh = target;
+        S.ringShown = sh; el.style.strokeDashoffset = (C0 * (1 - sh / 100)).toFixed(2);
+      }
+    }
   }
   /** Everything that counts with the clock is painted here, once a second, without redrawing the panel (so an open drop-down or a field you are typing in is left alone). */
   function paintLive() {
@@ -695,23 +694,39 @@
     root.querySelectorAll('[data-live]').forEach((el) => {
       const k = el.dataset.live;
       if (k === 'cleft' || k === 'mini') el.textContent = mmss(rem);
-      else if (k === 'cfill') setFill(el, (into / tf) * 100, rem <= 5);
       else if (k === 'left') el.textContent = mmss(+el.dataset.t1 - n);
-      else if (k === 'ring') setRing(el, el.dataset.mode === 'sig' ? +el.dataset.v : (into / tf) * 100);
-      else if (k === 'fill') setFill(el, ((n - +el.dataset.t0) / Math.max(1, +el.dataset.t1 - +el.dataset.t0)) * 100);
     });
     root.querySelectorAll('[data-ago]').forEach((el) => { el.textContent = +el.dataset.ago ? ago(+el.dataset.ago) : ''; });
     root.querySelectorAll('[data-cd]').forEach((el) => { el.textContent = Math.max(0, Math.ceil(+el.dataset.cd - n)); });
+    paintBars();
   }
 
-  let lastTab = null, lastHtml = '', lastPair = null;
+  /** One amber sweep over the chart, twice, then gone: shown when the pair or the chart changes (and when the bot starts). It is fitted to the chart: the page's biggest canvas, running on to the right as far as the trade panel. */
+  function playBeam() {
+    const el = root && root.getElementById('beam'); if (!el) return;
+    const W = window.innerWidth || 1280, H = window.innerHeight || 800;
+    let l = 96, t = 118, r = W - 300, b = H - 40;
+    try {
+      let best = null; for (const c of document.querySelectorAll('canvas')) { const q = c.getBoundingClientRect(); if (q.width > 300 && q.height > 200 && (!best || q.width * q.height > best.width * best.height)) best = q; }
+      const box = [...document.querySelectorAll('input')].find((x) => /^\d{1,2}:\d{2}(:\d{2})?$/.test(String(x.value || '').trim()) && x.getBoundingClientRect().width > 0);
+      const edge = box ? box.getBoundingClientRect().left - 110 : r;
+      if (best) { l = best.left; t = best.top; b = best.bottom; r = Math.min(edge, W - 8); }
+    } catch (_) { /* the defaults above are used */ }
+    el.style.left = Math.max(0, l) + 'px'; el.style.top = Math.max(0, t) + 'px'; el.style.right = Math.max(0, W - r) + 'px'; el.style.bottom = Math.max(0, H - b) + 'px';
+    el.classList.remove('go'); void el.offsetWidth; el.classList.add('go');
+    clearTimeout(beamTimer); beamTimer = setTimeout(() => el.classList.remove('go'), 3300);
+  }
+  let lastTab = null, lastHtml = '', lastPair = null, lastTf = null, beamTimer = 0;
   function render(force) {
     if (!host) mount();
     const w = root.getElementById('w'), chip = root.getElementById('chip'), live = S.cfg.account === 'live';
     w.classList.toggle('live', live);
-    w.classList.toggle('min', !!S.ui.min);
-    const scanning = stateOf()[1] === 'scan'; w.classList.toggle('scanning', scanning); root.getElementById('scan').classList.toggle('on', scanning);
-    { const pr = snapshot(false).pair || null; if (lastPair !== null && pr !== lastPair) { S.ringOff = 131.95; S.pairFresh = true; S.pairPop = true; setTimeout(() => { S.pairFresh = false; }, 700); } lastPair = pr; }
+    w.classList.toggle('min', !!S.ui.min); host.classList.toggle('sys', S.ui.motion === 'system');
+    const scanning = stateOf()[1] === 'scan'; w.classList.toggle('scanning', scanning);
+    { const pr = snapshot(false).pair || null, tfk = chartNow() || 0;
+      if (lastPair !== null && pr !== lastPair) { S.ringShown = 0; S.pairFresh = true; S.pairPop = true; setTimeout(() => { S.pairFresh = false; }, 700); }
+      if ((lastPair !== null && pr !== lastPair) || (lastTf !== null && tfk !== lastTf)) playBeam();       // a new pair or a new chart: one sweep, twice, over the chart
+      lastPair = pr; lastTf = tfk; }
     chip.className = 'chip ' + (live ? 'livec' : 'demo'); chip.textContent = live ? 'REAL' : 'DEMO';
     root.getElementById('dot').className = 'dot ' + (S.killed ? 'bad' : S.cfg.enabled ? (live ? 'live' : 'run') : 'idle');
     root.getElementById('min').textContent = '▾';
@@ -753,6 +768,7 @@
   }
   async function onChange(e) {
     const el = e.target, k = el.dataset.k, g = el.dataset.g, s = el.dataset.s;
+    if (el.dataset.ui) { S.ui[el.dataset.ui] = el.value; store.set({ ui: S.ui }); render(true); return; }
     if (k) { const kind = S.cfg.account, raw = { ...S.cfg[kind] }; raw[k] = el.type === 'checkbox' ? el.checked : el.value; const was = S.cfg[kind]; S.cfg[kind] = C.normalizeAccount(raw, kind); if (kind === 'live' && S.cfg.enabled && JSON.stringify(was) !== JSON.stringify(S.cfg.live)) { S.cfg.enabled = false; setStatus('idle', 'Live settings changed: the bot stopped. Press Start to continue.'); } }
     else if (el.dataset.acct !== undefined) { await chooseAccount(el.value); }
     else if (el.dataset.len !== undefined) {
@@ -782,10 +798,11 @@
     setStatus('idle', 'Stopped. Choose the account, check the page, then press Start.');
     try { chrome.storage.onChanged.addListener((ch, area) => { if (area === 'local' && ch.cfg && !S.busyExec) { const nv = C.normalizeConfig(ch.cfg.newValue); if (JSON.stringify(nv) !== JSON.stringify(S.cfg)) { S.cfg = nv; page = PG.create(document, window, S.cfg.selectors); S.settingsDirty = true; render(true); } } }); } catch (_) { /* ignore */ }
     loadStrategies(true).catch(() => {});
+    const frame = () => { try { paintBars(); } catch (_) { /* a frame must never stop the next one */ } requestAnimationFrame(frame); }; requestAnimationFrame(frame);
     (async () => { for (;;) { const t0 = Date.now(); try { await poll(); } catch (_) { /* keep going */ } await new Promise((r) => setTimeout(r, S.cfg.enabled ? Math.max(40, 400 - (Date.now() - t0)) : 1500)); } })();      // one poll after another: while the bot runs the server holds each one until a signal exists
     setInterval(tick, 1000);
     setInterval(() => { report().catch(() => {}); }, 4000);
-    window.__tzb = { toast, testTap, paintLive, voice, S, decideNow, handleSignal, onHook, poll, tick, report, render, loadStrategies, kill, setEnabled, chooseAccount, fire, prepare };      // for the tests and for debugging in the console
+    window.__tzb = { playBeam, toast, testTap, paintLive, voice, S, decideNow, handleSignal, onHook, poll, tick, report, render, loadStrategies, kill, setEnabled, chooseAccount, fire, prepare };      // for the tests and for debugging in the console
     render(true);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
