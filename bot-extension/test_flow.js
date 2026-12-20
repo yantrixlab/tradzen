@@ -28,7 +28,7 @@ async function start({ cfg = {}, pageOpts = {} } = {}) {
   const state = { armedUntil: 0, killed: null, reports: [], reportOk: true };
   const bg = (m) => {
     if (m.t === 'report') { if (state.reportOk) state.reports.push(m); return { ok: state.reportOk, err: state.reportOk ? '' : 'HTTP 500' }; }
-    if (m.t === 'strategies') return { ok: true, now: NOW(), activity: { 7: { last: NOW() - 100, n: 3 } }, chart: { tf: 60, symbol: 'USDDZD_otc', age: 4 }, list: [{ id: '7', name: 'Zone reversal', status: 'live', source: 'own' }, { id: '9', name: 'Scalper', status: 'live', source: 'library' }] };
+    if (m.t === 'strategies') return { ok: true, now: NOW(), activity: { 7: { last: NOW() - 100, n: 3 } }, probe: { 9: { n: 40, reason: 'no confluence', dir: 'SKIP', sym: 'EURUSD_otc', tf: 60, t: NOW() - 20 } }, chart: { tf: 60, symbol: 'USDDZD_otc', age: 4 }, list: [{ id: '7', name: 'Zone reversal', status: 'live', source: 'own' }, { id: '9', name: 'Scalper', status: 'live', source: 'library' }] };
     if (m.t === 'poll') return { ok: true, err: '', skew: 0, armedUntil: state.armedUntil, killed: state.killed, events: [], seq: 1, ctx: null };
     if (m.t === 'kill') { state.killed = m.why; state.armedUntil = 0; return { ok: true }; }
     if (m.t === 'resume') { state.killed = null; return { ok: true }; }
@@ -48,6 +48,8 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
   let t = await start();
   assert.strictEqual(t.bot.S.cfg.enabled, false, 'a page load never starts trading by itself');
   await t.bot.setEnabled(true); assert.strictEqual(t.bot.S.cfg.enabled, true);
+  const spoken = []; t.w.SpeechSynthesisUtterance = function (text) { this.text = text; }; t.w.speechSynthesis = { pending: false, speaking: false, cancel() {}, speak(u) { spoken.push(u.text); } };
+  assert.strictEqual(t.bot.S.cfg.voice, 'trades', 'the voice explanation is on by default');
   let ev = signal();
   await t.bot.handleSignal(ev);
   assert.strictEqual(t.log.buy, 1, 'Buy pressed for a CALL'); assert.strictEqual(t.log.sell, 0);
@@ -56,7 +58,9 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
   assert.strictEqual(t.bot.S.ledger.length, 1); assert.strictEqual(t.bot.S.ledger[0].status, 'open');
   const dec = t.bot.S.decisions[t.bot.S.decisions.length - 1]; assert.strictEqual(dec.action, 'trade'); assert(/Bullish bias/.test(dec.explain) && /break even/.test(dec.explain), 'the explanation is stored with the trade');
   t.bot.onHook(openMsg(ev)); assert.strictEqual(t.bot.S.ledger[0].confirmed, true); assert.strictEqual(t.bot.S.ledger[0].id, '555'); assert.strictEqual(t.bot.S.killed, null);
+  assert(spoken.length === 1 && /^Taking a CALL trade\. Bullish bias/.test(spoken[0]) && /Stake 1\.00 for \d+ seconds\.$/.test(spoken[0]), 'the explanation is spoken when the trade is placed: ' + spoken[0]);
   t.bot.onHook(closeMsg()); const row = t.bot.S.ledger[0];
+  assert(/^Win\. Plus 0\.83 on /.test(spoken[1]), 'and the result: ' + spoken[1]);
   assert.strictEqual(row.status, 'win'); assert.strictEqual(row.net, 0.83);
   assert.strictEqual(t.mem.ledger.length, 1, 'the ledger is saved');
   await t.bot.handleSignal(ev); assert.strictEqual(t.log.buy, 1, 'the same signal is never traded twice');
@@ -94,6 +98,9 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
   t.bot.S.ui.tab = 'set'; t.bot.render(true); await tick('7', true); t.bot.S.ui.tab = 'bot'; t.bot.render(true);
   assert(/made 3 signals in the last 30 min/.test(root1().getElementById('c').textContent), root1().getElementById('c').textContent); assert(/Reached the bot: \d+ signal/.test(root1().getElementById('c').textContent));
   t.bot.S.ui.tab = 'set'; t.bot.render(true); await tick('9', true);
+  t.bot.S.ui.tab = 'bot'; t.bot.render(true);
+  assert(/40 evaluations since the server started. Its answer: SKIP - no confluence/.test(root1().getElementById('c').textContent), 'what the strategy last answered is shown when it made no signals');
+  t.bot.S.ui.tab = 'set'; t.bot.render(true);
 
   // ---- 1d. the timeframe follows the chart the trader has open
   t.bot.S.ctx = { ...t.bot.S.ctx, chart: { tf: 300, age: 3 } }; await t.bot.handleSignal(signal({ id: 781, strategy_id: 9, strategy: 'Scalper', tf: 60 }));

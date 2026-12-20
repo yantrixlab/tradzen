@@ -32,6 +32,13 @@ const { build } = require('./test_fixture.js');
   assert.deepStrictEqual(await page.setStake(5), { ok: true }); assert.strictEqual(page.stakeNow(), 5); assert.strictEqual(d.getElementById('stake').value, '5 $');
   assert.deepStrictEqual(await page.setSeconds(58), { ok: true }); assert.strictEqual(d.getElementById('time').value, '00:00:58');
   assert.deepStrictEqual(await page.setSeconds(300), { ok: true }); assert.strictEqual(d.getElementById('time').value, '00:05:00');
+  // Quotex's time box in clock mode (22:31): the bot presses "Switch time" first, so it never writes a duration into a clock box
+  { const c = build({ clockTime: true }), t = c.d.getElementById('time'); let pressed = 0;
+    c.d.getElementById('swt').addEventListener('click', () => { pressed++; t.value = '00:00:15'; });
+    assert.strictEqual(c.page.timeNow(), 22 * 60 + 31, 'a clock value is not mistaken for a duration of 15 seconds');
+    assert.deepStrictEqual(await c.page.setSeconds(58), { ok: true }); assert.strictEqual(pressed, 1); assert.strictEqual(t.value, '00:00:58');
+    assert.deepStrictEqual(await c.page.setSeconds(30), { ok: true }); assert.strictEqual(pressed, 1, 'already a duration: the switch is not pressed again');
+    const stuck = build({ clockTime: true }); const r = await stuck.page.setSeconds(58); assert.strictEqual(r.ok, false); assert(/clock time/.test(r.why), r.why); }
   d.getElementById('stake').addEventListener('change', (e) => { e.target.value = '1 $'; });          // a box that refuses the value: the step must FAIL, not pretend
   const bad = await page.setStake(7); assert.strictEqual(bad.ok, false); assert(/shows 1/.test(bad.why));
 

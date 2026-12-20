@@ -86,6 +86,7 @@ class Engine:
         self.notify_log: list[dict] = []
         self.bot_log: list[dict] = []                   # every signal of the strategies made available to the Tradzen Bot (see _bot_feed)
         self.bot_seq = 0
+        self.bot_probe: dict[int, dict] = {}            # strategy id -> what its last evaluation said (for the bot panel: 'looked at N candles, last: <reason>')
         self._atr: dict[int, float] = {}          # signal id -> ATR at signal time (for outcome margins)
         self._cbuf: list[tuple] = []              # write buffers, flushed in batches
         self._ebuf: list[tuple] = []
@@ -761,6 +762,8 @@ class Engine:
                 results[d["key"]] = (d, self._gap_guard(evaluator.consensus(d["spec"], plain), syn))
         issued = []
         for d, res in results.values():
+            if (self.strategy_meta.get(d["id"]) or {}).get("bot"):
+                self.bot_probe[d["id"]] = {"n": self.eval_counts.get(d["id"], 0), "reason": str(res.reason)[:140], "dir": res.direction, "sym": sym, "tf": tf, "t": time.time()}
             sig = self._record(d, res, sym, tf, row, rows)
             if sig and sig["direction"] != "SKIP":
                 issued.append(sig)

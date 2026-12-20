@@ -54,6 +54,12 @@ The server knows which timeframe your own Quotex chart is on (the Tradzen Sniffe
 
 **Signals exist only for 1, 5 and 15 minute candles**, whatever candle size your chart shows. A chart on 15 seconds (or any other period) has no signals of its own, so the bot does not filter by it: the 1 minute signals still come and are traded as usual, and the Bot tab says so. The Bot tab also shows what the server itself made for your strategy in the last 30 minutes and how many signals reached the bot, so "nothing happens" can be told apart: the strategy has not fired, no prices reach the server, or the bot skipped what arrived (see the Log tab).
 
+## Voice explanation
+On by default. When the bot places a trade it says why out loud, in the same words as the panel (the bias, the factors that voted, the strategy's measured record, then stake and expiry); it also says the result (win or loss) and when the kill switch stops it. **Settings → Voice** can also read out the signals of your strategy that it skipped, with the reason, or switch the voice off; **Test the voice** plays a sample. It uses the browser's own speech synthesis, so nothing is sent anywhere. Chrome only speaks on a page you have clicked at least once since it loaded, so click anywhere on the Quotex page after reloading it.
+
+## The trade time box
+Quotex's time box has two modes: a duration (00:00:15) and a clock time (22:31, when the trade ends). The bot works in durations. If the box is in clock mode it presses **Switch time** first and checks that the box now shows a duration, and says so in the Log if it cannot. Before this, a box left in clock mode made every trade fail at the time step, before Buy or Sell was pressed.
+
 ## What the token can reach
 Your access token works only on the signal feed and the bot's own routes: `/api/bot/signals`, `/api/bot/setup` (strategies available to you, chart timeframe, guard and money-management advice) and `/api/bot/report`. It cannot read your strategies, trades or settings, or change anything but the bot's own report.
 

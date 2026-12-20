@@ -206,6 +206,10 @@ def _setup_route_checks():
     assert ext.get("/api/bot/setup", headers=tok).json()["chart"]["tf"] == 15
     assert ext.get("/api/bot/setup", headers=tok).json()["activity"] == {}, "nothing made yet: the panel can say the strategy has not fired"
 
+    assert ext.get("/api/bot/setup", headers=tok).json()["probe"] == {}
+    main.engine.bot_probe[sid] = {"n": 12, "reason": "no confluence", "dir": "SKIP", "sym": "EURUSD_otc", "tf": 60, "t": 1.0}
+    assert ext.get("/api/bot/setup", headers=tok).json()["probe"][str(sid)]["reason"] == "no confluence", "what the strategy last answered"
+
     # the bot's signal feed is reachable with the token, and nobody else's strategies are in it
     main.engine._bot_feed([_sig(sid)])
     feed = ext.get("/api/bot/signals?after=0", headers=tok).json()

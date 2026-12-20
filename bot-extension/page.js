@@ -122,7 +122,21 @@
       const ok = await waitFor(() => Math.abs((stakeNow() ?? -1) - x) < 0.005, 1500);
       return ok ? { ok: true } : { ok: false, why: `The stake box shows ${stakeNow()} instead of ${x}.` };
     }
+    /** Quotex's time box has two modes: a duration (00:00:15) and a clock time of day (22:31, the moment the trade ends). The bot works in durations. A value with only two parts is the
+     *  clock mode: press the "Switch time" link under the box and wait until the box shows a duration again. */
+    const switchTime = () => leaves((t) => /^switch\s*time$/i.test(t.trim()), 4).find((el) => visible(el) && inPanel(el)) || null;
+    async function ensureDuration() {
+      const i = inputs().time;
+      if (!i || (i.value.match(/:/g) || []).length !== 1) return { ok: true };
+      const sw = switchTime();
+      if (!sw) return { ok: true, clock: true };                       // no such control: maybe a mm:ss box, try it as one
+      press(sw.closest('button,[role="button"],a') || sw);
+      const done = await waitFor(() => (((inputs().time || {}).value || '').match(/:/g) || []).length === 2, 1500);
+      return done ? { ok: true, switched: true } : { ok: false, why: 'The time box shows a clock time (' + i.value + '), and pressing "Switch time" did not change it to a duration. Switch it to a duration (00:00:15) by hand.' };
+    }
     async function setSeconds(sec) {
+      const sw = await ensureDuration();
+      if (!sw.ok) return sw;
       const i = inputs().time;
       if (!i) return { ok: false, why: 'The time box was not found (is it set to a duration and not a clock time?).' };
       const three = (i.value.match(/:/g) || []).length === 2, h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60, p = (v) => String(v).padStart(2, '0');

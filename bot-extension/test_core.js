@@ -189,4 +189,15 @@ assert.deepStrictEqual(C.parseOrders('balance/update', { liveBalance: 5 }), []);
   assert.strictEqual(run({ ev: sig({ tf: 300 }), cfg: cfgOf('demo', { expiry: 'fixed', expirySec: 60, followChart: false }), chart: { tf: 300, age: 5 } }).expirySec, 60);
 }
 
+// ---- what the voice says
+{
+  assert.strictEqual(C.normalizeConfig(null).voice, 'trades', 'on by default'); assert.strictEqual(C.normalizeConfig({ voice: 'off' }).voice, 'off'); assert.strictEqual(C.normalizeConfig({ voice: 'loud' }).voice, 'trades');
+  const d = run(); const t = C.speech('trade', { side: d.side, explain: d.explain, stake: d.stake, sec: d.expirySec });
+  assert(/^Taking a CALL trade\. Bullish bias/.test(t) && !/[▲▼]/.test(t) && t.length <= 705, t);
+  assert.strictEqual(C.speech('result', { status: 'win', net: 0.83, name: 'EUR/USD (OTC)' }), 'Win. Plus 0.83 on EUR/USD OTC.');
+  assert.strictEqual(C.speech('result', { status: 'loss', net: -1, name: 'X' }), 'Loss. Minus 1.00 on X.');
+  assert(/^Skipped X\. Too late/.test(C.speech('skip', { name: 'X', why: 'Too late: ' + 'x'.repeat(400) })) && C.speech('skip', { name: 'X', why: 'y '.repeat(300) }).length <= 245);
+  assert.strictEqual(C.speech('stop', { why: 'Kill switch.' }), 'The bot stopped. Kill switch.'); assert.strictEqual(C.speech('nope', {}), '');
+}
+
 console.log('core tests passed');

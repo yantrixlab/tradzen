@@ -19,7 +19,7 @@
   const S = {
     cfg: C.normalizeConfig(null), ledger: [], decisions: [], ui: { x: 24, y: 150, min: false, tab: 'bot' },
     conn: { ok: null, err: '' }, skew: 0, armedUntil: 0, killed: null, bal: { live: null, demo: null },
-    status: { tone: 'idle', text: 'Loading…' }, current: null, awaiting: null, pending: null, busyExec: false, result: null, check: null, ctx: { guard: null, advice: null, chart: null }, feedAge: undefined, rx: { n: 0, mine: 0, last: 0 }, activity: {}, activityAt: 0,
+    status: { tone: 'idle', text: 'Loading…' }, current: null, awaiting: null, pending: null, busyExec: false, result: null, check: null, ctx: { guard: null, advice: null, chart: null }, feedAge: undefined, rx: { n: 0, mine: 0, last: 0 }, activity: {}, probe: {}, activityAt: 0,
     seen: new Set(), lastSeq: null, known: {}, knownAt: 0,
   };
   let page = PG.create(document, window, S.cfg.selectors);
@@ -49,7 +49,7 @@
     if (!r) return;
     if (r.ok) { S.known = {}; for (const x of r.list) S.known[x.id] = { name: x.name, status: x.status }; saveKnown(); S.settingsDirty = true; S.listErr = ''; }
     else S.listErr = r.err || 'no answer';
-    if (r.ok) { S.ctx = { ...S.ctx, chart: r.chart || null }; S.activity = r.activity || {}; S.activityAt = nowS(); }
+    if (r.ok) { S.ctx = { ...S.ctx, chart: r.chart || null }; S.activity = r.activity || {}; S.probe = r.probe || {}; S.activityAt = nowS(); }
     render(true);
   }
   const followed = () => acct().strategies.map((k) => (S.known[k] && S.known[k].name) || k + ' (not available)');
@@ -62,7 +62,12 @@
     if (!k) return '';
     if (!S.activityAt) return 'Server: checking what your strategy made…';
     const x = S.activity[k], name = (S.known[k] && S.known[k].name) || 'your strategy';
-    return x && x.n ? `Server: ${esc(name)} made ${x.n} signal${x.n === 1 ? '' : 's'} in the last 30 min (last ${ago(x.last + S.skew)})` : `<b class="tone-ask">Server: ${esc(name)} has made no signal in the last 30 min, so there is nothing for the bot to do yet</b>`;
+    return x && x.n ? `Server: ${esc(name)} made ${x.n} signal${x.n === 1 ? '' : 's'} in the last 30 min (last ${ago(x.last + S.skew)})` : `<b class="tone-ask">Server: ${esc(name)} has made no signal in the last 30 min, so there is nothing for the bot to do yet</b>` + probeText(k);
+  };
+  /** What the strategy itself answered the last time the server asked it: separates "conditions not met" from "no candles / still warming up". */
+  const probeText = (k) => {
+    const p = S.probe[k];
+    return p ? `<div class="mut">The server last asked it ${ago(p.t + S.skew)} (${esc(p.sym)}, ${tfLabel(p.tf)}); ${p.n} evaluations since the server started. Its answer: ${esc(p.dir)}${p.reason ? ' - ' + esc(p.reason) : ''}</div>` : '<div class="mut">The server has not asked this strategy about any candle since it started: it has no finished 1, 5 or 15 minute candles for it to look at yet.</div>';
   };
   const tfLabel = (s) => ({ 60: '1 min', 300: '5 min', 900: '15 min' })[s] || (s ? s + ' s' : '');
 
@@ -93,7 +98,7 @@
     if (d.code === 'late' || d.code === 'expired' || d.code === 'duplicate') { S.seen.add(String(ev.id)); if (d.code !== 'duplicate') logDecision(ev, d); return; }
     S.seen.add(String(ev.id));
     S.current = { ev, d, at: nowS() };
-    if (d.action !== 'trade') { logDecision(ev, d); setStatus('skip', `Skipped ${ev.name || ev.symbol}: ${d.why}`); return; }
+    if (d.action !== 'trade') { logDecision(ev, d); setStatus('skip', `Skipped ${ev.name || ev.symbol}: ${d.why}`); if (acct().strategies.includes(C.strategyKey(ev))) voice.sayKind('skip', { name: ev.name || ev.symbol, why: d.why }); return; }
     setStatus('work', `${d.side} ${ev.name || ev.symbol}: preparing the page…`);
     S.busyExec = true;
     try {
@@ -134,6 +139,21 @@
     return null;
   }
 
+  // ------------------------------------------------------------------ voice
+  /** Say it out loud (the browser's own speech synthesis; nothing is sent anywhere). Chrome only speaks on a page you have clicked at least once since it loaded. */
+  const voice = {
+    say(text, force) {
+      if (!text || (S.cfg.voice === 'off' && !force) || !window.speechSynthesis) return false;
+      try {
+        const ss = window.speechSynthesis;
+        if (ss.pending || ss.speaking) { if (ss.pending) ss.cancel(); }          // never a growing queue of old news
+        const u = new window.SpeechSynthesisUtterance(text); u.lang = 'en-US'; u.rate = 1; u.volume = 1;
+        ss.speak(u); return true;
+      } catch (_) { return false; }
+    },
+    sayKind(kind, o) { if (kind === 'skip' && S.cfg.voice !== 'all') return; this.say(C.speech(kind, o)); },
+  };
+
   async function fire(ev, plan, refresh) {
     if (refresh) {                                                   // after a confirm click: the clock moved, so re-decide and re-set the time
       const d = decideNow(ev, snapshot(), false);
@@ -153,6 +173,7 @@
     S.pending = { entry, at: Date.now() };
     page.press(btn);
     logDecision(ev, plan.d, { note: `pressed ${side === 'CALL' ? 'Buy' : 'Sell'} at ${plan.stake}` });
+    voice.sayKind('trade', { side, explain: plan.d.explain, stake: plan.stake, sec: plan.sec });
     setStatus('work', `${side} ${ev.name} placed: waiting for the broker to confirm…`);
     setTimeout(() => {
       if (S.pending && S.pending.entry === entry && !entry.confirmed) {
@@ -197,6 +218,7 @@
           e.status = o.status; e.net = o.net; e.closedAt = nowS(); saveLedger();
           S.result = { ...e, until: Date.now() + 12000 };
           fx(o.status === 'win' ? 'win' : o.status === 'loss' ? 'bad' : '');
+          voice.sayKind('result', { status: o.status, net: o.net, name: e.name });
           setStatus(o.status === 'win' ? 'win' : o.status === 'loss' ? 'bad' : 'idle', `${o.status.toUpperCase()} ${o.net >= 0 ? '+' : ''}${C.money(o.net || 0)} on ${e.name}`);
         }
       }
@@ -209,6 +231,7 @@
     S.cfg.enabled = false; S.killed = why; S.awaiting = null; S.armedUntil = 0; S.busyExec = false;
     await saveCfg(); await send({ t: 'kill', why });
     fx('bad'); setStatus('bad', 'STOPPED: ' + why);
+    voice.sayKind('stop', { why });
   }
   async function setEnabled(on) {
     if (on) {
@@ -439,6 +462,7 @@
       const [k, label, type, opts] = f, v = a[k];
       h += `<label><span>${label}</span>${type === 'sel' ? `<select data-k="${k}">${opts.map(([val, t]) => `<option value="${val}" ${val === v ? 'selected' : ''}>${t}</option>`).join('')}</select>` : type === 'bool' ? `<input type="checkbox" data-k="${k}" ${v ? 'checked' : ''}>` : `<input data-k="${k}" ${type === 'num' ? 'inputmode="decimal"' : ''} value="${esc(v)}">`}</label>`;
     }
+    h += `<h4>Voice</h4><label><span>Voice explanation</span><select data-g="voice"><option value="trades" ${S.cfg.voice === 'trades' ? 'selected' : ''}>Trades, results, stops</option><option value="all" ${S.cfg.voice === 'all' ? 'selected' : ''}>Also skipped signals</option><option value="off" ${S.cfg.voice === 'off' ? 'selected' : ''}>Off</option></select></label><div class="mut">Speaks the same explanation the panel shows, with your browser's own voice. Click anywhere on the Quotex page once after loading it, or Chrome stays silent.</div><button class="btn stop" style="margin-top:6px" data-a="voice">Test the voice</button>`;
     h += `<h4>Live arming</h4><label><span>Stay armed (minutes)</span><input data-g="armMinutes" value="${S.cfg.armMinutes}"></label>`;
     h += `<h4>Page check</h4><button class="btn stop" data-a="check">Check this page now</button>`;
     if (S.check) h += `<div style="margin-top:6px">${S.check.map((r) => `<div class="${r.ok ? 'ok' : 'no'}">${r.ok ? '✓' : '✗'} ${esc(r.label)} <span class="mut">${esc(r.detail || '')}</span></div>`).join('')}</div>`;
@@ -492,6 +516,7 @@
     else if (a === 'disarm') { await send({ t: 'disarm' }); S.armedUntil = 0; S.cfg.enabled = false; await saveCfg(); setStatus('idle', 'Live disarmed.'); }
     else if (a === 'take') { const aw = S.awaiting; if (!aw) return; S.awaiting = null; S.busyExec = true; setStatus('work', 'Placing…'); try { await fire(aw.ev, aw.plan, true); } finally { S.busyExec = false; render(); } }
     else if (a === 'drop') { if (S.awaiting) logDecision(S.awaiting.ev, { action: 'skip', code: 'user-skip', why: 'You skipped it.' }); S.awaiting = null; setStatus('skip', 'Skipped.'); }
+    else if (a === 'voice') { const ok = voice.say('Voice is on. The bot will explain every trade it takes, and its result.', true); if (!ok) setStatus('bad', 'This browser did not start the voice. Click on the Quotex page once and try again.'); }
     else if (a === 'strategies') { await loadStrategies(true); S.settingsDirty = true; render(true); }
     else if (a === 'check') { S.check = page.selfTest(); S.settingsDirty = true; render(true); }
     else if (a === 'reset') { S.cfg[S.cfg.account] = C.normalizeAccount(null, S.cfg.account); S.cfg.enabled = false; await saveCfg(); S.settingsDirty = true; render(true); }
@@ -523,7 +548,7 @@
     setInterval(() => { poll().catch(() => {}); }, 1500);
     setInterval(tick, 1000);
     setInterval(() => { report().catch(() => {}); }, 4000);
-    window.__tzb = { S, decideNow, handleSignal, onHook, poll, tick, report, render, loadStrategies, kill, setEnabled, chooseAccount, fire, prepare };      // for the tests and for debugging in the console
+    window.__tzb = { voice, S, decideNow, handleSignal, onHook, poll, tick, report, render, loadStrategies, kill, setEnabled, chooseAccount, fire, prepare };      // for the tests and for debugging in the console
     render(true);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();

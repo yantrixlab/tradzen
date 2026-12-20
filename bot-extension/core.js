@@ -26,7 +26,7 @@
       maxTrades: 10, maxLosses: 2, dailyLoss: 5, dailyTarget: 0, cooldown: 60, maxLate: 6, followGuard: true, followChart: true, expiry: 'candle', expirySec: 60,
     },
   };
-  const DEFAULT_GLOBAL = { enabled: false, account: 'demo', selectors: {}, armMinutes: 120 };
+  const DEFAULT_GLOBAL = { enabled: false, account: 'demo', selectors: {}, armMinutes: 120, voice: 'trades' };
 
   const num = (v, d, lo, hi) => { const n = typeof v === 'string' ? parseFloat(v) : v; return typeof n === 'number' && Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
   const oneOf = (v, list, d) => (list.includes(v) ? v : d);
@@ -54,7 +54,7 @@
   function normalizeConfig(raw) {
     const r = raw && typeof raw === 'object' ? raw : {};
     return {
-      enabled: bool(r.enabled, false), account: oneOf(r.account, ['demo', 'live'], 'demo'), armMinutes: Math.round(num(r.armMinutes, DEFAULT_GLOBAL.armMinutes, 5, 480)),
+      enabled: bool(r.enabled, false), account: oneOf(r.account, ['demo', 'live'], 'demo'), armMinutes: Math.round(num(r.armMinutes, DEFAULT_GLOBAL.armMinutes, 5, 480)), voice: oneOf(r.voice, ['off', 'trades', 'all'], DEFAULT_GLOBAL.voice),
       selectors: r.selectors && typeof r.selectors === 'object' ? Object.fromEntries(Object.entries(r.selectors).filter(([k, v]) => typeof k === 'string' && typeof v === 'string').slice(0, 12).map(([k, v]) => [k, v.slice(0, 200)])) : {},
       demo: normalizeAccount(r.demo, 'demo'), live: normalizeAccount(r.live, 'live'),
     };
@@ -89,6 +89,24 @@
     if (rec.hi < be) return { level: 'losing', text: `Measured ${pct(rec.acc)} over ${rec.n} settled trades (95% range ${rng}): below the ${pct(be)} break-even. Trading this loses money.` };
     if (rec.acc >= be) return { level: 'breakeven', text: `Measured ${pct(rec.acc)} over ${rec.n} settled trades, above the ${pct(be)} break-even, but the 95% range (${rng}) still includes break-even: not proven, could be luck.` };
     return { level: 'below', text: `Measured ${pct(rec.acc)} over ${rec.n} settled trades, under the ${pct(be)} break-even (95% range ${rng}).` };
+  }
+
+  // ------------------------------------------------------------------ what the bot says out loud
+  /**
+   * The words the voice speaks. kind: 'trade' (the bias explanation of a trade just placed), 'result' (win / loss), 'skip' (a signal of your strategy that was not traded), 'stop' (kill switch).
+   * Built from the same explanation as the panel, so what you hear is what you can read. voice: 'off' | 'trades' (trades, results, stops) | 'all' (also the skipped signals of your strategy).
+   */
+  function speech(kind, o) {
+    const clean = (t) => String(t == null ? '' : t).replace(/[▲▼]/g, '').replace(/\(OTC\)/g, 'OTC').replace(/\s+/g, ' ').trim();
+    const cap = (t, n) => { t = clean(t); if (t.length <= n) return t; const cut = t.slice(0, n), at = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('; ')); return (at > n / 2 ? cut.slice(0, at) : cut.replace(/\s+\S*$/, '')) + '.'; };
+    if (kind === 'trade') {
+      const ex = o.explain, l = (ex && ex.lines) || [];
+      return cap(['Taking a ' + o.side + ' trade.', l[0], l[1], l[2], ex && ex.proof && ex.proof.text, 'Stake ' + money(o.stake) + ' for ' + o.sec + ' seconds.'].filter(Boolean).join(' '), 700);
+    }
+    if (kind === 'result') return o.status === 'win' ? 'Win. Plus ' + money(Math.abs(o.net || 0)) + ' on ' + clean(o.name) + '.' : o.status === 'loss' ? 'Loss. Minus ' + money(Math.abs(o.net || 0)) + ' on ' + clean(o.name) + '.' : 'The trade on ' + clean(o.name) + ' ended level.';
+    if (kind === 'skip') return cap('Skipped ' + clean(o.name) + '. ' + o.why, 240);
+    if (kind === 'stop') return cap('The bot stopped. ' + o.why, 240);
+    return '';
   }
 
   // ------------------------------------------------------------------ the bias explanation
@@ -287,6 +305,6 @@
     };
   }
 
-  const api = { DEFAULT_ACCOUNT, DEFAULT_GLOBAL, PROOF, MODES, STAKE_KINDS, normalizeAccount, normalizeConfig, breakEven, wilson, recordOf, proofOf, explain, dayKey, todayStats, decide, settle, parseOrders, pct, money, norm, reportDelta, decisionKey, strategyKey };
+  const api = { DEFAULT_ACCOUNT, DEFAULT_GLOBAL, PROOF, MODES, STAKE_KINDS, normalizeAccount, normalizeConfig, breakEven, wilson, recordOf, proofOf, explain, dayKey, todayStats, decide, settle, parseOrders, pct, money, norm, reportDelta, decisionKey, strategyKey, speech };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.TZB_CORE = api;
 })(typeof window !== 'undefined' ? window : globalThis);
