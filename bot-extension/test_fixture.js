@@ -12,8 +12,8 @@ function build({ path = '/en/demo-trade', label = 'DEMO ACCOUNT', pairName = 'NZ
     ${openTabs.map((t, i) => `<div class="tab" data-r="${200 + i * 120},95,110,30" data-pair="${t}"><span data-r="${200 + i * 120},95,100,30">${t}</span></div>`).join('')}</div>
   <div id="panel" data-r="1040,60,240,700">
     <div id="ph" data-r="1050,100,200,30"><span id="pname" data-r="1050,100,120,24">${pairName}</span><span id="ppay" data-r="1180,100,40,24">83%</span></div>
-    <label data-r="1050,150,100,20">Time</label><input id="time" data-r="1050,170,180,30" value="${clockTime ? '22:31' : '00:00:15'}"><a id="swt" data-r="1050,205,100,14">SWITCH TIME</a>
-    <label data-r="1050,220,100,20">Investment</label><input id="stake" data-r="1050,240,180,30" value="20 $">
+    <label data-r="1050,150,100,20">Time</label><input id="time" data-r="1100,170,100,30" value="${clockTime ? '22:31' : '00:00:15'}"><a id="swt" data-r="1050,205,100,14">SWITCH TIME</a>
+    <label data-r="1050,220,100,20">Investment</label><input id="stake" data-r="1100,240,100,30" value="20 $">
     <div id="pay" data-r="1050,290,180,20">Payout <span data-r="1150,290,60,20">36.60 $</span></div>
     <button id="buy" data-r="1050,330,180,50">Buy</button>${noSell ? '' : '<button id="sell" data-r="1050,400,180,50">Sell</button>'}
   </div>

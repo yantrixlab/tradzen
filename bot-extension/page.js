@@ -22,7 +22,7 @@
     const panelLeft = () => {
       const base = (win.innerWidth || 1280) * 0.62;
       const box = all('input').find((el) => /^\d{1,2}:\d{2}(:\d{2})?$/.test(String(el.value || '').trim()) && visible(el));
-      return box ? Math.max(base, rect(box).left - 30) : base;
+      return box ? Math.max(base, rect(box).left - 110) : base;   // the box sits between a - and a + button, inside the card: the Buy / Sell buttons start ~70 px further left than the box itself
     };
     const inPanel = (el) => rect(el).left >= panelLeft();
     const all = (q) => Array.from(doc.querySelectorAll(q));
@@ -161,7 +161,10 @@
       const c = custom(side === 'CALL' ? 'buy' : 'sell');
       if (c) return c;
       const words = SIDE_WORDS[side];
-      const found = leaves((t) => words.includes(t.toLowerCase()), 10).filter((el) => visible(el) && inPanel(el));
+      const W = win.innerWidth || 1280;
+      let found = leaves((t) => words.includes(t.toLowerCase()), 40).filter((el) => visible(el) && inPanel(el));
+      // not found by the panel's edge (a layout this code has not seen): any exact Buy / Sell word in the right-hand half, below the row of pair tabs
+      if (!found.length) found = leaves((t) => words.includes(t.toLowerCase()), 40).filter((el) => visible(el) && rect(el).left >= W * 0.5 && rect(el).top > 220);
       if (!found.length) return null;
       const area = (el) => { const r = rect(el); return r.width * r.height; };
       const btn = found.map((el) => el.closest('button,[role="button"],a') || el);
