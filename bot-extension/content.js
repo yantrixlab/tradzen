@@ -455,9 +455,9 @@
   .w.scanning:not(.live){border-color:rgba(245,166,35,.5);animation:tzb-amber 3s ease-in-out infinite}
   @keyframes tzb-amber{0%,100%{box-shadow:0 14px 44px rgba(0,0,0,.6),0 0 0 0 rgba(245,166,35,0)}50%{box-shadow:0 14px 44px rgba(0,0,0,.6),0 0 22px 1px rgba(245,166,35,.22)}}
   .beam{position:fixed;left:96px;right:300px;top:118px;bottom:40px;z-index:2146999990;pointer-events:none;overflow:hidden;opacity:0}
-  .beam.go{opacity:1}
+  .beam.sweep{opacity:1}
   .beam i{position:absolute;left:0;right:0;top:0;height:2px;opacity:0;background:linear-gradient(90deg,rgba(245,166,35,0),rgba(245,166,35,.9) 12%,rgba(255,214,140,1) 50%,rgba(245,166,35,.9) 88%,rgba(245,166,35,0));box-shadow:0 0 14px 2px rgba(245,166,35,.55),0 0 40px 8px rgba(245,166,35,.18)}
-  .beam.go i{animation:tzb-scan 1.5s cubic-bezier(.45,.05,.55,.95) 2 both}
+  .beam.sweep i{animation:tzb-scan 1.5s cubic-bezier(.45,.05,.55,.95) 2 both}
   @keyframes tzb-scan{0%{top:0;opacity:0}12%{opacity:1}88%{opacity:1}100%{top:calc(100% - 2px);opacity:0}}
   .toasts{position:fixed;left:50%;top:84px;transform:translateX(-50%);z-index:2147483600;pointer-events:none;display:flex;flex-direction:column;align-items:center;gap:8px}
   .toast{display:flex;align-items:center;gap:12px;padding:10px 20px 10px 10px;min-width:260px;border-radius:999px;color:#fff;background:linear-gradient(180deg,rgba(26,31,43,.97),rgba(12,15,22,.98));border:1px solid rgba(255,255,255,.12);box-shadow:0 14px 40px rgba(0,0,0,.55),0 0 0 1px rgba(0,0,0,.4);animation:tzb-in .5s var(--ease) both}
@@ -713,8 +713,8 @@
       if (best) { l = best.left; t = best.top; b = best.bottom; r = Math.min(edge, W - 8); }
     } catch (_) { /* the defaults above are used */ }
     el.style.left = Math.max(0, l) + 'px'; el.style.top = Math.max(0, t) + 'px'; el.style.right = Math.max(0, W - r) + 'px'; el.style.bottom = Math.max(0, H - b) + 'px';
-    el.classList.remove('go'); void el.offsetWidth; el.classList.add('go');
-    clearTimeout(beamTimer); beamTimer = setTimeout(() => el.classList.remove('go'), 3300);
+    el.classList.remove('sweep'); void el.offsetWidth; el.classList.add('sweep');
+    clearTimeout(beamTimer); beamTimer = setTimeout(() => el.classList.remove('sweep'), 3300);
   }
   let lastTab = null, lastHtml = '', lastPair = null, lastTf = null, beamTimer = 0;
   function render(force) {
