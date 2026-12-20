@@ -28,6 +28,9 @@ const { build } = require('./test_fixture.js');
   assert.strictEqual(build({ path: '/en/trade', label: 'LIVE ACCOUNT' }).page.otherAccountUrl('demo'), 'https://quotex.com/en/demo-trade');
   assert.strictEqual(build().page.otherAccountUrl('demo'), null);
 
+  // a pair tab that sits in the right-hand part of a wide window is not the trade panel's pair
+  assert.strictEqual(page.pair().name, 'NZD/CHF (OTC)', 'the pair shown in the trade panel, not a tab further left');
+
   // ---- setting values, read back
   assert.deepStrictEqual(await page.setStake(5), { ok: true }); assert.strictEqual(page.stakeNow(), 5); assert.strictEqual(d.getElementById('stake').value, '5 $');
   assert.deepStrictEqual(await page.setSeconds(58), { ok: true }); assert.strictEqual(d.getElementById('time').value, '00:00:58');

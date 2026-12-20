@@ -17,7 +17,13 @@
     const txt = (el) => (el && el.textContent ? el.textContent.replace(/[\s\u00a0]+/g, ' ').trim() : '');
     const rect = (el) => el.getBoundingClientRect();
     const visible = (el) => { const r = rect(el); return r.width > 0 && r.height > 0; };
-    const panelLeft = () => (win.innerWidth || 1280) * 0.62;                       // the trade panel is the right-hand column
+    /** The trade panel is the right-hand column. A fixed share of the window is only a start: on a wide window the row of pair tabs ("Polkadot (OTC) 92%", "AUD/JPY (OTC) 77%") reaches into
+     *  that share and was mistaken for the panel's pair. The panel really begins where its time box does, so that is used when the box can be found. */
+    const panelLeft = () => {
+      const base = (win.innerWidth || 1280) * 0.62;
+      const box = all('input').find((el) => /^\d{1,2}:\d{2}(:\d{2})?$/.test(String(el.value || '').trim()) && visible(el));
+      return box ? Math.max(base, rect(box).left - 30) : base;
+    };
     const inPanel = (el) => rect(el).left >= panelLeft();
     const all = (q) => Array.from(doc.querySelectorAll(q));
     const custom = (key) => { if (!sel[key]) return null; try { return all(sel[key]).find(visible) || null; } catch (_) { return null; } };
@@ -170,13 +176,14 @@
       const isNow = () => { const p = pair(); return p && sameName(p.name, name); };
       if (isNow()) return { ok: true, how: 'already' };
       const want = norm(name);
-      const tab = leaves((t) => norm(t).includes(want.replace(/otc$/, '')), 10).filter((el) => visible(el) && rect(el).top < 140).sort((a, b) => txt(a).length - txt(b).length)[0];
+      const tab = leaves((t) => norm(t).includes(want.replace(/otc$/, '')), 10).filter((el) => visible(el) && rect(el).top < 220 && !inPanel(el)).sort((a, b) => txt(a).length - txt(b).length)[0];
       if (tab) {
         press(tab.closest('button,[role="button"],a,[class*="tab" i]') || tab);
-        if (await waitFor(isNow, 3000)) return { ok: true, how: 'tab' };
+        if (await waitFor(isNow, 7000, 80)) return { ok: true, how: 'tab' };          // Quotex loads the new pair's history first: it can take several seconds
       }
-      const plus = leaves((t) => t === '+', 6).find((el) => visible(el) && rect(el).top < 140 && rect(el).left < 400);
-      if (!plus) return { ok: false, why: `${name} is not open in a tab and the "+" asset picker was not found.` };
+      const plus = leaves((t) => t === '+', 6).find((el) => visible(el) && rect(el).top < 220 && rect(el).left < 400);
+      const shown = (pair() || {}).name || 'unknown';
+      if (!plus) return { ok: false, why: tab ? `The chart did not switch to ${name} within 7 s of pressing its tab (the page shows ${shown}).` : `${name} is not open in a tab and the "+" asset picker was not found (the page shows ${shown}).` };
       press(plus);
       const box = await waitFor(() => all('input').find((el) => visible(el) && /search|asset|find/i.test((el.placeholder || '') + (el.getAttribute('aria-label') || ''))) || null, 2000);
       if (!box) return { ok: false, why: 'The asset picker opened without a search box.' };

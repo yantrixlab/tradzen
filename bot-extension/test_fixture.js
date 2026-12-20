@@ -6,6 +6,7 @@ const P = require('./page.js');
 function build({ path = '/en/demo-trade', label = 'DEMO ACCOUNT', pairName = 'NZD/CHF (OTC)', openTabs = ['USD/DZD (OTC)', 'NZD/CHF (OTC)'], noSell = false, clockTime = false } = {}) {
   const html = `<body>
   <div id="hdr" data-r="0,0,1280,60"><span id="acc" data-r="900,10,160,40">${label}<b>$493.60</b></span><span id="logo" data-r="10,10,80,40">QUOTEX</span></div>
+  <div id="wide" data-r="900,95,110,30"><span data-r="900,95,110,30">AUD/JPY (OTC) 77%</span></div>
   <div id="tabs" data-r="150,90,800,40"><button id="plus" data-r="160,95,30,30">+</button>
     ${openTabs.map((t, i) => `<div class="tab" data-r="${200 + i * 120},95,110,30" data-pair="${t}"><span data-r="${200 + i * 120},95,100,30">${t}</span></div>`).join('')}</div>
   <div id="panel" data-r="1040,60,240,700">
