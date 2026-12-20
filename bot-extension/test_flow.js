@@ -165,6 +165,19 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
   t = await start(); await t.bot.setEnabled(true); await t.bot.handleSignal(signal({ direction: 'PUT', factors: [{ name: 'RSI', vote: -1, note: 'overbought' }] }));
   assert.strictEqual(t.log.sell, 1); assert.strictEqual(t.log.buy, 0);
 
+  // ---- 6b. "Test the buttons": one demo tap on request, never on the real account, never without the confirmation
+  t = await start(); let asked = 0; t.w.confirm = (m) => { asked++; t.lastAsk = m; return false; };
+  assert.strictEqual(await t.bot.testTap('CALL'), false); assert.strictEqual(asked, 1); assert.strictEqual(t.log.buy, 0, 'declined: nothing is pressed'); assert(/DEMO account/.test(t.lastAsk));
+  t.w.confirm = () => true;
+  assert.strictEqual(await t.bot.testTap('CALL'), true); assert.strictEqual(t.log.buy, 1, 'Buy pressed by the test'); assert.strictEqual(t.log.sell, 0);
+  const te = t.bot.S.ledger.at(-1); assert.strictEqual(te.strategy, 'Manual button test'); assert.strictEqual(te.account, 'demo'); assert.strictEqual(te.side, 'CALL'); assert.strictEqual(te.test, true);
+  assert.strictEqual(await t.bot.testTap('PUT'), false, 'one trade at a time: the first is still open'); assert.strictEqual(t.log.sell, 0);
+  t.bot.S.ledger.forEach((x) => { x.status = 'win'; }); t.bot.S.pending = null;
+  assert.strictEqual(await t.bot.testTap('PUT'), true); assert.strictEqual(t.log.sell, 1, 'Sell pressed by the test');
+  await sleep(200); assert(/Quotex showed no new trade|pressed/.test(t.bot.S.status.text), t.bot.S.status.text);
+  t = await start({ cfg: { account: 'live' }, pageOpts: { path: '/en/trade', label: 'LIVE ACCOUNT' } }); t.w.confirm = () => true;
+  assert.strictEqual(await t.bot.testTap('CALL'), false); assert.strictEqual(t.log.buy, 0, 'never on the real account'); assert(/DEMO account only/.test(t.bot.S.status.text), t.bot.S.status.text);
+
   // ---- 7. account safety on the real-money side
   t = await start({ cfg: { account: 'live' } });          // page is on DEMO, bot on LIVE
   await t.bot.setEnabled(true); assert.strictEqual(t.bot.S.cfg.enabled, false, 'cannot start on the wrong account page');

@@ -194,6 +194,41 @@
     return false;
   }
 
+  /** "Test the buttons": taps Buy or Sell once, on the DEMO account only, so you can see that the bot really presses them and that Quotex takes the trade. It goes through the same page
+   *  steps as a real signal (stake box, time box, button, broker confirmation, result) but does not use a strategy and cannot be started by the server: only your own click on the panel. */
+  async function testTap(side) {
+    const a = S.cfg.demo, s = snapshot(), label = side === 'CALL' ? 'Buy' : 'Sell', bad = (t) => { setStatus('bad', 'Test tap: ' + t); render(true); return false; };
+    if (S.busyExec || S.pending) return bad('another order is being placed right now.');
+    if (S.ledger.some((t) => t.status === 'open' && t.expireAt > nowS() - 5)) return bad('a trade is still open. Wait until it has finished.');
+    if (s.account !== 'demo') return bad('this works on the DEMO account only, and this page is on ' + (s.account ? s.account.toUpperCase() : 'an unknown account') + '.');
+    if (!s.pair) return bad('no pair was found on the page.');
+    const sec = 15, stake = Math.max(1, Math.floor(Math.min(a.stake, a.maxStake, s.balance || 1e9) * 100) / 100);
+    if (!window.confirm(`Test tap: place ONE real trade on the DEMO account?\n\n${label.toUpperCase()} on ${s.pair}, stake ${C.money(stake)}, ${sec} seconds.\nIt uses demo money only.`)) return false;
+    S.busyExec = true; setStatus('work', `Test tap: preparing ${label} on ${s.pair}…`); render(true);
+    try {
+      const st = await page.setStake(stake); if (!st.ok) return bad('could not set the stake: ' + st.why);
+      const tm = await page.setSeconds(sec); if (!tm.ok) return bad('could not set the time: ' + tm.why);
+      const n = snapshot();
+      if (n.account !== 'demo') return bad('the page is no longer on the DEMO account.');
+      if (n.stake === null || Math.abs(n.stake - stake) > 0.005) return bad(`the stake box shows ${n.stake}, expected ${stake}.`);
+      const btn = page.button(side); if (!btn) return bad(`the ${label} button was not found on the page.`);
+      const base = String(s.pair).replace(/\s*\(OTC\)\s*/i, '').replace(/[^A-Za-z0-9]/g, ''), symbol = base + (/\(OTC\)/i.test(s.pair) ? '_otc' : '');
+      const entry = { id: 'p-test-' + Math.round(nowS()), ts: nowS(), account: 'demo', symbol, name: s.pair, side, stake, payout: n.payout || null, status: 'open', net: null, sig: 'test-' + Math.round(nowS()), strategy: 'Manual button test',
+                      why: 'You pressed "Test the buttons".', expireAt: nowS() + (tm.sec || sec), confirmed: false, test: true };
+      S.ledger.push(entry); saveLedger(); S.pending = { entry, at: Date.now() };
+      page.press(btn);
+      setStatus('work', `Test tap: pressed ${label} on ${s.pair}. Waiting for Quotex to confirm…`);
+      setTimeout(() => {
+        if (S.pending && S.pending.entry === entry && !entry.confirmed) {
+          entry.status = 'unconfirmed'; S.pending = null; saveLedger();
+          setStatus('bad', `Test tap: ${label} was pressed but Quotex showed no new trade within 8 s. Look at Quotex's Trades list; the button press may not have registered.`); render(true);
+        }
+      }, 8000);
+      return true;
+    } catch (e) { return bad(String(e && e.message || e)); }
+    finally { S.busyExec = false; render(true); }
+  }
+
   // ------------------------------------------------------------------ orders seen on the page
   function onHook(m) {
     if (m.kind === 'balance' && m.d && typeof m.d === 'object') {
@@ -583,6 +618,7 @@
     h += '</div>';
     h += det('s:more', 'More limits and timing', fr('Max trades a day', num('maxTrades', a.maxTrades), '0 = off') + fr('Seconds between trades', num('cooldown', a.cooldown)) + fr('Latest entry (s)', num('maxLate', a.maxLate), 'after the signal') + fr('Hard cap per trade', num('maxStake', a.maxStake)) + fr('Cap % of balance', num('maxStakePct', a.maxStakePct)) + fr('Obey the Trading guard', chk('followGuard', a.followGuard)), false, 'sec');
     h += det('s:pairs', 'Proof and pairs', fr('Proof needed', sel('proof', [['off', 'None (testing)'], ['breakeven', 'Above break-even'], ['proven', 'Proven']], a.proof)) + fr('Min settled trades', num('minSample', a.minSample)) + fr('OTC pairs', chk('otc', a.otc)) + fr('Real-market pairs', chk('live', a.live)) + fr('Only these pairs', txt('allow', a.allow), 'comma list') + fr('Never these pairs', txt('block', a.block)), false, 'sec');
+    h += det('s:tap', 'Test the Buy / Sell buttons', `<div class="mut sm">Taps the button once so you can watch the bot press it and Quotex take the trade. <b>DEMO account only</b>: stake ${C.money(Math.max(1, Math.min(S.cfg.demo.stake, S.cfg.demo.maxStake)))} (your demo stake), 15 seconds, on the pair open on this page. You are asked to confirm first.</div><div class="row" style="gap:6px;margin-top:6px"><button class="btn go" data-a="tap" data-v="CALL">Tap Buy</button><button class="btn dang" data-a="tap" data-v="PUT">Tap Sell</button></div>`, true, 'sec');
     h += det('s:chart', 'Chart and strategy list', fr(`Follow my chart's timeframe`, chk('followChart', a.followChart), `now: ${chartNow() ? tfLabel(chartNow()) : 'unknown'}`) + `<div class="mut sm">Only signals for the timeframe your own Quotex chart is on are traded (1, 5 and 15 minute signals exist).</div><button class="btn stop" style="margin-top:6px" data-a="strategies">Refresh the strategy list</button>`, false, 'sec');
     h += det('s:voice', 'Voice', fr('Voice explanation', `<select data-g="voice"><option value="trades" ${S.cfg.voice === 'trades' ? 'selected' : ''}>Trades, results, stops</option><option value="all" ${S.cfg.voice === 'all' ? 'selected' : ''}>Also skipped signals</option><option value="off" ${S.cfg.voice === 'off' ? 'selected' : ''}>Off</option></select>`) + `<div class="mut sm">Speaks the same explanation the panel shows, with your browser's own voice. Click anywhere on the Quotex page once after loading it, or Chrome stays silent.</div><button class="btn stop" style="margin-top:6px" data-a="voice">Test the voice</button>`, false, 'sec');
     h += det('s:arm', 'Live arming', fr('Stay armed (minutes)', `<input data-g="armMinutes" value="${S.cfg.armMinutes}">`), false, 'sec');
@@ -661,6 +697,7 @@
     else if (a === 'take') { const aw = S.awaiting; if (!aw) return; S.awaiting = null; S.busyExec = true; setStatus('work', 'Placing…'); try { await fire(aw.ev, aw.plan, true); } finally { S.busyExec = false; render(); } }
     else if (a === 'drop') { if (S.awaiting) logDecision(S.awaiting.ev, { action: 'skip', code: 'user-skip', why: 'You skipped it.' }); S.awaiting = null; setStatus('skip', 'Skipped.'); }
     else if (a === 'voice') { const ok = voice.say('Voice is on. The bot will explain every trade it takes, and its result.', true); if (!ok) setStatus('bad', 'This browser did not start the voice. Click on the Quotex page once and try again.'); }
+    else if (a === 'tap') await testTap(v === 'PUT' ? 'PUT' : 'CALL');
     else if (a === 'resetstats') { S.ui.statsFrom = Math.floor(nowS()); store.set({ ui: S.ui }); render(true); }
     else if (a === 'strategies') { await loadStrategies(true); S.settingsDirty = true; render(true); }
     else if (a === 'check') { S.check = page.selfTest(); S.settingsDirty = true; render(true); }
@@ -700,7 +737,7 @@
     setInterval(() => { poll().catch(() => {}); }, 1500);
     setInterval(tick, 1000);
     setInterval(() => { report().catch(() => {}); }, 4000);
-    window.__tzb = { paintLive, voice, S, decideNow, handleSignal, onHook, poll, tick, report, render, loadStrategies, kill, setEnabled, chooseAccount, fire, prepare };      // for the tests and for debugging in the console
+    window.__tzb = { testTap, paintLive, voice, S, decideNow, handleSignal, onHook, poll, tick, report, render, loadStrategies, kill, setEnabled, chooseAccount, fire, prepare };      // for the tests and for debugging in the console
     render(true);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
