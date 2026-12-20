@@ -43,6 +43,8 @@ def m001_foundation(conn: sqlite3.Connection) -> None:
 
     CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL, kind TEXT, detail TEXT);
 
+    CREATE TABLE IF NOT EXISTS boots (ts REAL PRIMARY KEY);
+
     CREATE TABLE IF NOT EXISTS strategies (
         id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT UNIQUE, name TEXT, kind TEXT, description TEXT,
         status TEXT, created REAL, updated REAL);

@@ -10,6 +10,11 @@ MAX_ROWS = 1500
 DISPLAY_SUFFIXES = ("_bn",)
 
 
+# A hole that a server restart made (the server was not listening, so no candle was built) is bridged up to this many seconds of candles, instead of the 3 candles any other hole may be:
+# the candles on both sides are the broker's own and the pause after a bridged hole (no signals while a synthetic candle is among the last 8) still applies.
+RESTART_FILL_SECONDS = 20 * 60
+
+
 def is_display_only(sym: str | None) -> bool:
     return bool(sym) and sym.endswith(DISPLAY_SUFFIXES)
 
@@ -21,8 +26,15 @@ def bucket(ts: float, tf: int) -> int:
 class Series:
     """Closed candles of one (symbol, timeframe), keyed by open time. Idempotent merging."""
 
-    def __init__(self) -> None:
+    def __init__(self, restarts: list[float] | None = None) -> None:
         self.rows: dict[int, dict] = {}
+        self.restarts = restarts if restarts is not None else []       # when the server (re)started: a hole across one of these is a restart hole
+
+    def _fill_limit(self, a: int, b: int, tf: int, max_fill: int) -> int:
+        """How many missing candles between the candles at a and b may be bridged: more when the hole is where the server was restarted."""
+        if any(a < r <= b for r in self.restarts):
+            return max(max_fill, RESTART_FILL_SECONDS // tf)
+        return max_fill
 
     def put(self, row: dict) -> None:
         old = self.rows.get(row["t"])
@@ -53,7 +65,7 @@ class Series:
         for i in range(len(times) - 1, 0, -1):
             cur, prev = self.rows[times[i]], self.rows[times[i - 1]]
             missing = (times[i] - times[i - 1]) // tf - 1
-            if missing > max_fill:
+            if missing > self._fill_limit(times[i - 1], times[i], tf, max_fill):
                 break
             for j in range(missing, 0, -1):                 # newest synthetic first (we are building in reverse)
                 px = prev["c"] + (cur["o"] - prev["c"]) * j / (missing + 1)
@@ -72,7 +84,7 @@ class Series:
             if i:
                 prev = self.rows[times[i - 1]]
                 missing = (t - times[i - 1]) // tf - 1
-                if 0 < missing <= max_fill:
+                if 0 < missing <= self._fill_limit(times[i - 1], t, tf, max_fill):
                     for j in range(1, missing + 1):
                         px = prev["c"] + (cur["o"] - prev["c"]) * j / (missing + 1)
                         out.append({"t": times[i - 1] + tf * j, "o": px, "h": px, "l": px, "c": px, "n": 0, "syn": True})

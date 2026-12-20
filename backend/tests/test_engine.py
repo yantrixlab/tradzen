@@ -155,6 +155,44 @@ def test_bridged_tail():
     assert len(rows) == 50 and not syn and rows[0]["t"] == t0 + 50 * tf
 
 
+def test_a_hole_where_the_server_restarted_is_bridged_further_and_signals_pause_after_it():
+    from app.candles import Series, RESTART_FILL_SECONDS
+    tf, t0 = 60, 1_700_000_040
+    gap = set(range(40, 52))                                       # 12 candles missing: more than the usual 3
+
+    def build(restarts):
+        s = Series(restarts)
+        for i in range(100):
+            if i not in gap:
+                s.put({"t": t0 + i * tf, "o": 1.0, "h": 1.1, "l": 0.9, "c": 1.0, "n": 5})
+        return s
+
+    rows, syn = build([]).bridged_tail(tf)
+    assert len(rows) == 48 and not syn, "an ordinary hole of 12 still cuts the series"
+    rows, syn = build([t0 + 45 * tf + 10]).bridged_tail(tf)       # the server started inside the hole
+    assert len(rows) == 100 and sum(1 for r in rows if r.get("syn")) == 12 and not syn, "bridged: the history counts again"
+    assert build([t0 + 20 * tf]).bridged_tail(tf)[0][0]["t"] == t0 + 52 * tf, "a restart elsewhere does not bridge this hole"
+    assert len(build([t0 + 45 * tf]).bridged_all(tf)) == 100
+    gap.clear(); gap.update(range(40, 40 + RESTART_FILL_SECONDS // tf + 5))        # longer than the limit: not bridged even across a restart
+    assert len(build([t0 + 45 * tf]).bridged_tail(tf)[0]) == 100 - (40 + RESTART_FILL_SECONDS // tf + 5)
+    gap.clear(); gap.update({97, 98})                                # a bridged hole near the end pauses signals, as before
+    assert build([t0 + 97 * tf]).bridged_tail(tf)[1] is True
+
+
+def test_the_engine_remembers_its_starts_and_hands_them_to_every_series(tmp_path):
+    import time as _t
+    from app.engine import Engine
+    db = tmp_path / "boots.db"
+    e1 = Engine(db)
+    assert len(e1.restarts) == 1 and abs(e1.restarts[0] - e1._started) < 1
+    assert e1._series("EURUSD_otc", 60).restarts is e1.restarts, "one list, so a later start is seen by series that already exist"
+    e1.close()
+    _t.sleep(0.02)
+    e2 = Engine(db)
+    assert len(e2.restarts) == 2 and e2.restarts == sorted(e2.restarts), e2.restarts
+    e2.close()
+
+
 def test_signal_tiers():
     seen = set()
     for seed in range(120):

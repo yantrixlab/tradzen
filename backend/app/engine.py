@@ -96,6 +96,7 @@ class Engine:
         self.db_path = str(db_path)
         self._started = time.time()
         self.db = open_db(db_path)
+        self.restarts: list[float] = self._note_restart()       # when the server started, newest last: holes across these are bridged further (candles.RESTART_FILL_SECONDS)
         self.repo = StrategyRepo(self.db)
         self.backtests = BacktestRunner(self)
         self.sweeps = SweepRunner(self)
@@ -277,6 +278,16 @@ class Engine:
             else:
                 self._log("auto-unmute", f"{self.names.get(sid, sid)}: its recent record no longer shows it below break-even")
         return muted
+
+    def _note_restart(self) -> list[float]:
+        """Remember this start next to the earlier ones (the last 30), so a candle hole where the server was down is told from one where the feed stopped."""
+        try:
+            self.db.execute("INSERT OR REPLACE INTO boots (ts) VALUES (?)", (self._started,))
+            self.db.execute("DELETE FROM boots WHERE ts NOT IN (SELECT ts FROM boots ORDER BY ts DESC LIMIT 30)")
+            self.db.commit()
+            return sorted(r[0] for r in self.db.execute("SELECT ts FROM boots").fetchall())
+        except Exception:                                  # the candles still work without it: holes are then bridged as before
+            return [self._started]
 
     def _load_instruments(self) -> None:
         for sym, name, market, cat, payout, is_open in self.db.execute("SELECT symbol, name, market, category, payout, open FROM instruments"):
@@ -613,7 +624,10 @@ class Engine:
                 st.on_tick(sym, ts, price)                 # (catches its own errors: the tick path must never break)
 
     def _series(self, sym: str, tf: int) -> Series:
-        return self.series.setdefault((sym, tf), Series())
+        s = self.series.get((sym, tf))
+        if s is None:
+            s = self.series[(sym, tf)] = Series(self.restarts)
+        return s
 
     def _close(self, sym: str, tf: int, row: dict) -> None:
         if row.get("partial"):
