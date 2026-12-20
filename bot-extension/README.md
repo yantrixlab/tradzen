@@ -40,5 +40,7 @@ JSDOM_PATH=<same> node test_flow.js                                     # whole 
 ```
 (jsdom is only needed for the last two and is not a dependency of the project.)
 
-## Not built yet
-A Bot page in the Tradzen admin (history of decisions and trades on the server). For now the log and ledger live in the browser (last 200 decisions, last 1000 trades).
+## The Bot page in the Tradzen admin
+Every few seconds the bot reports to your Tradzen server (the same address and token as the signals): the trades it placed with the reason for each, the signals it looked at with why it took or skipped them, and its own state (running, account, stopped by the kill switch, balance). The admin's **Bot** page (My trading → Bot) shows it: status, record against break-even per account, result per day, skip reasons, and each trade and decision with its explanation. Nothing flows back: the page cannot start, stop or change the bot.
+- Reports are stored per user, behind the `menu.bot` switch on the Features page. **Clear bot history** on the page forgets the server's copy; the extension keeps its own (last 200 decisions, last 1000 trades).
+- If the server is unreachable the bot keeps trading by its own rules and sends the rows again later.

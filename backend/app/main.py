@@ -20,6 +20,7 @@ from .auth import COOKIE as COOKIE_NAME, from_env
 from .strategy_access import Access, is_staff
 from .feature_flags import Features
 from .backtest import BacktestError
+from .botlog import BotLog
 from .cryptofeed import CryptoFeed
 from .engine import Engine
 from .marketdata import MarketData
@@ -1050,6 +1051,38 @@ async def moneymgmt_save(body: MoneySettings, request: Request, tz: int | None =
     m = _money(request)
     m.save_settings(body.model_dump(exclude_none=True))
     return m.status(tz_min=tz)
+
+
+class BotReport(BaseModel):
+    """What the Tradzen Bot extension sends: its trades (a later report of the same signal updates it), the decisions behind them and its own state."""
+    trades: list[dict] = []
+    decisions: list[dict] = []
+    status: dict | None = None
+
+
+def _bot(request: Request) -> BotLog:
+    return BotLog(_ctx(request).db)
+
+
+@app.post("/api/bot/report")
+async def bot_report(body: BotReport, request: Request) -> dict:
+    """Written by the bot extension with the user's own token. Every field is whitelisted and clamped (app/botlog.py); the server only records what the bot says it did."""
+    return _bot(request).report(body.trades, body.decisions, body.status)
+
+
+@app.get("/api/bot")
+async def bot_overview(request: Request, account: str = "all", tz: int = 0, days: float = 0, limit: int = 100) -> dict:
+    """The Bot page: the bot's state, its record (trades, win rate against break-even, per day) on the demo and the live account, the trades with the reason given for each
+    and the signals it looked at with why it took or skipped them. account: all | demo | live."""
+    if account not in ("all", "demo", "live"):
+        raise HTTPException(400, "account must be all, demo or live")
+    return _bot(request).overview(account, tz, days, limit)
+
+
+@app.delete("/api/bot/log")
+async def bot_clear(request: Request) -> dict:
+    """Forget the bot's history on the server (the extension keeps its own copy until it is cleared there)."""
+    return {"ok": True, "removed": _bot(request).clear()}
 
 
 @app.get("/api/jobs")

@@ -132,4 +132,25 @@ o = C.parseOrders('s_orders/close', { deals: [{ id: 9, amount: 1, profit: 0, ope
 assert.deepStrictEqual(o.map((x) => x.status), ['loss', 'win']);
 assert.deepStrictEqual(C.parseOrders('balance/update', { liveBalance: 5 }), []);
 
+// ---- the report to the Bot page: only what changed is sent, and only what the server accepted counts as sent
+{
+  const sent = { trades: {}, decisions: new Set() };
+  const led = [{ sig: 1, id: 'p1', ts: 10, status: 'open', net: null, confirmed: false }, { sig: 2, id: 'p2', ts: 20, status: 'win', net: 8.5, confirmed: true }];
+  const decs = [{ sig: 1, ts: 10.4, code: 'trade' }, { sig: 3, ts: 30.9, code: 'payout' }];
+  let r = C.reportDelta(led, decs, sent);
+  assert.deepStrictEqual(r.trades.map((t) => t.sig), [2, 1], 'newest first'); assert.strictEqual(r.decisions.length, 2);
+  assert.strictEqual(C.reportDelta(led, decs, sent).trades.length, 2, 'not committed (the server said no): everything is offered again');
+  r.commit();
+  r = C.reportDelta(led, decs, sent);
+  assert.strictEqual(r.trades.length, 0); assert.strictEqual(r.decisions.length, 0, 'nothing new, nothing sent');
+  led[0].status = 'loss'; led[0].net = -1; led[0].confirmed = true; led[0].id = '123';
+  r = C.reportDelta(led, decs, sent);
+  assert.deepStrictEqual(r.trades.map((t) => t.sig), [1], 'a settled trade is sent again, the unchanged one is not');
+  r.commit();
+  decs.splice(0, 1); C.reportDelta(led, decs, sent).commit();
+  assert.strictEqual(sent.decisions.size, 1, 'the memory of sent decisions follows the capped list');
+  const many = Array.from({ length: 500 }, (_, i) => ({ sig: i, ts: i, status: 'win', net: 1 }));
+  assert.strictEqual(C.reportDelta(many, [], { trades: {}, decisions: new Set() }).trades.length, 300, 'a batch is capped');
+}
+
 console.log('core tests passed');

@@ -24,8 +24,9 @@ async function start({ cfg = {}, pageOpts = {} } = {}) {
     storage: { local: { get: (k, cb) => cb(JSON.parse(JSON.stringify(mem))), set: (o, cb) => { Object.assign(mem, JSON.parse(JSON.stringify(o))); cb && cb(); } }, onChanged: { addListener() {} } },
     runtime: { lastError: null, sendMessage: (m, cb) => { sent.push(m); const r = bg(m); cb && cb(r); } },
   };
-  const state = { armedUntil: 0, killed: null };
+  const state = { armedUntil: 0, killed: null, reports: [], reportOk: true };
   const bg = (m) => {
+    if (m.t === 'report') { if (state.reportOk) state.reports.push(m); return { ok: state.reportOk, err: state.reportOk ? '' : 'HTTP 500' }; }
     if (m.t === 'poll') return { ok: true, err: '', skew: 0, armedUntil: state.armedUntil, killed: state.killed, events: [], seq: 1, ctx: null };
     if (m.t === 'kill') { state.killed = m.why; state.armedUntil = 0; return { ok: true }; }
     if (m.t === 'resume') { state.killed = null; return { ok: true }; }
@@ -60,6 +61,16 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
   // the next signal while a trade is still open is refused
   ev = signal({ id: 2 }); await t.bot.handleSignal(ev); assert.strictEqual(t.log.buy, 2, 'after the result, the next signal trades');
   const ev2 = signal({ id: 3 }); await t.bot.handleSignal(ev2); assert.strictEqual(t.log.buy, 2, 'one trade at a time'); assert(/open/.test(t.bot.S.decisions.at(-1).why));
+
+  // ---- 1b. the Bot page on the server hears about it: trade with its reason, the decisions, the bot's own state; a refused report is sent again
+  t.state.reportOk = false; await t.bot.report(); assert.strictEqual(t.state.reports.length, 0); assert.strictEqual(t.bot.S.reportOk, false);
+  t.state.reportOk = true; await t.bot.report();
+  const rep = t.state.reports.at(-1);
+  assert.strictEqual(rep.trades.length, 2, 'both trades went out after the server was back'); const won = rep.trades.find((x) => x.status === 'win');
+  assert(won && won.net === 0.83 && won.account === 'demo' && won.side === 'CALL' && String(won.sig) === String(t.bot.S.ledger[0].sig) && won.why, 'the settled trade carries its result and the reason given');
+  assert(rep.decisions.length >= 3 && rep.decisions.some((x) => x.action === 'trade' && /Bullish bias/.test(x.explain)), 'decisions go with their explanation');
+  assert.deepStrictEqual([rep.status.account, rep.status.enabled, rep.status.mode, rep.status.killed, rep.status.armed], ['demo', true, 'auto', null, false]);
+  await t.bot.report(); assert.strictEqual(t.state.reports.at(-1).trades.length, 0, 'only a heartbeat when nothing changed'); assert.strictEqual(t.state.reports.at(-1).decisions.length, 0);
 
   // ---- 2. the order opened on the OTHER account: the bot stops itself
   t = await start(); await t.bot.setEnabled(true); ev = signal();

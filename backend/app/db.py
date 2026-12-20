@@ -353,9 +353,19 @@ def m024_zone_paper(conn: sqlite3.Connection) -> None:
     """)
 
 
+def m025_bot_log(conn: sqlite3.Connection) -> None:
+    """What the Tradzen Bot extension did (see botlog.py): its trades and the decisions behind them, reported by the extension, read by the Bot page."""
+    conn.executescript("""
+    CREATE TABLE IF NOT EXISTS bot_log (
+      kind TEXT NOT NULL, key TEXT NOT NULL, ts REAL NOT NULL, account TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (kind, key)
+    );
+    CREATE INDEX IF NOT EXISTS ix_bot_log_ts ON bot_log(kind, ts);
+    """)
+
+
 MIGRATIONS = [(1, m001_foundation), (2, m002_backtests), (3, m003_settings), (4, m004_manual_trades), (5, m005_sweeps), (6, m006_research),
               (7, m007_broker_trades), (8, m008_broker_trades_hidden), (9, m009_guard_alerts), (10, m010_style), (11, m011_style_step), (12, m012_accounts), (13, m013_features), (14, m014_strategy_owner),
-              (15, m015_quotex_link), (16, m016_contrib), (17, m017_live_feed), (18, m018_panel_session), (19, m019_live_sessions), (20, m020_user_prefs), (21, m021_signal_entry), (22, m022_payments), (23, m023_terms_and_chain), (24, m024_zone_paper)]
+              (15, m015_quotex_link), (16, m016_contrib), (17, m017_live_feed), (18, m018_panel_session), (19, m019_live_sessions), (20, m020_user_prefs), (21, m021_signal_entry), (22, m022_payments), (23, m023_terms_and_chain), (24, m024_zone_paper), (25, m025_bot_log)]
 
 
 def schema_version(conn: sqlite3.Connection) -> int:
@@ -388,7 +398,7 @@ def open_db(path: str | Path = ":memory:") -> sqlite3.Connection:
 # The hosted version keeps everything that is private to a user (their broker trades and raw order events, trading-guard memory, learned style, settings) in a database file
 # of their own (data/users/<id>.db). The tables are the same ones the main database has, so the per-user code is unchanged, and one user can never read another's rows:
 # there is nothing to filter. The main database keeps the shared market and the account of the admin (the data that existed before accounts did).
-USER_MIGRATIONS = [(3, m003_settings), (7, m007_broker_trades), (8, m008_broker_trades_hidden), (9, m009_guard_alerts), (10, m010_style), (11, m011_style_step)]
+USER_MIGRATIONS = [(3, m003_settings), (7, m007_broker_trades), (8, m008_broker_trades_hidden), (9, m009_guard_alerts), (10, m010_style), (11, m011_style_step), (25, m025_bot_log)]
 
 
 def open_user_db(path: str | Path = ":memory:") -> sqlite3.Connection:

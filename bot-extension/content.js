@@ -212,6 +212,22 @@
     for (const ev of r.events || []) { try { await handleSignal(ev); } catch (e) { /* one bad signal must not stop the loop */ } }
     render();
   }
+  // Tell the Tradzen server what the bot did, for the Bot page: changed trades, new decisions and a heartbeat with the bot's own state. Read-only for the server: it only records this.
+  const sent = { trades: {}, decisions: new Set() };
+  let reporting = false;
+  async function report() {
+    if (reporting) return;
+    reporting = true;
+    try {
+      const delta = C.reportDelta(S.ledger, S.decisions, sent);
+      const a = S.cfg.account, s = snapshot(false);
+      let version = ''; try { version = chrome.runtime.getManifest().version; } catch (_) { /* ignore */ }
+      const status = { enabled: S.cfg.enabled, account: a, mode: acct().mode, killed: S.killed, armed: S.armedUntil + S.skew > nowS(), version, text: S.status.text, page: s.account || '', balance: S.bal[a === 'live' ? 'live' : 'demo'] };
+      const r = await send({ t: 'report', trades: delta.trades, decisions: delta.decisions, status });
+      S.reportOk = !!(r && r.ok);
+      if (S.reportOk) delta.commit();
+    } finally { reporting = false; }
+  }
   function tick() {                                                  // once a second: confirm window, lost trades, page drift, result banner
     const t = nowS();
     if (S.awaiting && t > S.awaiting.until) { const ev = S.awaiting.ev; S.awaiting = null; logDecision(ev, { action: 'skip', code: 'unconfirmed-by-user', why: 'You did not press Take trade in time.' }); setStatus('skip', 'Not taken: the entry moment passed.'); }
@@ -390,7 +406,8 @@
     try { chrome.storage.onChanged.addListener((ch, area) => { if (area === 'local' && ch.cfg && !S.busyExec) { const nv = C.normalizeConfig(ch.cfg.newValue); if (JSON.stringify(nv) !== JSON.stringify(S.cfg)) { S.cfg = nv; page = PG.create(document, window, S.cfg.selectors); S.settingsDirty = true; render(true); } } }); } catch (_) { /* ignore */ }
     setInterval(() => { poll().catch(() => {}); }, 1500);
     setInterval(tick, 1000);
-    window.__tzb = { S, decideNow, handleSignal, onHook, poll, tick, kill, setEnabled, chooseAccount, fire, prepare };      // for the tests and for debugging in the console
+    setInterval(() => { report().catch(() => {}); }, 4000);
+    window.__tzb = { S, decideNow, handleSignal, onHook, poll, tick, report, kill, setEnabled, chooseAccount, fire, prepare };      // for the tests and for debugging in the console
     render(true);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();

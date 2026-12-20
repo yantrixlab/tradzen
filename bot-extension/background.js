@@ -32,6 +32,17 @@ async function api(path, c) {
   } finally { clearTimeout(timer); }
 }
 
+/** Tell the server what the bot did (the Bot page in the Tradzen admin). Best effort: a failure just means the next report carries the same rows again. */
+async function report(m) {
+  const c = await conn(), headers = { 'Content-Type': 'application/json', 'X-Requested-With': 'qxs-bot' };
+  if (c.token) headers.Authorization = 'Bearer ' + c.token;
+  const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 8000);
+  try {
+    const r = await fetch(c.url + '/api/bot/report', { method: 'POST', headers, signal: ctl.signal, cache: 'no-store', body: JSON.stringify({ trades: m.trades || [], decisions: m.decisions || [], status: m.status || null }) });
+    return { ok: r.ok, err: r.ok ? '' : 'HTTP ' + r.status };
+  } catch (e) { return { ok: false, err: ctl.signal.aborted ? 'timeout' : String((e && e.message) || e) }; } finally { clearTimeout(timer); }
+}
+
 async function poll(m) {
   const st = await session.get(['armedUntil', 'killed']);
   const out = { ok: lastOk, err: lastErr, skew, armedUntil: st.armedUntil || 0, killed: st.killed || null, events: [], seq: m.after, ctx: null };
@@ -60,6 +71,7 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
   (async () => {
     switch (m && m.t) {
       case 'poll': return reply(await poll(m));
+      case 'report': return reply(await report(m));
       case 'kill': await session.set({ killed: String(m.why || 'stopped').slice(0, 300), armedUntil: 0 }); return reply({ ok: true });
       case 'resume': await chrome.storage.session.remove('killed'); return reply({ ok: true });
       case 'arm': { const until = Math.floor(Date.now() / 1000) + Math.round(Math.min(480, Math.max(5, +m.minutes || 120)) * 60); await session.set({ armedUntil: until }); return reply({ ok: true, armedUntil: until }); }

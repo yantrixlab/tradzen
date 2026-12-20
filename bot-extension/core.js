@@ -257,6 +257,24 @@
     return out;
   }
 
-  const api = { DEFAULT_ACCOUNT, DEFAULT_GLOBAL, PROOF, MODES, STAKE_KINDS, normalizeAccount, normalizeConfig, breakEven, wilson, recordOf, proofOf, explain, dayKey, todayStats, decide, settle, parseOrders, pct, money, norm };
+  // ---- what the Bot page on the Tradzen server gets: only what changed since the last report the server accepted
+  const decisionKey = (d) => `${d.sig}|${d.code}|${Math.floor(d.ts)}`;
+  const tradeMark = (t) => JSON.stringify([t.status, t.net, t.confirmed, t.closedAt, t.id]);
+  /** sent = { trades: {sig: mark}, decisions: Set(key) }. Returns the rows to send (newest first, at most `max` of each) and commit(), which records them as sent once the server said yes. */
+  function reportDelta(ledger, decisions, sent, max = 300) {
+    const trades = (ledger || []).filter((t) => t && t.sig !== undefined && sent.trades[String(t.sig)] !== tradeMark(t)).sort((a, b) => (b.ts || 0) - (a.ts || 0)).slice(0, max);
+    const decs = (decisions || []).filter((d) => d && !sent.decisions.has(decisionKey(d))).sort((a, b) => (b.ts || 0) - (a.ts || 0)).slice(0, max);
+    return {
+      trades, decisions: decs,
+      commit() {
+        for (const t of trades) sent.trades[String(t.sig)] = tradeMark(t);
+        for (const d of decs) sent.decisions.add(decisionKey(d));
+        const live = new Set((decisions || []).map(decisionKey));                  // the decision list is capped, so the memory of what was sent is too
+        for (const k of [...sent.decisions]) if (!live.has(k)) sent.decisions.delete(k);
+      },
+    };
+  }
+
+  const api = { DEFAULT_ACCOUNT, DEFAULT_GLOBAL, PROOF, MODES, STAKE_KINDS, normalizeAccount, normalizeConfig, breakEven, wilson, recordOf, proofOf, explain, dayKey, todayStats, decide, settle, parseOrders, pct, money, norm, reportDelta, decisionKey };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.TZB_CORE = api;
 })(typeof window !== 'undefined' ? window : globalThis);
