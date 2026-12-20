@@ -385,6 +385,28 @@
   details[open]>summary::before{transform:rotate(45deg)}details>summary:hover{color:#fff}
   details.sec{border-top:1px solid var(--line);margin-top:2px}details.sec>summary{font-size:10px;font-weight:750;letter-spacing:.09em;text-transform:uppercase;padding:7px 0 4px}details.sec>div{padding-bottom:5px}
   .diag{font-size:11px;line-height:1.5}.diag div{padding:1px 0}.pill{display:inline-block;width:6px;height:6px;border-radius:50%;background:#4a5366;margin-right:1px}.pill.g{background:var(--up)}.pill.r{background:var(--dn)}.pill.a{background:var(--am);animation:tzb-beat 1.4s ease-in-out infinite}
+  .pc{display:flex;gap:10px;align-items:center;padding:9px}
+  .bd{position:relative;flex:none;width:46px;height:46px;border-radius:50%;display:grid;place-content:center;text-align:center;font-size:15px;font-weight:800;line-height:1;color:var(--mut);border:2px solid rgba(255,255,255,.1);transition:color .3s,border-color .3s,background .3s}
+  .bd small{display:block;font-size:8.5px;font-weight:650;letter-spacing:.03em;margin-top:1px;color:var(--mut)}
+  .bd.up{color:var(--up);border-color:rgba(46,204,143,.55);background:rgba(46,204,143,.08)}.bd.dn{color:var(--dn);border-color:rgba(255,92,100,.55);background:rgba(255,92,100,.08)}
+  .bd.scan::after{content:"";position:absolute;inset:-2px;border-radius:50%;border:2px solid transparent;border-top-color:var(--acc);animation:tzb-spin 1.6s linear infinite}
+  @keyframes tzb-spin{to{transform:rotate(360deg)}}
+  .pi{min-width:0;flex:1}.pn{font-size:15px;font-weight:750;letter-spacing:-.015em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .chips{display:flex;flex-wrap:wrap;gap:4px;margin-top:5px}.cp{padding:1px 8px;border-radius:999px;border:1px solid var(--line);background:var(--s1);font-size:10.5px;font-weight:700;color:#d3d9e6;white-space:nowrap}
+  .cp.warnc{color:var(--am);border-color:rgba(245,185,66,.4);background:rgba(245,185,66,.08)}.cp.mut{color:var(--mut);font-weight:600}
+  .state{display:flex;align-items:baseline;gap:8px;padding:8px 10px;margin-bottom:7px;border-radius:11px;border:1px solid var(--line);background:var(--s1);flex-wrap:wrap;transition:background .3s,border-color .3s,color .3s}
+  .state b{font-size:15px;font-weight:800;letter-spacing:-.01em;color:#b4bccd}.state small{font-size:11px;color:var(--mut);flex:1;min-width:120px}
+  .state.scan{border-color:rgba(139,123,255,.4);background:linear-gradient(100deg,rgba(139,123,255,.06) 30%,rgba(139,123,255,.2) 50%,rgba(139,123,255,.06) 70%);background-size:220% 100%;animation:tzb-sheen 2.8s linear infinite}.state.scan b{color:#c4bbff}
+  .state.bad{border-color:rgba(255,92,100,.4)}.state.bad b{color:var(--dn)}.state.ask{border-color:rgba(245,185,66,.4)}.state.ask b{color:var(--am)}.state.open{border-color:rgba(106,168,255,.45)}.state.open b{color:#6aa8ff}.state.work b{color:#b9b0ff}
+  .watch{margin-top:6px;font-size:11px;color:var(--mut)}.watch b{color:#cdd3e1;font-weight:650}
+  .grid.g3{grid-template-columns:repeat(3,1fr)}.grid em{display:block;font-style:normal;font-size:9.5px;color:var(--mut);text-transform:none;letter-spacing:0;margin-top:1px}
+  .note{margin-top:6px;font-size:11px;color:#e4c46b}
+  .foot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px}.foot .dg{flex:none}
+  .lnk{all:unset;cursor:pointer;color:var(--mut);font-size:11px;text-decoration:underline;text-underline-offset:2px;transition:color .2s}.lnk:hover{color:#fff}
+  .dg{position:relative}.dg>summary{margin:0}.dg[open]{flex-basis:100%}.foot:has(.dg[open]){flex-wrap:wrap}.dg .diag{margin-top:4px}
+  .fr{display:grid;grid-template-columns:minmax(0,1fr) 124px;align-items:center;gap:8px;padding:5px 0;border-top:1px solid var(--line)}.fr:first-child{border-top:0}
+  .fr>span{color:#c3cbda;font-size:11.5px;font-weight:600;line-height:1.25}.fr>span small{display:block;color:var(--mut);font-weight:500;font-size:10px}
+  .fr select,.fr input:not([type=checkbox]){width:100%}.fr input[type=checkbox]{justify-self:end}
   @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.001s!important;animation-iteration-count:1!important;transition-duration:.001s!important}}
   `;
 
@@ -434,28 +456,35 @@
   const candleTf = () => { const t = chartNow(); return t >= 5 && t <= 86400 ? t : 60; };           // the candle really on the chart (15 s, 1 min, ...); 1 min until the chart is known
   const mmss = (s) => { s = Math.max(0, Math.ceil(s)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 
+  /** Today's numbers for this account (the "reset" below only restarts the counter on screen: the daily limits still count the whole day). */
   function statsHtml() {
-    const t = C.todayStats(S.ledger, S.cfg.account, nowS()), p = S.current && S.current.d && S.current.d.payout, be = C.breakEven(p || (S.current && S.current.ev && S.current.ev.payout) || 85);
-    return `<div class="card stg" style="--i:4"><div class="grid"><div>Won / lost<b>${t.wins} / ${t.losses}</b></div><div>Win rate<b>${t.winRate === null ? '-' : C.pct(t.winRate, 0)}</b></div><div>Needs<b>${C.pct(be, 1)}</b></div><div>Today<b class="${t.net > 0 ? 'tone-win' : t.net < 0 ? 'tone-bad' : ''}">${t.net > 0 ? '+' : ''}${C.money(t.net)}</b></div></div>
-      <div class="mut sm" style="margin-top:5px">${t.trades} trade${t.trades === 1 ? '' : 's'} today on the ${S.cfg.account.toUpperCase()} account${t.open ? `, ${t.open} open` : ''}. A few trades prove nothing: the win rate must beat "needs" to break even.</div></div>`;
+    const from = S.ui.statsFrom || 0, led = from ? S.ledger.filter((x) => x.ts >= from) : S.ledger;
+    const t = C.todayStats(led, S.cfg.account, nowS()), p = S.current && S.current.d && S.current.d.payout, snap = snapshot(false), be = C.breakEven(p || snap.payout || (S.current && S.current.ev && S.current.ev.payout) || 85), n = t.wins + t.losses;
+    const net = (t.net > 0 ? '+' : '') + C.money(t.net);
+    return `<div class="card stg" style="--i:5"><div class="grid g3"><div>Won / lost<b>${t.wins} / ${t.losses}</b></div><div>Win rate<b>${t.winRate === null ? '-' : C.pct(t.winRate, 1)}</b><em>need ${C.pct(be, 1)}</em></div><div>Result<b class="${t.net > 0 ? 'tone-win' : t.net < 0 ? 'tone-bad' : ''}">${net}</b>${t.open ? `<em>${t.open} open</em>` : ''}</div></div>
+      <div class="note">${n < 100 ? `Too early to judge: ${n} of 100 trades.` : `${n} trades: the win rate must beat ${C.pct(be, 1)} to break even.`} A few trades prove nothing.</div></div>`;
   }
 
-  /** Strategy drop-down: the strategies made available to the bot (Strategies page > Bot switch), live ones first. The bot follows the one chosen here, or none. */
-  function pickerHtml(a) {
+  /** The strategy drop-down (only strategies made available to the bot on the Strategies page; live first, then paper). One at a time, or None. */
+  function stratSelect(a, cls = 'strat') {
     const order = { live: 0, paper: 1 };
     const list = Object.entries(S.known).map(([id, v]) => ({ id, name: v.name, status: v.status })).sort((x, y) => (order[x.status] ?? 2) - (order[y.status] ?? 2) || x.name.localeCompare(y.name));
     const gone = a.strategies.filter((k) => !S.known[k]);
     const opt = (x) => `<option value="${esc(x.id)}" ${a.strategies.includes(x.id) ? 'selected' : ''}>${esc(x.name)}${x.status ? ' · ' + esc(x.status) : ''}</option>`;
     const grp = (label, items) => (items.length ? `<optgroup label="${label}">${items.map(opt).join('')}</optgroup>` : '');
-    const sel = `<select class="strat" data-strat aria-label="Strategy the bot follows"><option value="" ${a.strategies.length ? '' : 'selected'}>None: the bot trades nothing</option>${grp('Live', list.filter((x) => x.status === 'live'))}${grp('Paper (demo only)', list.filter((x) => x.status === 'paper'))}${grp('Other', list.filter((x) => x.status !== 'live' && x.status !== 'paper'))}${gone.map((k) => `<option value="${esc(k)}" selected>${esc(k)} · no longer available</option>`).join('')}</select>`;
+    return { list, html: `<select class="${cls}" data-strat aria-label="Strategy the bot follows"><option value="" ${a.strategies.length ? '' : 'selected'}>None: trades nothing</option>${grp('Live', list.filter((x) => x.status === 'live'))}${grp('Paper (demo only)', list.filter((x) => x.status === 'paper'))}${grp('Other', list.filter((x) => x.status !== 'live' && x.status !== 'paper'))}${gone.map((k) => `<option value="${esc(k)}" selected>${esc(k)} · no longer available</option>`).join('')}</select>` };
+  }
+  function pickerHtml(a) {
+    const { list, html } = stratSelect(a);
     const hint = !a.strategies.length ? `<div class="hint">${list.length ? 'Pick a strategy: the bot trades nothing until you do.' : S.listErr ? 'Could not read the list from Tradzen: ' + esc(S.listErr) : 'No strategy is available to the bot yet. Switch "Bot" on for one on the Strategies page in Tradzen.'}</div>` : '';
-    return `<div class="pick stg" style="--i:2"><span class="cap">Strategy</span>${sel}${hint}</div>`;
+    return `<div class="pick stg" style="--i:3"><span class="cap">Strategy</span>${html}${hint}</div>`;
   }
 
-  /** The running candle (progress and time left) and, while a trade is open, that trade's own progress and time left. The numbers are painted by paintLive(), once a second. */
-  function stripHtml() {
-    const tf = candleTf(), open = [...S.ledger].reverse().find((t) => t.status === 'open' && t.expireAt);
-    let h = `<div class="card strip stg" style="--i:3"><div class="row"><span class="lbl">Candle · ${tfLabel(tf)}</span><span class="mono" data-live="cleft"></span></div><div class="bar"><i data-live="cfill"></i></div>`;
+  /** The running candle (time left and progress), the strategy being watched, and while a trade is open that trade's own time left and progress. Numbers are painted by paintLive(), once a second. */
+  function stripHtml(a, snap) {
+    const tf = candleTf(), open = [...S.ledger].reverse().find((t) => t.status === 'open' && t.expireAt), sname = a.strategies[0] && S.known[a.strategies[0]] ? S.known[a.strategies[0]].name : null;
+    let h = `<div class="card strip stg" style="--i:4"><div class="row"><span class="lbl">Candle closes in <span class="mut">· ${tfLabel(tf)}</span></span><span class="mono" data-live="cleft"></span></div><div class="bar"><i data-live="cfill"></i></div>`;
+    h += `<div class="watch">${sname ? `Watching <b>${esc(snap.pair || 'the chart')}</b> with <b>${esc(sname)}</b>. ${S.rx.n} signal${S.rx.n === 1 ? '' : 's'} so far${S.rx.n ? ` (${S.rx.mine} yours)` : ''}.` : 'No strategy picked: nothing is watched.'}</div>`;
     if (open) { const up = open.side === 'CALL'; h += `<div class="trk"><div class="row"><span><span class="side ${up ? 'up' : 'dn'}">${up ? '▲' : '▼'} ${esc(open.side)}</span> <span class="mut sm">${esc(open.name || '')} · ${C.money(open.stake)}</span></span><span class="mono" data-live="left" data-t1="${open.expireAt}"></span></div><div class="bar tr ${up ? '' : 'd'}"><i data-live="fill" data-t0="${open.ts}" data-t1="${open.expireAt}"></i></div><div class="mut sm" style="margin-top:3px">${open.confirmed ? 'Open: the broker confirmed it.' : 'Placed: waiting for the broker to confirm.'}</div></div>`; }
     return h + '</div>';
   }
@@ -466,9 +495,17 @@
     const k = a.strategies[0], x = k && S.activity[k];
     const dot = !S.activityAt && S.feedAge === undefined ? 'a' : !feedOk ? 'r' : (k && !(x && x.n)) ? 'a' : 'g';
     const strat = a.strategies.length ? esc(followed().join(', ')) : '<b class="tone-ask">none picked: the bot will not trade</b>';
-    return `<details class="stg" style="--i:6" data-d="diag" ${isOpen('diag', false) ? 'open' : ''}><summary><span class="pill ${dot}"></span> Diagnostics <span class="mut">· ${S.rx.n} signal${S.rx.n === 1 ? '' : 's'} received</span></summary><div class="diag card">
+    return `<details class="dg" data-d="diag" ${isOpen('diag', false) ? 'open' : ''}><summary><span class="pill ${dot}"></span> Diagnostics</summary><div class="diag card">
       <div>Strategy: ${strat}</div><div>Chart timeframe: ${chartTxt}</div><div>Signal feed: ${feedText()}</div><div>${serverSaw() || 'Server: no strategy picked'}</div>
       <div>Reached the bot: ${S.rx.n} signal${S.rx.n === 1 ? '' : 's'}${S.rx.n ? ' (last ' + agoSpan(S.rx.last) + '), of your strategy: ' + S.rx.mine : ''}</div></div></details>`;
+  }
+
+  /** what the bot is doing, in one or two words */
+  function stateOf() {
+    const open = S.ledger.some((t) => t.status === 'open' && t.expireAt && t.expireAt > nowS() - 5);
+    if (S.killed) return ['Stopped', 'bad']; if (!S.cfg.enabled) return ['Stopped', 'idle'];
+    if (S.awaiting) return ['Your move', 'ask']; if (S.busyExec) return ['Placing…', 'work']; if (open) return ['In trade', 'open'];
+    return acct().strategies.length ? ['Scanning', 'scan'] : ['No strategy', 'ask'];
   }
 
   function botHtml() {
@@ -479,19 +516,27 @@
     if (document.hidden) h += '<div class="banner warn">This tab is in the background. The bot may be late; keep Quotex in front.</div>';
     h += `<div class="seg stg" style="--i:0"><button class="d ${kind === 'demo' ? 'on' : ''}" data-a="acct" data-v="demo">DEMO</button><button class="l ${kind === 'live' ? 'on' : ''}" data-a="acct" data-v="live">REAL MONEY</button></div>`;
     const pa = snap.account;
-    h += `<div class="acc stg ${pa === kind ? 'ok' : 'no'}" style="--i:1">${pa === kind ? `✓ This page is on the ${kind.toUpperCase()} account` : pa ? `✗ This page is on the ${pa.toUpperCase()} account` : '✗ Cannot tell which account this page is on'}${snap.balance !== null ? ` <span class="mut">· balance ${C.money(snap.balance)}</span>` : ''}</div>`;
-    if (pa !== kind) { const u = page.otherAccountUrl(kind); if (u) h += `<button class="btn stop" style="margin-bottom:7px" data-a="goto" data-v="${esc(u)}">Open the ${kind.toUpperCase()} account page</button>`; }
+    if (pa !== kind) {
+      h += `<div class="acc no stg" style="--i:1">${pa ? `✗ This page is on the ${pa.toUpperCase()} account` : '✗ Cannot tell which account this page is on'}</div>`;
+      const u = page.otherAccountUrl(kind); if (u) h += `<button class="btn stop" style="margin-bottom:7px" data-a="goto" data-v="${esc(u)}">Open the ${kind.toUpperCase()} account page</button>`;
+    }
+    // the pair on the page, with what a trade would use
+    const cur = S.current && nowS() - (S.current.at || 0) < 90 ? S.current : null, curUp = cur && ((cur.d.explain || cur.ev).side || cur.ev.side) === 'CALL';
+    const state = stateOf(), len = a.expiry === 'candle' ? 'to candle end' : a.expirySec + ' s', stake = a.stakeKind === 'fixed' ? C.money(a.stake) : a.stakeKind === 'percent' ? a.stakePct + '%' : 'advice';
+    const pay = snap.payout >= 1 && snap.payout <= 100 ? Math.round(snap.payout) : null, lowPay = pay !== null && pay < a.minPayout;
+    h += `<div class="card pc stg" style="--i:1"><div class="bd ${cur ? (curUp ? 'up' : 'dn') : state[1] === 'scan' ? 'scan' : ''}">${cur ? (curUp ? '▲' : '▼') : '–'}<small>${cur ? 'signal' : 'setup'}</small></div>
+      <div class="pi"><div class="pn" title="The pair open on this page">${snap.pair ? esc(snap.pair) : '<span class="mut">No pair detected</span>'}</div>
+      <div class="chips"><span class="cp">⏱ ${len}</span><span class="cp">${stake}</span><span class="cp ${lowPay ? 'warnc' : ''}" title="${lowPay ? 'Below your lowest payout: signals on this pair are skipped' : 'Payout'}">${pay ? '+' + pay + '%' : 'payout –'}</span><span class="cp">${a.mode === 'auto' ? 'Auto' : 'Ask me'}</span>${snap.balance !== null ? `<span class="cp mut" title="Balance on this page">${C.money(snap.balance)}</span>` : ''}</div></div></div>`;
+    h += `<div class="state ${state[1]} stg" style="--i:2"><b>${state[0]}</b><small>${esc(S.status.text)}</small></div>`;
     h += pickerHtml(a);
-    const st = S.status;
-    h += `<div class="card stg" style="--i:2"><div class="big tone-${st.tone}">${esc(st.text)}</div>${S.cfg.enabled ? `<div class="mut sm" style="margin-top:3px">${a.mode === 'auto' ? 'Automatic' : 'Asks you for each trade'} · stake ${a.stakeKind === 'fixed' ? C.money(a.stake) : a.stakeKind === 'percent' ? a.stakePct + '%' : 'advice'} (cap ${C.money(a.maxStake)}) · proof: ${a.proof}</div>` : ''}</div>`;
-    h += stripHtml();
+    h += stripHtml(a, snap);
     if (S.awaiting) {
       const p = S.awaiting.plan;
       h += `<button class="btn go" data-a="take">Take trade ${p.d.side} · ${C.money(p.stake)} · ${p.sec}s  (<span data-cd="${S.awaiting.until}"></span>s left)</button><button class="btn stop" style="margin:5px 0 7px" data-a="drop">Skip this one</button>`;
     }
     if (S.current) {
       const ex = (S.current.d.explain) || C.explain(S.current.ev, S.current.ev.payout), up = ex.side === 'CALL', taken = S.current.d.action === 'trade';
-      h += `<div class="card stg" style="--i:4"><div class="row"><span><span class="side ${up ? 'up' : 'dn'}">${up ? '▲ CALL' : '▼ PUT'}</span> <span>${esc(S.current.ev.name || S.current.ev.symbol)}</span></span><span class="tag ${taken ? 't' : 's'}">${taken ? 'TRADE' : 'SKIPPED'}</span></div>
+      h += `<div class="card stg" style="--i:5"><div class="row"><span><span class="side ${up ? 'up' : 'dn'}">${up ? '▲ CALL' : '▼ PUT'}</span> <span>${esc(S.current.ev.name || S.current.ev.symbol)}</span></span><span class="tag ${taken ? 't' : 's'}">${taken ? 'TRADE' : 'SKIPPED'}</span></div>
         <div class="mut sm">${esc(S.current.ev.strategy || '')} · tier ${esc(S.current.ev.tier || '?')} · ${agoSpan(S.current.at)}</div>${taken ? '' : `<div class="sm tone-ask" style="margin-top:3px">${esc(S.current.d.why)}</div>`}
         <details data-d="why" ${isOpen('why', false) ? 'open' : ''}><summary>Why</summary><div class="why">${esc(ex.text)}</div></details></div>`;
     }
@@ -501,8 +546,8 @@
       h += armed ? `<div class="banner warn">REAL MONEY armed until ${new Date((S.armedUntil) * 1000).toLocaleTimeString()}. <button class="ib" data-a="disarm">Disarm</button></div>` : '<div class="banner bad">Real-money trading is LOCKED. Arm it to allow trades.</div>';
       if (!armed) h += '<button class="btn warn" data-a="arm" style="margin-bottom:7px">Arm real-money trading…</button>';
     }
-    h += `<div class="row stg" style="gap:6px;--i:5"><button class="btn ${S.cfg.enabled ? 'stop' : 'go'}" data-a="toggle" ${live && !armed && !S.cfg.enabled ? 'disabled' : ''}>${S.cfg.enabled ? 'Stop bot' : 'Start bot'}</button><button class="btn dang" style="width:auto;padding:8px 11px" data-a="kill" title="Stops everything immediately">KILL</button></div>`;
-    h += `<div style="margin-top:7px">${diagHtml(a)}</div>`;
+    h += `<div class="row stg" style="gap:6px;--i:6"><button class="btn ${S.cfg.enabled ? 'stop' : 'go'}" data-a="toggle" ${live && !armed && !S.cfg.enabled ? 'disabled' : ''}>${S.cfg.enabled ? 'Stop bot' : 'Start bot'}</button><button class="btn dang" style="width:auto;padding:8px 11px" data-a="kill" title="Stops everything immediately">KILL</button></div>`;
+    h += `<div class="foot"><button class="lnk" data-a="resetstats" title="Restarts the counter on screen. The daily limits still count the whole day.">Reset win rate</button>${diagHtml(a)}</div>`;
     return h;
   }
 
@@ -516,21 +561,33 @@
 
   function settingsHtml() {
     const kind = S.cfg.account, a = S.cfg[kind];
-    const ctl = (k, type, opts, v) => (type === 'sel' ? `<select data-k="${k}">${opts.map(([val, t]) => `<option value="${val}" ${val === v ? 'selected' : ''}>${t}</option>`).join('')}</select>` : type === 'bool' ? `<input type="checkbox" data-k="${k}" ${v ? 'checked' : ''}>` : `<input data-k="${k}" ${type === 'num' ? 'inputmode="decimal"' : ''} value="${esc(v)}">`);
-    let h = `<div class="mut sm" style="margin-bottom:4px">Settings for the <b>${kind.toUpperCase()}</b> account (the other account has its own). Live defaults are strict on purpose. Pick the strategy on the Bot tab.</div>`;
-    h += det('s:chart', 'Strategy list & chart', `<label><span>Follow my chart's timeframe <small class="mut">now: ${chartNow() ? tfLabel(chartNow()) : 'unknown'}</small></span><input type="checkbox" data-k="followChart" ${a.followChart ? 'checked' : ''}></label><div class="mut sm">Only signals for the timeframe your own Quotex chart is on are traded, and it changes by itself when you change the chart.</div><button class="btn stop" style="margin-top:6px" data-a="strategies">Refresh the strategy list</button>`, true, 'sec');
-    let title = null, body = '', first = true;
-    const flush = () => { if (title !== null) { h += det('s:' + title, title, body, first, 'sec'); first = false; } };
-    for (const f of FIELDS) {
-      if (f[0] === 'h') { flush(); title = f[1]; body = ''; continue; }
-      const [k, label, type, opts] = f;
-      body += `<label><span>${label}</span>${ctl(k, type, opts, a[k])}</label>`;
-    }
-    flush();
-    h += det('s:voice', 'Voice', `<label><span>Voice explanation</span><select data-g="voice"><option value="trades" ${S.cfg.voice === 'trades' ? 'selected' : ''}>Trades, results, stops</option><option value="all" ${S.cfg.voice === 'all' ? 'selected' : ''}>Also skipped signals</option><option value="off" ${S.cfg.voice === 'off' ? 'selected' : ''}>Off</option></select></label><div class="mut sm">Speaks the same explanation the panel shows, with your browser's own voice. Click anywhere on the Quotex page once after loading it, or Chrome stays silent.</div><button class="btn stop" style="margin-top:6px" data-a="voice">Test the voice</button>`, false, 'sec');
-    h += det('s:arm', 'Live arming', `<label><span>Stay armed (minutes)</span><input data-g="armMinutes" value="${S.cfg.armMinutes}"></label>`, false, 'sec');
+    const fr = (label, ctl, sub) => `<div class="fr"><span>${label}${sub ? `<small>${sub}</small>` : ''}</span>${ctl}</div>`;
+    const sel = (k, opts, v) => `<select data-k="${k}">${opts.map(([val, t]) => `<option value="${val}" ${String(val) === String(v) ? 'selected' : ''}>${t}</option>`).join('')}</select>`;
+    const num = (k, v) => `<input data-k="${k}" inputmode="decimal" value="${esc(v)}">`;
+    const chk = (k, v) => `<input type="checkbox" data-k="${k}" ${v ? 'checked' : ''}>`;
+    const txt = (k, v) => `<input data-k="${k}" value="${esc(v)}">`;
+    const lens = [5, 10, 15, 30, 45, 60, 120, 180, 300]; if (a.expiry === 'fixed' && !lens.includes(a.expirySec)) lens.push(a.expirySec); lens.sort((x, y) => x - y);
+    const lenOpts = `<select data-len><option value="candle" ${a.expiry === 'candle' ? 'selected' : ''}>Candle end</option>${lens.map((s) => `<option value="${s}" ${a.expiry === 'fixed' && a.expirySec === s ? 'selected' : ''}>${s < 60 ? s + ' sec' : s % 60 ? s + ' s' : s / 60 + ' min'}</option>`).join('')}</select>`;
+    let h = `<div class="mut sm" style="margin-bottom:3px">Settings for the <b>${kind.toUpperCase()}</b> account (the other one has its own). Live defaults are strict on purpose.</div><div class="stg" style="--i:0">`;
+    h += fr('Trade on', `<select data-acct><option value="demo" ${kind === 'demo' ? 'selected' : ''}>Quotex demo</option><option value="live" ${kind === 'live' ? 'selected' : ''}>Quotex real money</option></select>`);
+    h += fr('Strategy', stratSelect(a, '').html, 'one at a time');
+    h += fr('Mode', sel('mode', [['confirm', 'Ask me each trade'], ['auto', 'Fully automatic']], a.mode));
+    h += fr('Signals', sel('tiers', [['A', 'Best only (A)'], ['AB', 'A and B: more']], a.tiers));
+    h += fr('Lowest payout (%)', num('minPayout', a.minPayout));
+    h += fr('Trade length', lenOpts);
+    h += fr('Stake type', sel('stakeKind', [['fixed', 'Fixed amount'], ['percent', '% of balance'], ['advice', 'Money mgmt advice']], a.stakeKind));
+    if (a.stakeKind === 'fixed') h += fr('Stake', num('stake', a.stake)); else if (a.stakeKind === 'percent') h += fr('Stake (% of balance)', num('stakePct', a.stakePct));
+    h += fr('Pause after losses', num('maxLosses', a.maxLosses), 'in a row, 0 = off');
+    h += fr('Daily loss limit', num('dailyLoss', a.dailyLoss), '0 = off');
+    h += fr('Daily profit target', num('dailyTarget', a.dailyTarget), '0 = off');
+    h += '</div>';
+    h += det('s:more', 'More limits and timing', fr('Max trades a day', num('maxTrades', a.maxTrades), '0 = off') + fr('Seconds between trades', num('cooldown', a.cooldown)) + fr('Latest entry (s)', num('maxLate', a.maxLate), 'after the signal') + fr('Hard cap per trade', num('maxStake', a.maxStake)) + fr('Cap % of balance', num('maxStakePct', a.maxStakePct)) + fr('Obey the Trading guard', chk('followGuard', a.followGuard)), false, 'sec');
+    h += det('s:pairs', 'Proof and pairs', fr('Proof needed', sel('proof', [['off', 'None (testing)'], ['breakeven', 'Above break-even'], ['proven', 'Proven']], a.proof)) + fr('Min settled trades', num('minSample', a.minSample)) + fr('OTC pairs', chk('otc', a.otc)) + fr('Real-market pairs', chk('live', a.live)) + fr('Only these pairs', txt('allow', a.allow), 'comma list') + fr('Never these pairs', txt('block', a.block)), false, 'sec');
+    h += det('s:chart', 'Chart and strategy list', fr(`Follow my chart's timeframe`, chk('followChart', a.followChart), `now: ${chartNow() ? tfLabel(chartNow()) : 'unknown'}`) + `<div class="mut sm">Only signals for the timeframe your own Quotex chart is on are traded (1, 5 and 15 minute signals exist).</div><button class="btn stop" style="margin-top:6px" data-a="strategies">Refresh the strategy list</button>`, false, 'sec');
+    h += det('s:voice', 'Voice', fr('Voice explanation', `<select data-g="voice"><option value="trades" ${S.cfg.voice === 'trades' ? 'selected' : ''}>Trades, results, stops</option><option value="all" ${S.cfg.voice === 'all' ? 'selected' : ''}>Also skipped signals</option><option value="off" ${S.cfg.voice === 'off' ? 'selected' : ''}>Off</option></select>`) + `<div class="mut sm">Speaks the same explanation the panel shows, with your browser's own voice. Click anywhere on the Quotex page once after loading it, or Chrome stays silent.</div><button class="btn stop" style="margin-top:6px" data-a="voice">Test the voice</button>`, false, 'sec');
+    h += det('s:arm', 'Live arming', fr('Stay armed (minutes)', `<input data-g="armMinutes" value="${S.cfg.armMinutes}">`), false, 'sec');
     h += det('s:check', 'Page check', `<button class="btn stop" data-a="check">Check this page now</button>${S.check ? `<div style="margin-top:6px">${S.check.map((r) => `<div class="${r.ok ? 'ok' : 'no'}">${r.ok ? '✓' : '✗'} ${esc(r.label)} <span class="mut">${esc(r.detail || '')}</span></div>`).join('')}</div>` : ''}`, false, 'sec');
-    h += det('s:sel', 'Page selectors', `<div class="mut sm">Only if a control is not found: a CSS selector per control; leave empty to find it by its text.</div>${['buy', 'sell', 'stake', 'time', 'pair'].map((k) => `<label><span>${k}</span><input style="width:150px" data-s="${k}" value="${esc(S.cfg.selectors[k] || '')}"></label>`).join('')}`, false, 'sec');
+    h += det('s:sel', 'Page selectors', `<div class="mut sm">Only if a control is not found: a CSS selector per control; leave empty to find it by its text.</div>${['buy', 'sell', 'stake', 'time', 'pair'].map((k) => fr(k, `<input data-s="${k}" value="${esc(S.cfg.selectors[k] || '')}">`)).join('')}`, false, 'sec');
     h += det('s:reset', 'Reset', `<button class="btn stop" data-a="reset">Reset this account's settings to defaults</button>`, false, 'sec');
     return h;
   }
@@ -604,6 +661,7 @@
     else if (a === 'take') { const aw = S.awaiting; if (!aw) return; S.awaiting = null; S.busyExec = true; setStatus('work', 'Placing…'); try { await fire(aw.ev, aw.plan, true); } finally { S.busyExec = false; render(); } }
     else if (a === 'drop') { if (S.awaiting) logDecision(S.awaiting.ev, { action: 'skip', code: 'user-skip', why: 'You skipped it.' }); S.awaiting = null; setStatus('skip', 'Skipped.'); }
     else if (a === 'voice') { const ok = voice.say('Voice is on. The bot will explain every trade it takes, and its result.', true); if (!ok) setStatus('bad', 'This browser did not start the voice. Click on the Quotex page once and try again.'); }
+    else if (a === 'resetstats') { S.ui.statsFrom = Math.floor(nowS()); store.set({ ui: S.ui }); render(true); }
     else if (a === 'strategies') { await loadStrategies(true); S.settingsDirty = true; render(true); }
     else if (a === 'check') { S.check = page.selfTest(); S.settingsDirty = true; render(true); }
     else if (a === 'reset') { S.cfg[S.cfg.account] = C.normalizeAccount(null, S.cfg.account); S.cfg.enabled = false; await saveCfg(); S.settingsDirty = true; render(true); }
@@ -611,6 +669,13 @@
   async function onChange(e) {
     const el = e.target, k = el.dataset.k, g = el.dataset.g, s = el.dataset.s;
     if (k) { const kind = S.cfg.account, raw = { ...S.cfg[kind] }; raw[k] = el.type === 'checkbox' ? el.checked : el.value; const was = S.cfg[kind]; S.cfg[kind] = C.normalizeAccount(raw, kind); if (kind === 'live' && S.cfg.enabled && JSON.stringify(was) !== JSON.stringify(S.cfg.live)) { S.cfg.enabled = false; setStatus('idle', 'Live settings changed: the bot stopped. Press Start to continue.'); } }
+    else if (el.dataset.acct !== undefined) { await chooseAccount(el.value); }
+    else if (el.dataset.len !== undefined) {
+      const kind = S.cfg.account, was = S.cfg[kind], raw = { ...was };
+      if (el.value === 'candle') raw.expiry = 'candle'; else { raw.expiry = 'fixed'; raw.expirySec = +el.value; }
+      S.cfg[kind] = C.normalizeAccount(raw, kind);
+      if (kind === 'live' && S.cfg.enabled && JSON.stringify(was) !== JSON.stringify(S.cfg.live)) { S.cfg.enabled = false; setStatus('idle', 'Live settings changed: the bot stopped. Press Start to continue.'); }
+    }
     else if (el.dataset.strat !== undefined) {
       const kind = S.cfg.account, was = S.cfg[kind];
       const list = el.value ? [el.value] : [];                                          // one strategy at a time: the drop-down holds one value, empty = none
