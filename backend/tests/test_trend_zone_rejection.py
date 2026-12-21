@@ -81,6 +81,24 @@ def test_it_is_a_paper_strategy_in_the_library():
     assert B["status"] == "paper" and "support resistance" in B["tags"] and B["spec"]["timeframes"] == [60, 300, 900]
 
 
+
+def test_the_probe_tells_which_conditions_held_and_which_zones_the_server_saw(tmp_path):
+    from app.engine import Engine
+    eng = Engine(tmp_path / 'probe.db')
+    d = next(x for x in eng.strategies.values() if x['key'] == 'trend-zone-rejection')
+    eng.strategy_meta[d['id']]['bot'] = True
+    rows = uptrend_bounce(1)
+    for r in rows:
+        eng._series('EURUSD_otc', 60).put({k: r[k] for k in ('t', 'o', 'h', 'l', 'c', 'n')})
+    eng._run_strategies('EURUSD_otc', 60, rows[-1])
+    p = eng.bot_probe[d['id']]
+    assert [f['k'] for f in p['facs']] == ['trend', 'fresh', 'reject'] and all(f['v'] > 0 for f in p['facs']), p['facs']
+    z = p['zones']
+    assert z['candle']['close'] > 0 and z['dz'] and z['dz']['lo'] < z['dz']['hi'] and z['dz']['tests'] == 1 and z['dz']['since'] == 0, z
+    assert z['sz'] is None or z['sz']['lo'] is not None
+    assert p['candles'] == len(rows) and p['dir'] == 'CALL'
+    eng.close()
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

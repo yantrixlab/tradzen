@@ -96,7 +96,7 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
   await t.bot.handleSignal(signal({ id: 772 })); assert.strictEqual(t.log.buy, buys, 'a strategy that is not ticked is not traded'); assert.strictEqual(t.bot.S.decisions.at(-1).code, 'strategy'); assert.strictEqual(t.bot.S.decisions.at(-1).strategy, 'Zone reversal');
   await t.bot.handleSignal(signal({ id: 773, strategy_id: 9, strategy: 'Scalper', bot: false })); assert.strictEqual(t.bot.S.decisions.at(-1).code, 'strategy-not-bot', 'ticked but not made available to the bot by its owner');
   t.bot.S.busyExec = false; t.bot.S.pending = null;
-  t.bot.S.ui.tab = 'bot'; t.bot.render(true); assert(/Chart timeframe: following 1 min/.test(root1().getElementById('c').textContent), root1().getElementById('c').textContent);
+  t.bot.S.ui.tab = 'bot'; t.bot.render(true); assert(/Chart timeframe: following 1 min/.test(root1().getElementById('c').textContent), root1().getElementById('c').textContent); assert(/Chart timeframe: following 1 min - from the server: this page's chart label could not be read \(no "15s" \/ "1m" label found\)/.test(root1().getElementById('c').textContent), 'says where the timeframe came from: ' + root1().getElementById('c').textContent.slice(0, 600));
   await pick('7'); t.bot.render(true);
   assert(/made 3 signals in the last 30 min/.test(root1().getElementById('c').textContent), root1().getElementById('c').textContent); assert(/Reached the bot: \d+ signal/.test(root1().getElementById('c').textContent));
   await pick('9'); t.bot.render(true);
@@ -200,6 +200,16 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     assert(r.querySelector('.bd').classList.contains('dn') && /put/.test(r.querySelector('.bd .bt').textContent));
     t.bot.S.current = { ev: signal({ id: 952, direction: 'CALL', strength: 55 }), d: { action: 'skip', code: 'strategy', why: 'not followed' }, at: NOW() }; t.bot.render(true);
     assert(!r.querySelector('.bd').classList.contains('up') && /setup/.test(r.querySelector('.bd .bt').textContent), 'a signal of a strategy this bot does not follow is not shown in the ring'); }
+
+  // ---- 6e. Diagnostics: which conditions held on the last candle, and the zones the server saw
+  t = await start({ cfg: { account: 'demo', demo: { strategies: ['7'] } } }); t.bot.S.activityAt = Date.now() / 1000;
+  t.bot.S.probe = { 7: { n: 62, reason: 'only 1 factor(s) agree (need 3)', dir: 'SKIP', sym: 'USDDZD_otc', tf: 15, t: NOW() - 20, candles: 300,
+    facs: [{ k: 'trend', n: "Supertrend points the trade's way", v: 1 }, { k: 'fresh', n: 'This candle touches a zone for the first time', v: 0 }, { k: 'reject', n: 'The candle closed back out of the zone', v: -1 }],
+    zones: { candle: { open: 264.2, high: 264.25, low: 264.19, close: 264.24 }, dz: { lo: 264.18, hi: 264.2, tests: 1, since: 2 }, sz: null, room_up: 3.2, room_dn: 99 } } };
+  t.bot.S.ui.tab = 'bot'; t.bot.render(true);
+  { const txt = t.w.document.getElementById('tzb-host').shadowRoot.getElementById('c').textContent;
+    assert(/CALL side holds · Supertrend points the trade's way/.test(txt) && /neither side · This candle touches a zone/.test(txt) && /PUT side holds · The candle closed back out/.test(txt), txt.slice(0, 900));
+    assert(/Demand zone 264\.18 to 264\.2, visit 1, touched 2 candle/.test(txt) && /Supply zone: none touched/.test(txt) && /3\.2 ATR/.test(txt) && /none known/.test(txt), 'zones are shown: ' + txt.slice(0, 1200)); }
 
   // ---- 7. account safety on the real-money side
   t = await start({ cfg: { account: 'live' } });          // page is on DEMO, bot on LIVE

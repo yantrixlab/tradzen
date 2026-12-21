@@ -62,12 +62,26 @@
     if (!k) return '';
     if (!S.activityAt) return 'Server: checking what your strategy made…';
     const x = S.activity[k], name = (S.known[k] && S.known[k].name) || 'your strategy';
-    return x && x.n ? `Server: ${esc(name)} made ${x.n} signal${x.n === 1 ? '' : 's'} in the last 30 min (last ${agoSpan(x.last)})` : `<b class="tone-ask">Server: ${esc(name)} has made no signal in the last 30 min, so there is nothing for the bot to do yet</b>` + probeText(k);
+    return (x && x.n ? `Server: ${esc(name)} made ${x.n} signal${x.n === 1 ? '' : 's'} in the last 30 min (last ${agoSpan(x.last)})` : `<b class="tone-ask">Server: ${esc(name)} has made no signal in the last 30 min, so there is nothing for the bot to do yet</b>` + probeText(k)) + probeDetail(S.probe[k]);
   };
   /** What the strategy itself answered the last time the server asked it: separates "conditions not met" from "no candles / still warming up". */
   const probeText = (k) => {
     const p = S.probe[k];
     return p ? `<div class="mut">The server last asked it ${agoSpan(p.t)} (${esc(p.sym)}, ${tfLabel(p.tf)}); ${p.n} evaluations since the server started. Its answer: ${esc(p.dir)}${p.reason ? ' - ' + esc(p.reason) : ''}</div>` : '<div class="mut">The server has not asked this strategy about any candle since it started: it has no finished 1, 5 or 15 minute candles for it to look at yet.</div>';
+  };
+  /** The conditions of the last answer, one line each (the server's "factors"), and the supply / demand zones it saw: to compare "no signal" with the chart. */
+  const probeDetail = (p) => {
+    if (!p || !Array.isArray(p.facs) || !p.facs.length) return '';
+    const num = (v) => (typeof v === 'number' ? String(+v.toFixed(5)) : '–');
+    const side = (v) => (v > 0 ? '<b class="up">▲ CALL side holds</b>' : v < 0 ? '<b class="dn">▼ PUT side holds</b>' : '<span class="mut">– neither side</span>');
+    let h = `<div class="mut" style="margin-top:5px">The conditions on the last candle the server judged (${esc(p.sym)}, ${tfLabel(p.tf)}${p.candles ? ', ' + p.candles + ' candles known' : ''}):</div>` + p.facs.map((f) => `<div>${side(f.v)} · ${esc(f.n)}</div>`).join('');
+    const z = p.zones;
+    if (z) {
+      const c = z.candle || {}, zone = (name, o) => (o ? `${name} zone ${num(o.lo)} to ${num(o.hi)}, visit ${num(o.tests)}, touched ${num(o.since)} candle(s) ago` : `${name} zone: none touched in the last 3 candles`);
+      h += `<div class="mut">Candle: open ${num(c.open)}, high ${num(c.high)}, low ${num(c.low)}, close ${num(c.close)}</div><div class="mut">${zone('Demand', z.dz)}; ${zone('Supply', z.sz)}</div>`
+        + `<div class="mut">Room to the next supply zone above: ${typeof z.room_up !== 'number' || z.room_up >= 99 ? 'none known' : z.room_up.toFixed(1) + ' ATR'}; to the next demand zone below: ${typeof z.room_dn !== 'number' || z.room_dn >= 99 ? 'none known' : z.room_dn.toFixed(1) + ' ATR'}</div>`;
+    }
+    return h;
   };
   const tfLabel = (s) => ({ 60: '1 min', 300: '5 min', 900: '15 min' })[s] || (s >= 3600 && s % 3600 === 0 ? s / 3600 + ' h' : s >= 60 && s % 60 === 0 ? s / 60 + ' min' : s ? s + ' s' : '');
 
@@ -546,13 +560,13 @@
   }
 
   function diagHtml(a) {
-    const ct = chartNow(), chartTxt = ct ? ([15, 30, 60, 300, 900].includes(ct) ? (a.followChart ? 'following ' : 'seen ') + tfLabel(ct) : tfLabel(ct) + ' (the server makes signals for 15 s, 30 s, 1, 5 and 15 minute candles only, so the chart is not used to filter)') : 'not known yet (open the Tradzen Sniffer on this tab)';
+    const ct = chartNow(), pageTf = snapshot(false).tf, tfSrc = pageTf ? ' - read from the chart on this page' : ct ? ' - from the server: this page\'s chart label could not be read' + (() => { let l = []; try { l = page.chartLabels(); } catch (_) { /* none */ } return l.length ? ' (labels seen: ' + esc(l.join(', ')) + ')' : ' (no "15s" / "1m" label found)'; })() : '', chartTxt = ct ? ([15, 30, 60, 300, 900].includes(ct) ? (a.followChart ? 'following ' : 'seen ') + tfLabel(ct) : tfLabel(ct) + ' (the server makes signals for 15 s, 30 s, 1, 5 and 15 minute candles only, so the chart is not used to filter)') : 'not known yet (open the Tradzen Sniffer on this tab)';
     const feedOk = S.feedAge !== undefined && S.feedAge !== null && S.feedAge <= 90;
     const k = a.strategies[0], x = k && S.activity[k];
     const dot = !S.activityAt && S.feedAge === undefined ? 'a' : !feedOk ? 'r' : (k && !(x && x.n)) ? 'a' : 'g';
     const strat = a.strategies.length ? esc(followed().join(', ')) : '<b class="tone-ask">none picked: the bot will not trade</b>';
     return `<details class="dg" data-d="diag" ${isOpen('diag', false) ? 'open' : ''}><summary><span class="pill ${dot}"></span> Diagnostics</summary><div class="diag card">
-      <div>Strategy: ${strat}</div><div>Chart timeframe: ${chartTxt}</div><div>Signal feed: ${feedText()}</div><div>${serverSaw() || 'Server: no strategy picked'}</div>
+      <div>Strategy: ${strat}</div><div>Chart timeframe: ${chartTxt}${tfSrc}</div><div>Signal feed: ${feedText()}</div><div>${serverSaw() || 'Server: no strategy picked'}</div>
       <div>Reached the bot: ${S.rx.n} signal${S.rx.n === 1 ? '' : 's'}${S.rx.n ? ' (last ' + agoSpan(S.rx.last) + (typeof S.rx.lag === 'number' ? ', ' + S.rx.lag.toFixed(1) + ' s after the server made it' : '') + '), of your strategy: ' + S.rx.mine : ''}</div></div></details>`;
   }
 

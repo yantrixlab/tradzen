@@ -20,6 +20,7 @@ const { build } = require('./test_fixture.js');
   // ---- the account: address and label must agree, the real account needs the label
   assert.strictEqual(build().page.chartSeconds(), 15, 'the chart period is read from the toolbar label'); assert.strictEqual(build().page.snapshot().tf, 15);
   assert.strictEqual(build({ chartLabels: ['5m'] }).page.chartSeconds(), 300); assert.strictEqual(build({ chartLabels: ['1h'] }).page.chartSeconds(), 3600);
+  assert.deepStrictEqual(build({ chartLabels: ['5s', '10s', '15s', '1m'] }).page.chartLabels(), ['5s', '10s', '15s', '1m'], 'the labels seen are listed for the Diagnostics'); assert.deepStrictEqual(build({ chartLabels: [] }).page.chartLabels(), []);
   assert.strictEqual(build({ chartLabels: ['5s', '10s', '15s', '1m'] }).page.chartSeconds(), null, 'the open period menu lists many: nothing is claimed'); assert.strictEqual(build({ chartLabels: [] }).page.chartSeconds(), null);
   { const b = build({ chartLabels: [] }), el = b.w.document.createElement('div'); el.setAttribute('data-r', '12,520,60,30'); el.innerHTML = '<span data-r="12,520,40,30">15s<i data-r="40,520,20,30">x</i></span>'; b.w.document.body.appendChild(el); assert.strictEqual(b.page.chartSeconds(), 15, 'extra text inside the label element does not break the reading'); }
   assert.strictEqual(build({ path: '/en/trade', label: 'LIVE ACCOUNT' }).page.account().account, 'live');

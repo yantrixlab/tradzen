@@ -206,7 +206,9 @@
     /** The timeframe of the chart as the page shows it: the one short label like "15s" or "5m" in the toolbar left of the chart. Read from the page itself, so it needs neither the Sniffer nor
      *  the server. While the period menu is open the whole list shows (several labels), and then nothing is claimed. Seconds, or null. */
     function chartSeconds() { try { return chartSeconds0(); } catch (_) { return null; } }
-    function chartSeconds0() {
+    /** The period labels the page shows near the chart toolbar ("15s", "1m"), as written: for the Diagnostics, when chartSeconds cannot decide between them. */
+    function chartLabels() { const seen = []; try { chartSeconds0(seen); } catch (_) { /* none */ } return seen; }
+    function chartSeconds0(seen) {
       const W = win.innerWidth || 1280, found = new Set();
       const RE = /^(\d{1,2})\s?([smhd])$/i;
       for (const el of leaves((t) => RE.test(t), 8)) {
@@ -215,7 +217,7 @@
         // the element's own text nodes (its textContent may hold more than the label); a page change must never throw here
         for (const n of Array.from(el.childNodes)) {
           const m = n.nodeType === 3 ? RE.exec((n.nodeValue || '').replace(/[\s\u00a0]+/g, ' ').trim()) : null;
-          if (m) found.add(+m[1] * { s: 1, m: 60, h: 3600, d: 86400 }[m[2].toLowerCase()]);
+          if (m) { found.add(+m[1] * { s: 1, m: 60, h: 3600, d: 86400 }[m[2].toLowerCase()]); if (seen) seen.push(m[0].replace(/\s/g, '')); }
         }
       }
       return found.size === 1 ? [...found][0] : null;
@@ -250,7 +252,7 @@
       return to === path ? null : l.origin + to + l.search;
     }
 
-    return { chartSeconds, account, balance, pair, payout, inputs, stakeNow, timeNow, setStake, setSeconds, button, press, selectPair, snapshot, selfTest, otherAccountUrl, sameName };
+    return { chartSeconds, chartLabels, account, balance, pair, payout, inputs, stakeNow, timeNow, setStake, setSeconds, button, press, selectPair, snapshot, selfTest, otherAccountUrl, sameName };
   }
 
   const api = { create, norm };

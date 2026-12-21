@@ -16,7 +16,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from . import clinic, control, evaluator, momentum_ai, mtg
+from . import clinic, control, evaluator, indreg, momentum_ai, mtg
 from . import features as feat_mod
 from . import sentiment as sentiment_mod
 from . import strategy
@@ -786,7 +786,8 @@ class Engine:
         issued = []
         for d, res in results.values():
             if (self.strategy_meta.get(d["id"]) or {}).get("bot"):
-                self.bot_probe[d["id"]] = {"n": self.eval_counts.get(d["id"], 0), "reason": str(res.reason)[:140], "dir": res.direction, "sym": sym, "tf": tf, "t": time.time()}
+                self.bot_probe[d["id"]] = {"n": self.eval_counts.get(d["id"], 0), "reason": str(res.reason)[:140], "dir": res.direction, "sym": sym, "tf": tf, "t": time.time(),
+                                            "candle": row["t"], "candles": len(rows), **self._probe_detail(d, res, rows, window, cache)}
             sig = self._record(d, res, sym, tf, row, rows)
             if sig and sig["direction"] != "SKIP":
                 issued.append(sig)
@@ -796,6 +797,28 @@ class Engine:
         self._alert(issued)
         if not syn:
             self._heads_up(defs, results, sym, tf, row, rows)
+
+    def _probe_detail(self, d: dict, res: strategy.Result, rows: list[dict], window: list[dict], cache: dict) -> dict:
+        """What the last answer was made of, for the bot's Diagnostics: each factor's side on the candle that just closed (+1 = the CALL side holds, -1 = the PUT side, 0 = neither),
+        and, for a strategy that uses the supply / demand zone tracker, the zones it saw and the candle: so "no signal" can be compared with the chart. Never raises."""
+        out: dict = {"facs": [{"k": f.get("key"), "n": str(f.get("name"))[:70], "v": f.get("vote")} for f in (res.factors or [])][:8]}
+        try:
+            spec = d["spec"]
+            zi = next((it for it in spec.get("indicators", []) if it.get("type") == "zones"), None)
+            if zi is not None and len(rows) >= 20:
+                df = evaluator.build_df(evaluator.tail_for(spec, rows, window))
+                z = indreg.compute(cache, df, "zones", {k: v for k, v in zi.items() if k not in ("id", "type")})
+                last = df.iloc[-1]
+
+                def at(name: str):
+                    v = float(getattr(z, name).iloc[-1])
+                    return None if v != v else round(v, 6)
+                out["zones"] = {"candle": {k: round(float(last[k]), 6) for k in ("open", "high", "low", "close")},
+                                **{p: ({"lo": at(p + "_lo"), "hi": at(p + "_hi"), "tests": at(p + "_tests"), "since": at(p + "_since")} if at(p + "_lo") is not None else None) for p in ("dz", "sz")},
+                                "room_up": at("room_up"), "room_dn": at("room_dn")}
+        except Exception:                                  # a diagnostic must never get in the way of the strategies
+            pass
+        return out
 
     def _heads_up(self, defs: list[dict], results: dict, sym: str, tf: int, row: dict, rows: list[dict]) -> None:
         """The early "get ready" alert of strategies that define one (spec `heads_up`): sent once per setup, only by live un-muted strategies, one candle or more
