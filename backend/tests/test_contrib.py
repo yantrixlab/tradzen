@@ -187,8 +187,14 @@ def test_an_account_that_mostly_sends_rubbish_is_paused_and_can_be_revoked():
     out = e.contrib.intake(7, [{"k": "h", "asset": SYM, "rows": rubbish}], now=LATER)
     assert out["state"] == "paused" and e.contrib.blocked(7)["auto"] is True
     assert e.contrib.intake(7, [{"k": "h", "asset": SYM, "rows": raw(NOW - 700 * 60, 50)}], now=LATER) == {"state": "paused", "results": []}
-    assert e.contrib.resume(7) is True and e.contrib.blocked(7) is None
+    assert e.contrib.resume(7, now=LATER) is True and e.contrib.blocked(7) is None
     assert give(e, 7, raw(NOW - 700 * 60, 50))["new"] == 50
+    assert e.contrib.blocked(7) is None, "a resumed account is judged on what it sends from then on, not paused again by the numbers that paused it"
+    assert give(e, 7, raw(NOW - 800 * 60, 50))["new"] == 50 and e.contrib.blocked(7) is None
+    for _ in range(3):
+        e.contrib.intake(7, [{"k": "h", "asset": SYM, "rows": rubbish}], now=LATER)
+    assert e.contrib.blocked(7) is not None and e.contrib.blocked(7)["auto"] is True, "but it is paused again when it keeps sending rubbish after the resume"
+    assert e.contrib.resume(7, now=LATER) is True
     removed = e.contrib.revoke(7)
     assert removed >= 50 and stored(e, 60, "contrib:7") == 0 and stored(e, 60, "contrib:8") == 100, "only that account's candles go"
     e.contrib.enabled = False

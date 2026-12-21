@@ -241,6 +241,7 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     assert(/nothing sent yet/.test(feedLine({ on: true, mode: 'own', ok: null, requests: 0 })));
     assert(/sending live prices of GBPJPY_otc; candles: 420 sent, 380 new, 2 waiting/.test(feedLine({ on: true, mode: 'own', ok: true, requests: 9, live: 'on', hold: ['GBPJPY_otc'], contrib: 'on', rows: 420, rowsNew: 380, queued: 2 })), feedLine({ on: true, mode: 'own', ok: true, requests: 9, live: 'on', hold: ['GBPJPY_otc'], contrib: 'on', rows: 420, rowsNew: 380, queued: 2 }));
     assert(/candles paused for your account/.test(feedLine({ on: true, mode: 'own', ok: true, requests: 9, live: 'on', hold: [], contrib: 'paused', rows: 0, rowsNew: 0, queued: 0 })));
+    assert(/Quotex account: mismatch - this token is yantrixlab's; the Quotex account on this tab ends in 123, the one linked to it ends in 771/.test(feedLine({ on: true, mode: 'own', ok: true, requests: 2, live: 'wait', contrib: 'wait', hold: [], rows: 0, rowsNew: 0, queued: 2, link: 'mismatch', user: 'yantrixlab', tabHint: '123', linkHint: '771' })));
     t.bot.S.feed = null;
     t.bot.S.hist = { rows: 195, tf: 15, new: 190, to: NOW() - 130, at: NOW() - 20, result: 'seeded' }; t.bot.render(true);
     assert(/Chart history: 195 candles of 15 s received.*seeded/.test(txt()), txt().slice(-700)); }

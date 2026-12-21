@@ -50,6 +50,11 @@ const sha = (u) => crypto.createHash('sha256').update('tradzen-qx-v1:' + u).dige
   await b.in([tk('EURUSD_otc')]);
   assert.strictEqual(b.sent.length, 0, 'off means off');
 
+  // 2b. a link problem names the Tradzen user and both account endings
+  b = boot(answerOn({ qx: { state: 'mismatch', hint: '771' }, as: { username: 'yantrixlab', role: 'trader' } }));
+  await b.in([{ k: 'a', u: '555123' }, tk('EURUSD_otc')]);
+  assert.deepStrictEqual(JSON.parse(b.run('JSON.stringify([feedStatus().link, feedStatus().user, feedStatus().tabHint, feedStatus().linkHint])')), ['mismatch', 'yantrixlab', '123', '771']);
+
   // 3. own feed: first the presence, with the token and the account hash (never the account number); the server's answer decides the rest
   b = boot(answerOn());
   await b.in([{ k: 'a', u: '123456771' }, tk('EURUSD_otc'), tk('GBPJPY_otc')]);

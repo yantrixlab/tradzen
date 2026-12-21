@@ -88,7 +88,8 @@
     if (!f.requests) return '<b class="tone-ask">Own price feed: nothing sent yet - waiting for prices from the chart (press F5 on this tab if it stays so)</b>';
     const why = { wait: 'waits for the Quotex account on this tab to be the linked one', paused: 'paused for your account', busy: 'the server is busy', off: 'off on the server' };
     const st = (n, v) => (v === 'on' || v == null ? '' : ` - ${n} ${why[v] || v}`);
-    const link = f.link && f.link !== 'ok' && f.link !== 'bound' ? ` - Quotex account: ${esc(f.link)}` : '';
+    const who = (f.user ? ` - this token is ${esc(f.user)}'s` : '') + (f.tabHint ? `; the Quotex account on this tab ends in ${esc(f.tabHint)}` : '') + (f.linkHint ? `, the one linked to it ends in ${esc(f.linkHint)}` : '');
+    const link = f.link && f.link !== 'ok' && f.link !== 'bound' ? ` - Quotex account: ${esc(f.link)}${f.link === 'mismatch' || f.link === 'taken' ? who : ''}` : '';
     const both = f.sniffer ? ' (the Tradzen Sniffer is on this page too; what both send twice is ignored by the server)' : '';
     return `Own price feed: sending ${f.live === 'on' ? (f.hold && f.hold.length ? 'live prices of ' + f.hold.map(esc).join(', ') : 'presence (the server holds the pair through another account)') : 'nothing live'}; candles: ${f.rows} sent, ${f.rowsNew} new${f.queued ? ', ' + f.queued + ' waiting' : ''}${st('prices', f.live)}${st('candles', f.contrib)}${link}${both}`;
   };

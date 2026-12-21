@@ -16,6 +16,7 @@ const feedSt = {
   feeder: null,                                          // the server said this token is the admin's price feed
   needsLink: null,                                       // null = not known yet; the server answers `qx` only when it ties accounts
   qx: null,                                              // last link state the server gave ({state, hint})
+  user: null, tabHint: null,                             // the Tradzen user this token belongs to, and the last digits of the Quotex account this tab is on
   contrib: null, contribRetryAt: 0,                      // shared candles: state on | wait | paused | busy | off
   live: null, liveRetryAt: 0, liveSend: new Set(), liveSendAt: 0, liveHold: [],          // live prices: the same
   lastOk: null, lastErr: '', lastAt: 0, requests: 0, ticksSent: 0, rowsSent: 0, rowsNew: 0, histItems: 0,
@@ -61,7 +62,7 @@ function feedStatus() {
   const q = [...feedHist.values()].reduce((a, x) => a + x.length, 0);
   return {
     on: feedSt.on, mode: !feedSt.on ? 'off' : feedSt.feeder === true ? 'feeder' : 'own', sniffer: Date.now() - feedSt.sniffer < 20000,
-    ok: feedSt.lastOk, err: feedSt.lastErr, at: feedSt.lastAt, requests: feedSt.requests, link: feedSt.qx ? feedSt.qx.state : null, linkHint: feedSt.qx ? feedSt.qx.hint : null,
+    ok: feedSt.lastOk, err: feedSt.lastErr, at: feedSt.lastAt, requests: feedSt.requests, link: feedSt.qx ? feedSt.qx.state : null, linkHint: feedSt.qx ? feedSt.qx.hint : null, user: feedSt.user, tabHint: feedSt.tabHint,
     contrib: feedSt.contrib, live: feedSt.live, hold: feedSt.liveHold, queued: q, ticks: feedSt.ticksSent, rows: feedSt.rowsSent, rowsNew: feedSt.rowsNew, items: feedSt.histItems,
     seen: [...feedSeen].filter(([, t]) => Date.now() - t < FEED_SEEN_MS).map(([s]) => s).slice(0, 12),
   };
@@ -158,6 +159,7 @@ async function feedSend(tabId) {
   }
   if (typeof j.feeder === 'boolean') feedSt.feeder = j.feeder;
   feedSt.needsLink = !!j.qx; feedSt.qx = j.qx || null;
+  feedSt.user = (j.as && j.as.username) || feedSt.user; feedSt.tabHint = acct ? acct.hint : null;
   if (feedSt.feeder === true) { sending.forEach(feedMark); feedSave(); return; }       // this token is the admin's own price feed: its own path takes the history
   feedAfterContrib(j, sending, tabId);
   feedAfterLive(j);

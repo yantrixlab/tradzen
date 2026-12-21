@@ -113,7 +113,23 @@ class Contributions:
         self.db.execute("INSERT OR REPLACE INTO candle_contrib_block (uid, reason, since, auto) VALUES (?,?,?,?)", (uid, reason[:200], time.time(), int(auto)))
         self.db.commit()
 
-    def resume(self, uid: int) -> bool:
+    def _window(self, uid: int, now: float) -> tuple[int, int, int]:
+        """(candles, refused + in conflict, batches) of the last AUTO_WINDOW_DAYS days. After a resume only what came after it counts (the older numbers stay in the
+        table as the record, but they must not pause the account again at its very next batch)."""
+        since = _day(now - AUTO_WINDOW_DAYS * 86400)
+        got, bad, batches = self.db.execute("SELECT COALESCE(SUM(received),0), COALESCE(SUM(conflict+rejected),0), COALESCE(SUM(batches),0) FROM candle_contrib "
+                                            "WHERE uid=? AND day>=?", (uid, since)).fetchone()
+        base = self.db.execute("SELECT at, got, bad, batches FROM candle_contrib_base WHERE uid=?", (uid,)).fetchone()
+        if base and now - base[0] < AUTO_WINDOW_DAYS * 86400:
+            got, bad, batches = max(0, got - base[1]), max(0, bad - base[2]), max(0, batches - base[3])
+        return int(got), int(bad), int(batches)
+
+    def resume(self, uid: int, now: float | None = None) -> bool:
+        now = now or time.time()
+        since = _day(now - AUTO_WINDOW_DAYS * 86400)
+        got, bad, batches = self.db.execute("SELECT COALESCE(SUM(received),0), COALESCE(SUM(conflict+rejected),0), COALESCE(SUM(batches),0) FROM candle_contrib "
+                                            "WHERE uid=? AND day>=?", (uid, since)).fetchone()
+        self.db.execute("INSERT OR REPLACE INTO candle_contrib_base (uid, at, got, bad, batches) VALUES (?,?,?,?,?)", (uid, now, got, bad, batches))
         cur = self.db.execute("DELETE FROM candle_contrib_block WHERE uid=?", (uid,))
         self.db.commit()
         return cur.rowcount > 0
@@ -284,9 +300,7 @@ class Contributions:
         self.db.commit()
 
     def _judge(self, uid: int, now: float) -> None:
-        since = _day(now - AUTO_WINDOW_DAYS * 86400)
-        got, bad, batches = self.db.execute("SELECT COALESCE(SUM(received),0), COALESCE(SUM(conflict+rejected),0), COALESCE(SUM(batches),0) FROM candle_contrib "
-                                            "WHERE uid=? AND day>=?", (uid, since)).fetchone()
+        got, bad, batches = self._window(uid, now)
         if got >= AUTO_MIN_ROWS and batches >= AUTO_MIN_BATCHES and bad / got > AUTO_BAD_SHARE and not self.blocked(uid):
             self.pause(uid, f"{bad} of {got} candles in {AUTO_WINDOW_DAYS} days were refused or disagreed with stored data", auto=True)
             self.engine._log("contrib-paused", f"account {uid}: {bad}/{got} candles refused or in conflict")
