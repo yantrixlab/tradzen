@@ -221,6 +221,8 @@ def _setup_route_checks():
     assert ext.get("/api/bot/setup?symbol=NZDJPY_otc&tf=15", headers=tok).json()["hist"] is None, "no history received for the pair yet"
     main.engine.hist_notes["NZDJPY_otc"] = {"asset": "NZDJPY_otc", "rows": 195, "tf": 15, "new": 190, "to": 1_700_000_000, "at": 1_700_000_100, "result": "seeded"}
     assert ext.get("/api/bot/setup?symbol=NZDJPY_otc&tf=15", headers=tok).json()["hist"] == {"rows": 195, "tf": 15, "new": 190, "to": 1_700_000_000, "at": 1_700_000_100, "result": "seeded"}
+    main.engine.contrib_seen[int(uid)] = {"state": "wait", "at": 1_700_000_050, "items": 2}
+    assert ext.get("/api/bot/setup", headers=tok).json()["hist_seen"] == {"state": "wait", "at": 1_700_000_050, "items": 2}, "what the Sniffer's last history was answered with"
     assert ext.get("/api/bot/setup?symbol=bad%20name!&tf=15", headers=tok).status_code == 200 and ("bad name!", 15) not in main.engine.bot_wanted
     p = ext.get("/api/bot/setup", headers=tok).json()["probe"][str(sid)]
     assert p["reason"] == "no confluence" and p["mine"] is False, p

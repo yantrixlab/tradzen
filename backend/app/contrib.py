@@ -160,6 +160,15 @@ class Contributions:
         return wait
 
     def _one(self, uid: int, item: dict, now: float) -> dict:
+        res = self._judge_one(uid, item, now)
+        sym = res.get("asset")
+        if isinstance(sym, str):                                       # what came and what was done with it, for the bot's Diagnostics (the same note the price feed's history leaves)
+            why = f" ({res['reason']})" if res.get("reason") else ""
+            self.engine.hist_notes[sym] = {"asset": sym, "rows": res.get("received", 0), "tf": res.get("tf"), "new": res.get("new", 0), "to": res.get("to"), "at": now,
+                                           "result": f"shared candles: {res.get('new', 0)} new, {res.get('dup', 0)} already known, {res.get('conflict', 0)} in conflict, {res.get('rejected', 0)} refused{why}"}
+        return res
+
+    def _judge_one(self, uid: int, item: dict, now: float) -> dict:
         sym = item.get("asset")
         raw = item.get("rows")
         res = {"asset": sym if isinstance(sym, str) else None, "tf": None, "from": None, "to": None, "received": 0, "new": 0, "dup": 0, "conflict": 0, "rejected": 0,

@@ -54,6 +54,17 @@ def test_new_candles_are_stored_and_higher_timeframes_built():
     assert e.contrib.mine(7, now=LATER)["today"]["new"] == 300 and e.contrib.mine(7, now=LATER)["stored"] >= 300
 
 
+def test_what_a_contribution_did_is_remembered_per_pair_for_the_bots_diagnostics():
+    e = make()
+    give(e, 7, raw(NOW - 300 * 60, 300))
+    n = e.hist_notes[SYM]
+    assert n["rows"] == 300 and n["new"] == 300 and n["tf"] == 60 and n["at"] == LATER and n["result"].startswith("shared candles: 300 new, 0 already known"), n
+    give(e, 7, raw(NOW - 300 * 60, 300))
+    assert e.hist_notes[SYM]["new"] == 0 and "300 already known" in e.hist_notes[SYM]["result"], "a second copy of the same candles adds nothing and says so"
+    give(e, 7, raw(NOW - 100 * 60, 50, tf=7))                              # a timeframe nobody stores
+    assert "unsupported timeframe" in e.hist_notes[SYM]["result"]
+
+
 def test_first_write_wins_and_disagreement_is_recorded():
     e = make()
     give(e, 7, raw(NOW - 100 * 60, 100))

@@ -228,7 +228,11 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
   // ---- 6e3. Diagnostics says what the server did with the chart's history
   t = await start({ cfg: { account: 'demo', demo: { strategies: ['7'] } } }); t.bot.S.activityAt = Date.now() / 1000; t.bot.S.hist = null; t.bot.S.ui.tab = 'bot'; t.bot.render(true);
   { const txt = () => t.w.document.getElementById('tzb-host').shadowRoot.getElementById('c').textContent;
-    assert(/Chart history: the server has received none for this pair since it started - press F5/.test(txt()), txt().slice(-700));
+    assert(/Chart history: nothing has arrived from your Sniffer since the server started - press F5/.test(txt()), txt().slice(-700));
+    t.bot.S.histSeen = { state: 'wait', at: NOW() - 30, items: 1 }; t.bot.render(true);
+    assert(/your Sniffer sent it.*but the server did not take it - it waits for the Quotex account on this tab to be the one linked/.test(txt()), txt().slice(-700));
+    t.bot.S.histSeen = { state: 'on', at: NOW() - 30, items: 2 }; t.bot.render(true);
+    assert(/your Sniffer sent 2 history items.*none of them for this pair/.test(txt()), txt().slice(-700)); t.bot.S.histSeen = null;
     t.bot.S.hist = { rows: 195, tf: 15, new: 190, to: NOW() - 130, at: NOW() - 20, result: 'seeded' }; t.bot.render(true);
     assert(/Chart history: 195 candles of 15 s received.*seeded/.test(txt()), txt().slice(-700)); }
 

@@ -758,6 +758,13 @@ def _live_feed(user: dict, link: str, ticks: list[dict]) -> dict:
 
 
 def _contribute(user: dict, link: str, hist: list[dict]) -> dict:
+    out = _contribute_answer(user, link, hist)
+    if hist:
+        engine.contrib_seen[int(user["id"])] = {"state": str(out.get("state")), "at": time.time(), "items": len(hist)}
+    return out
+
+
+def _contribute_answer(user: dict, link: str, hist: list[dict]) -> dict:
     """What an ordinary extension may add to the shared candle store, and the answer it gets: state on | wait | paused | busy | off, the result per history item
     (so it does not send the same range again) and the ranges the server would like to have."""
     c = engine.contrib
@@ -1140,7 +1147,7 @@ async def bot_setup(request: Request, account: str = "demo", tz: int = 0, symbol
     probe = {str(s["id"]): p for s in strategies if (p := engine.probe_for(s["id"], page_sym or (chart and chart["symbol"]), page_tf or (chart and chart["tf"])))}
     hn = engine.hist_notes.get(page_sym or (chart and chart["symbol"]) or "")
     hist = {k: hn.get(k) for k in ("rows", "tf", "new", "to", "at", "result")} if hn else None
-    return {"now": now, "strategies": sorted(strategies, key=lambda s: s["name"].lower()), "chart": chart, "guard": guard, "advice": advice, "activity": activity, "probe": probe, "hist": hist}
+    return {"now": now, "strategies": sorted(strategies, key=lambda s: s["name"].lower()), "chart": chart, "guard": guard, "advice": advice, "activity": activity, "probe": probe, "hist": hist, "hist_seen": engine.contrib_seen.get(int(u["id"]))}
 
 
 @app.get("/api/bot")

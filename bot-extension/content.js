@@ -49,7 +49,7 @@
     if (!r) return;
     if (r.ok) { S.known = {}; for (const x of r.list) S.known[x.id] = { name: x.name, status: x.status }; saveKnown(); S.settingsDirty = true; S.listErr = ''; }
     else S.listErr = r.err || 'no answer';
-    if (r.ok) { S.ctx = { ...S.ctx, chart: r.chart || null }; S.activity = r.activity || {}; S.probe = r.probe || {}; S.hist = r.hist || null; S.activityAt = nowS(); }
+    if (r.ok) { S.ctx = { ...S.ctx, chart: r.chart || null }; S.activity = r.activity || {}; S.probe = r.probe || {}; S.hist = r.hist || null; S.histSeen = r.histSeen || null; S.activityAt = nowS(); }
     render(true);
   }
   const followed = () => acct().strategies.map((k) => (S.known[k] && S.known[k].name) || k + ' (not available)');
@@ -69,7 +69,12 @@
   /** What the server did with the last history this chart brought (it brings the candles back to the left of the chart when the page is opened or reloaded). */
   const histText = () => {
     const h = S.hist;
-    if (!h) return '<b class="tone-ask">Chart history: the server has received none for this pair since it started - press F5 on this tab and keep it visible</b>';
+    if (!h) {
+      const q = S.histSeen, why = { wait: 'it waits for the Quotex account on this tab to be the one linked to your Tradzen account', paused: 'sharing candles is paused for your account', busy: 'it was too busy and asked to try later', off: 'sharing candles is off for your account or the server' };
+      if (q && q.state !== 'on') return `<b class="tone-ask">Chart history: your Sniffer sent it ${agoSpan(q.at)} but the server did not take it - ${esc(why[q.state] || q.state)}</b>`;
+      if (q) return `<b class="tone-ask">Chart history: your Sniffer sent ${q.items} history item${q.items === 1 ? '' : 's'} ${agoSpan(q.at)}, none of them for this pair</b>`;
+      return '<b class="tone-ask">Chart history: nothing has arrived from your Sniffer since the server started - press F5 on this tab, keep it visible, and check the Tradzen Sniffer is on and signed in</b>';
+    }
     const ago = (t) => (t ? agoSpan(t) : '?');
     return `Chart history: ${h.rows} candle${h.rows === 1 ? '' : 's'}${h.tf ? ' of ' + tfLabel(h.tf) : ''} received ${ago(h.at)}${h.to ? ', the newest of them ' + agoSpan(h.to) : ''}: ${esc(h.result || '?')}${h.new === 0 ? ' (nothing new in it)' : ''}`;
   };
