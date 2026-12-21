@@ -49,7 +49,7 @@
     if (!r) return;
     if (r.ok) { S.known = {}; for (const x of r.list) S.known[x.id] = { name: x.name, status: x.status }; saveKnown(); S.settingsDirty = true; S.listErr = ''; }
     else S.listErr = r.err || 'no answer';
-    if (r.ok) { S.ctx = { ...S.ctx, chart: r.chart || null }; S.activity = r.activity || {}; S.probe = r.probe || {}; S.hist = r.hist || null; S.histSeen = r.histSeen || null; S.activityAt = nowS(); }
+    if (r.ok) { S.ctx = { ...S.ctx, chart: r.chart || null }; S.activity = r.activity || {}; S.probe = r.probe || {}; S.hist = r.hist || null; S.histSeen = r.histSeen || null; S.feed = r.feed || null; S.activityAt = nowS(); }
     render(true);
   }
   const followed = () => acct().strategies.map((k) => (S.known[k] && S.known[k].name) || k + ' (not available)');
@@ -71,12 +71,26 @@
     const h = S.hist;
     if (!h) {
       const q = S.histSeen, why = { wait: 'it waits for the Quotex account on this tab to be the one linked to your Tradzen account', paused: 'sharing candles is paused for your account', busy: 'it was too busy and asked to try later', off: 'sharing candles is off for your account or the server' };
-      if (q && q.state !== 'on') return `<b class="tone-ask">Chart history: your Sniffer sent it ${agoSpan(q.at)} but the server did not take it - ${esc(why[q.state] || q.state)}</b>`;
-      if (q) return `<b class="tone-ask">Chart history: your Sniffer sent ${q.items} history item${q.items === 1 ? '' : 's'} ${agoSpan(q.at)}, none of them for this pair</b>`;
-      return '<b class="tone-ask">Chart history: nothing has arrived from your Sniffer since the server started - press F5 on this tab, keep it visible, and check the Tradzen Sniffer is on and signed in</b>';
+      if (q && q.state !== 'on') return `<b class="tone-ask">Chart history: the chart feed sent it ${agoSpan(q.at)} but the server did not take it - ${esc(why[q.state] || q.state)}</b>`;
+      if (q) return `<b class="tone-ask">Chart history: the chart feed sent ${q.items} history item${q.items === 1 ? '' : 's'} ${agoSpan(q.at)}, none of them for this pair</b>`;
+      return '<b class="tone-ask">Chart history: nothing has arrived since the server started - press F5 on this tab and keep it visible; check the own price feed line below (Settings: Chart data) and the access token</b>';
     }
     const ago = (t) => (t ? agoSpan(t) : '?');
     return `Chart history: ${h.rows} candle${h.rows === 1 ? '' : 's'}${h.tf ? ' of ' + tfLabel(h.tf) : ''} received ${ago(h.at)}${h.to ? ', the newest of them ' + agoSpan(h.to) : ''}: ${esc(h.result || '?')}${h.new === 0 ? ' (nothing new in it)' : ''}`;
+  };
+  /** The bot's own price and chart-history feed (the part that makes the bot work without the Tradzen Sniffer). */
+  const ownFeedText = () => {
+    const f = S.feed;
+    if (!f) return '<span class="mut">Own price feed: not known yet</span>';
+    if (!f.on) return '<b class="tone-ask">Own price feed: switched off (Settings: Chart data) - prices come only from a Sniffer or the server</b>';
+    if (f.mode === 'sniffer') return 'Own price feed: standing by - the Tradzen Sniffer is on this page and feeds the server';
+    if (f.mode === 'feeder') return 'Own price feed: this token is the admin price feed; the server takes everything from it';
+    if (f.ok === false) return `<b class="tone-bad">Own price feed: the server did not answer (${esc(f.err || '?')})</b>`;
+    if (!f.requests) return '<b class="tone-ask">Own price feed: nothing sent yet - waiting for prices from the chart (press F5 on this tab if it stays so)</b>';
+    const why = { wait: 'waits for the Quotex account on this tab to be the linked one', paused: 'paused for your account', busy: 'the server is busy', off: 'off on the server' };
+    const st = (n, v) => (v === 'on' || v == null ? '' : ` - ${n} ${why[v] || v}`);
+    const link = f.link && f.link !== 'ok' && f.link !== 'bound' ? ` - Quotex account: ${esc(f.link)}` : '';
+    return `Own price feed: sending ${f.live === 'on' ? (f.hold && f.hold.length ? 'live prices of ' + f.hold.map(esc).join(', ') : 'presence (the server holds the pair through another account)') : 'nothing live'}; candles: ${f.rows} sent, ${f.rowsNew} new${f.queued ? ', ' + f.queued + ' waiting' : ''}${st('prices', f.live)}${st('candles', f.contrib)}${link}`;
   };
   const probeText = (k) => {
     const p = S.probe[k];
@@ -590,7 +604,7 @@
     const dot = !S.activityAt && S.feedAge === undefined ? 'a' : !feedOk ? 'r' : (k && !(x && x.n)) ? 'a' : 'g';
     const strat = a.strategies.length ? esc(followed().join(', ')) : '<b class="tone-ask">none picked: the bot will not trade</b>';
     return `<details class="dg" data-d="diag" ${isOpen('diag', false) ? 'open' : ''}><summary><span class="pill ${dot}"></span> Diagnostics</summary><div class="diag card">
-      <div>Strategy: ${strat}</div><div>Chart timeframe: ${chartTxt}${tfSrc}</div><div>${histText()}</div><div>Signal feed: ${feedText()}</div><div>${serverSaw() || 'Server: no strategy picked'}</div>
+      <div>Strategy: ${strat}</div><div>Chart timeframe: ${chartTxt}${tfSrc}</div><div>${histText()}</div><div>${ownFeedText()}</div><div>Signal feed: ${feedText()}</div><div>${serverSaw() || 'Server: no strategy picked'}</div>
       <div>Reached the bot: ${S.rx.n} signal${S.rx.n === 1 ? '' : 's'}${S.rx.n ? ' (last ' + agoSpan(S.rx.last) + (typeof S.rx.lag === 'number' ? ', ' + S.rx.lag.toFixed(1) + ' s after the server made it' : '') + '), of your strategy: ' + S.rx.mine : ''}</div></div></details>`;
   }
 
@@ -678,6 +692,7 @@
     h += det('s:pairs', 'Proof and pairs', fr('Proof needed', sel('proof', [['off', 'None (testing)'], ['breakeven', 'Above break-even'], ['proven', 'Proven']], a.proof)) + fr('Min settled trades', num('minSample', a.minSample)) + fr('OTC pairs', chk('otc', a.otc)) + fr('Real-market pairs', chk('live', a.live)) + fr('Only these pairs', txt('allow', a.allow), 'comma list') + fr('Never these pairs', txt('block', a.block)), false, 'sec');
     h += det('s:tap', 'Test the Buy / Sell buttons', `<div class="mut sm">Taps the button once so you can watch the bot press it and Quotex take the trade. <b>DEMO account only</b>: stake ${C.money(Math.max(1, Math.min(S.cfg.demo.stake, S.cfg.demo.maxStake)))} (your demo stake), 15 seconds, on the pair open on this page. You are asked to confirm first.</div><div class="row" style="gap:6px;margin-top:6px"><button class="btn go" data-a="tap" data-v="CALL">Tap Buy</button><button class="btn dang" data-a="tap" data-v="PUT">Tap Sell</button></div>`, true, 'sec');
     h += det('s:chart', 'Chart and strategy list', fr(`Follow my chart's timeframe`, chk('followChart', a.followChart), `now: ${chartNow() ? tfLabel(chartNow()) : 'unknown'}`) + `<div class="mut sm">Only signals for the timeframe your own Quotex chart is on are traded (15 s, 30 s, 1, 5 and 15 minute signals exist; a 15 s or 30 s chart gets its own fast signals for the pair that is open).</div><button class="btn stop" style="margin-top:6px" data-a="strategies">Refresh the strategy list</button>`, false, 'sec');
+    h += det('s:feed', 'Chart data (own feed)', `<div class="mut sm">The bot reads the prices and the candle history your Quotex tab already receives and offers them to your Tradzen server, so it works without the Tradzen Sniffer. If the Sniffer is on the same page it stays quiet. Nothing private is sent: no balance, orders or login.</div><div style="margin-top:6px"><button class="btn ${S.feed && S.feed.on === false ? '' : 'stop'}" data-a="ownfeed" data-v="${S.feed && S.feed.on === false ? 'on' : 'off'}">${S.feed && S.feed.on === false ? 'Switch the own feed on' : 'Switch the own feed off'}</button></div>`, false, 'sec');
     h += det('s:look', 'Look and motion', fr('Animations', `<select data-ui="motion"><option value="full" ${S.ui.motion === 'system' ? '' : 'selected'}>Always on</option><option value="system" ${S.ui.motion === 'system' ? 'selected' : ''}>Follow my system setting</option></select>`, 'progress, scan line, pills') + `<div class="mut sm">If Windows has "Show animations" switched off, Chrome tells pages to hold still: with "Follow my system setting" the panel then stops its decorative motion (the progress bars keep moving).</div>`, false, 'sec');
     h += det('s:voice', 'Voice', fr('Voice explanation', `<select data-g="voice"><option value="trades" ${S.cfg.voice === 'trades' ? 'selected' : ''}>Trades, results, stops</option><option value="all" ${S.cfg.voice === 'all' ? 'selected' : ''}>Also skipped signals</option><option value="off" ${S.cfg.voice === 'off' ? 'selected' : ''}>Off</option></select>`) + `<div class="mut sm">Speaks the same explanation the panel shows, with your browser's own voice. Click anywhere on the Quotex page once after loading it, or Chrome stays silent.</div><button class="btn stop" style="margin-top:6px" data-a="voice">Test the voice</button>`, false, 'sec');
     h += det('s:arm', 'Live arming', fr('Stay armed (minutes)', `<input data-g="armMinutes" value="${S.cfg.armMinutes}">`), false, 'sec');
@@ -802,6 +817,7 @@
     else if (a === 'tap') await testTap(v === 'PUT' ? 'PUT' : 'CALL');
     else if (a === 'resetstats') { S.ui.statsFrom = Math.floor(nowS()); store.set({ ui: S.ui }); render(true); }
     else if (a === 'strategies') { await loadStrategies(true); S.settingsDirty = true; render(true); }
+    else if (a === 'ownfeed') { S.feed = (await send({ t: 'feed-set', on: v === 'on' })) || S.feed; S.settingsDirty = true; render(true); }
     else if (a === 'check') { S.check = page.selfTest(); S.settingsDirty = true; render(true); }
     else if (a === 'reset') { S.cfg[S.cfg.account] = C.normalizeAccount(null, S.cfg.account); S.cfg.enabled = false; await saveCfg(); S.settingsDirty = true; render(true); }
   }

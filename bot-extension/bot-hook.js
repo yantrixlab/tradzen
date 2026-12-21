@@ -32,8 +32,11 @@
   }
   const post = (kind, name, dir, d) => { try { root.postMessage({ __tzb: 1, kind, n: name, dir, d, ts: Date.now() / 1000 }, '*'); } catch (_) { /* never break the page */ } };
 
+  // taps: other scripts of this extension that want the decoded events (feed-hook.js: prices and chart history). One wrapper, one decode, however many listen.
+  const taps = (root.__tzbTaps = root.__tzbTaps || []);
   function handleEvent(dir, name, args) {
     if (AUTH_RE.test(name)) return;
+    for (const tap of taps) { try { tap(dir, name, args); } catch (_) { /* a tap must never break the page or the others */ } }
     for (const arg of args) {
       if (ORDER_RE.test(name)) post('order', name, dir, pick(arg, ORDER_KEYS));
       else if (BAL_RE.test(name) && dir === 'in') post('balance', name, dir, pick(arg, BAL_KEYS));

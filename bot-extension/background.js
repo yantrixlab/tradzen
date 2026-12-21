@@ -1,6 +1,7 @@
 // Tradzen Bot - background worker. It does the things a page script cannot: talk to your Tradzen server (signals, trading guard, money-management advice), and keep the
 // switches that must not survive a browser restart (live arming, the kill switch) in session storage, which Chrome wipes when the browser closes.
 const DEFAULT_BACKEND = 'http://127.0.0.1:8787';
+importScripts('feed.js');                         // the bot's own price and chart-history feed (no Tradzen Sniffer needed)
 const SIGNAL_MAX_AGE = 120;                       // seconds: older signals are never handed to the page
 let skew = 0, skewKnown = false, lastStatusCheck = 0, lastOk = null, lastErr = '';
 
@@ -53,7 +54,7 @@ async function setup(account, c, page) {
 async function strategies(m) {
   try {
     const j = await setup(m && m.account, await conn(), m);
-    return { ok: true, now: j.now, activity: j.activity || {}, probe: j.probe || {}, hist: j.hist || null, histSeen: j.hist_seen || null, chart: j.chart && j.chart.tf ? { tf: j.chart.tf, symbol: j.chart.symbol, age: j.chart.age } : null, list: (j.strategies || []).map((s) => ({ id: String(s.id), name: String(s.name || s.id).slice(0, 80), status: String(s.status || ''), own: !!s.own })) };
+    return { ok: true, feed: feedStatus(), now: j.now, activity: j.activity || {}, probe: j.probe || {}, hist: j.hist || null, histSeen: j.hist_seen || null, chart: j.chart && j.chart.tf ? { tf: j.chart.tf, symbol: j.chart.symbol, age: j.chart.age } : null, list: (j.strategies || []).map((s) => ({ id: String(s.id), name: String(s.name || s.id).slice(0, 80), status: String(s.status || ''), own: !!s.own })) };
   } catch (e) { return { ok: false, list: [], err: String((e && e.message) || e) }; }
 }
 
@@ -92,6 +93,9 @@ async function poll(m) {
 chrome.runtime.onMessage.addListener((m, sender, reply) => {
   (async () => {
     switch (m && m.t) {
+      case 'feed': if (sender && sender.tab) feedIn(m.items, sender.tab.id, !!m.sniffer).catch(() => {}); return reply({ ok: true });          // a batch from the page tap: sent on in the background
+      case 'feed-get': await feedLoad(); return reply(feedStatus());
+      case 'feed-set': await chrome.storage.local.set({ ownFeed: !!m.on }); feedSt.on = !!m.on; return reply(feedStatus());
       case 'poll': return reply(await poll(m));
       case 'report': return reply(await report(m));
       case 'strategies': return reply(await strategies(m));

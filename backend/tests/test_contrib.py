@@ -65,6 +65,16 @@ def test_what_a_contribution_did_is_remembered_per_pair_for_the_bots_diagnostics
     assert "unsupported timeframe" in e.hist_notes[SYM]["result"]
 
 
+def test_a_paused_account_that_sent_nothing_this_week_is_still_listed_so_it_can_be_resumed():
+    e = make()
+    give(e, 7, raw(NOW - 100 * 60, 100))
+    e.contrib.pause(9, "paused by the admin")                               # account 9 never sent a candle
+    users = {u["uid"]: u for u in e.contrib.overview(now=LATER)["users"]}
+    assert users[7]["paused"] is None and users[9]["paused"]["reason"] == "paused by the admin" and users[9]["received"] == 0, users
+    assert e.contrib.resume(9)
+    assert 9 not in {u["uid"] for u in e.contrib.overview(now=LATER)["users"]}, "resumed and silent: nothing to list"
+
+
 def test_first_write_wins_and_disagreement_is_recorded():
     e = make()
     give(e, 7, raw(NOW - 100 * 60, 100))
@@ -266,6 +276,38 @@ def test_hosted_flow():
     f = ext.post("/api/auth/extension-login", json={"username": ADMIN, "password": ADMIN_PW, "device": "feed", "feeder": True}).json()
     r = ext.post("/ingest", json={"items": [hist], "after_seq": 0}, headers={"Authorization": "Bearer " + f["token"]}).json()
     assert "contrib" not in r and eng.db.execute("SELECT COUNT(*) FROM candles WHERE symbol='EURUSD' AND tf=60").fetchone()[0] >= 200
+
+
+def test_the_bots_own_feed_is_an_ordinary_account_batch_and_needs_no_sniffer():
+    """What the Tradzen Bot extension sends on its own (presence, the pair on screen, 15 s chart history, with its own request header) goes through the very same rules."""
+    main = _main(QXS_ENV="production", QXS_SECRET_KEY="k" * 32, QXS_ADMIN_USER=ADMIN, QXS_ADMIN_PASSWORD=ADMIN_PW, QXS_QUOTEX_LINK="on")
+    eng = main.engine
+    eng.instruments["NZDJPY_otc"] = {"symbol": "NZDJPY_otc", "name": "NZD/JPY (OTC)", "category": "currency", "payout": 85, "open": True, "market": "OTC"}
+    adm = _client(main)
+    assert adm.post("/api/auth/login", json={"username": ADMIN, "password": ADMIN_PW}).status_code == 200
+    assert adm.post("/api/users", json={"username": "carla", "password": "carla-pass-12345", "role": "trader", "must_change_pw": False}, headers=H).status_code == 200
+    uid = {u["username"]: u["id"] for u in adm.get("/api/users").json()}["carla"]
+    ext = _client(main)
+    tok = ext.post("/api/auth/extension-login", json={"username": "carla", "password": "carla-pass-12345", "device": "bot", "feeder": False}).json()["token"]
+    bot = {"Authorization": "Bearer " + tok, "X-Requested-With": "qxs-bot"}
+    me = {"h": qh("4711"), "hint": "711"}
+    t0 = (int(time.time()) // 15 - 120) * 15
+    hist = {"k": "h", "asset": "NZDJPY_otc", "rows": raw(t0, 100, tf=15, price=88.0)}
+    # the first request: presence and the pair on screen; the server answers which pairs it wants prices for
+    r = ext.post("/ingest", json={"items": [{"k": "tp", "syms": ["NZDJPY_otc"]}, {"k": "sel", "asset": "NZDJPY_otc", "period": 15}], "qx": me}, headers=bot).json()
+    assert r["qx"]["state"] in ("ok", "bound"), r["qx"]
+    assert r["feed"]["state"] == "on" and "NZDJPY_otc" in r["feed"]["send"], r["feed"]
+    assert eng.user_sel[uid]["symbol"] == "NZDJPY_otc" and eng.user_sel[uid]["shown"] == 15, "the server follows the chart the bot reports"
+    # the chart history of a 15 s chart is taken as shared candles, once
+    r = ext.post("/ingest", json={"items": [hist], "qx": me}, headers=bot).json()
+    assert r["contrib"]["state"] == "on" and r["contrib"]["results"][0]["new"] == 100, r["contrib"]
+    assert eng.db.execute("SELECT COUNT(*) FROM candles WHERE symbol='NZDJPY_otc' AND tf=15 AND source=?", (f"contrib:{uid}",)).fetchone()[0] == 100
+    r = ext.post("/ingest", json={"items": [hist], "qx": me}, headers=bot).json()
+    assert r["contrib"]["results"][0]["new"] == 0 and r["contrib"]["results"][0]["dup"] == 100
+    # the admin's pause still binds the bot's feed
+    assert adm.post(f"/api/contrib/{uid}/pause", json={"reason": "testing"}, headers=H).status_code == 200
+    r = ext.post("/ingest", json={"items": [{**hist, "rows": raw(t0 - 3000, 50, tf=15, price=88.0)}], "qx": me}, headers=bot).json()
+    assert r["contrib"]["state"] == "paused"
 
 
 def test_local_server_has_no_contributions_answer():

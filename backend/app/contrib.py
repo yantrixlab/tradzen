@@ -338,6 +338,11 @@ class Contributions:
                 "SELECT uid, SUM(received), SUM(new), SUM(dup), SUM(conflict), SUM(rejected), SUM(batches) FROM candle_contrib WHERE day>=? GROUP BY uid ORDER BY SUM(new) DESC", (since,)):
             users.append({"uid": uid, "username": names.get(uid, f"#{uid}"), "received": rec, "new": new, "dup": dup, "conflict": con, "rejected": rej, "batches": batches,
                           "stored": self.db.execute("SELECT COUNT(*) FROM candles WHERE source=?", (f"contrib:{uid}",)).fetchone()[0], "paused": self.blocked(uid)})
+        listed = {u["uid"] for u in users}
+        for uid, reason, since_t, auto in self.db.execute("SELECT uid, reason, since, auto FROM candle_contrib_block ORDER BY since DESC"):
+            if uid not in listed:                                       # a paused account that sent nothing this week would otherwise be invisible - and could not be resumed
+                users.append({"uid": uid, "username": names.get(uid, f"#{uid}"), "received": 0, "new": 0, "dup": 0, "conflict": 0, "rejected": 0, "batches": 0,
+                              "stored": self.db.execute("SELECT COUNT(*) FROM candles WHERE source=?", (f"contrib:{uid}",)).fetchone()[0], "paused": {"reason": reason, "since": since_t, "auto": bool(auto)}})
         total = self.db.execute("SELECT COUNT(*) FROM candles WHERE source LIKE 'contrib:%'").fetchone()[0]
         disputes = [{"id": i, "ts": t, "uid": u, "username": names.get(u, f"#{u}"), "symbol": s, "tf": tf, "candle_ts": ct, "stored": json.loads(st or "[]"), "sent": json.loads(se or "[]"),
                      "stored_source": ss} for i, t, u, s, tf, ct, st, se, ss in

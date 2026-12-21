@@ -9,6 +9,8 @@ Takes the signals of **your own Tradzen strategies** on **your own Quotex tab**,
 4. Settings tab -> **Page check**: every line must be green (account, pair, payout, stake box, time box, Buy, Sell). A red line can be fixed with a CSS selector under "Page selectors".
 5. Press **Start**. A page load never starts the bot by itself.
 
+The bot needs **no other extension**: it reads the prices and the chart history your Quotex tab already receives (see *Its own price feed*), so the Tradzen Sniffer is optional.
+
 ## What it does with a signal
 `signal -> decide -> select pair -> set stake -> set time -> read all of it back -> verify the account again -> press Buy/Sell -> wait for the broker's own order message`
 
@@ -35,6 +37,8 @@ Takes the signals of **your own Tradzen strategies** on **your own Quotex tab**,
 ```
 node test_core.js          # decisions, proof levels, limits, stake, explanation text, order parsing
 node test_bot_hook.js      # the order observer: only order/balance fields leave, frames untouched
+node test_feed_hook.js     # the page tap: prices, history built from ticks, pair on screen, account number - nothing private
+node test_feed.js          # the background feed: presence, wanted pairs only, history once, link and pause rules, failures, Sniffer standing by
 JSDOM_PATH=<folder containing node_modules/jsdom> node test_page.js   # page adapter on a fake Quotex page
 JSDOM_PATH=<same> node test_flow.js                                     # whole bot on a fake page: trade, confirm, kill switch, live lock
 ```
@@ -62,7 +66,7 @@ The server also builds 15 s and 30 s candles from its prices and judges the stra
 Settings > **Test the Buy / Sell buttons** has **Tap Buy** and **Tap Sell**. After you confirm, the bot sets your demo stake and 15 seconds on the pair open on the page and presses the button once, then waits for Quotex to show the new trade (if none appears within 8 seconds it says so). It works on the **DEMO account only** (a real-money page is refused), takes no strategy, and cannot be started by the server: only your own click. The trade is a real demo trade, recorded in the Trades list as "Manual button test".
 
 ## Timeframe follows your chart
-The server knows which timeframe your own Quotex chart is on (the Tradzen Sniffer reports it). With **Follow my chart's timeframe** on (the default, in Settings → Strategies) the bot only trades signals for that timeframe, and a fixed expiry uses it too. Change the chart from 1 to 5 minutes and the bot follows within seconds; a 1 minute signal is then skipped with the reason "Signal is for another chart timeframe". If the chart's timeframe is not known yet (the Sniffer is not running), nothing is filtered and the Bot tab says "not known yet". Needs the Sniffer extension open on the same Quotex tab.
+The server knows which timeframe your own Quotex chart is on (the bot reports the pair and timeframe it reads from the page; the Sniffer does too). With **Follow my chart's timeframe** on (the default, in Settings → Strategies) the bot only trades signals for that timeframe, and a fixed expiry uses it too. Change the chart from 1 to 5 minutes and the bot follows within seconds; a 1 minute signal is then skipped with the reason "Signal is for another chart timeframe". If the chart's timeframe is not known yet (the Sniffer is not running), nothing is filtered and the Bot tab says "not known yet". Needs the Sniffer extension open on the same Quotex tab.
 
 **Signals exist only for 1, 5 and 15 minute candles**, whatever candle size your chart shows. A chart on 15 seconds (or any other period) has no signals of its own, so the bot does not filter by it: the 1 minute signals still come and are traded as usual, and the Bot tab says so. The Bot tab also shows what the server itself made for your strategy in the last 30 minutes and how many signals reached the bot, so "nothing happens" can be told apart: the strategy has not fired, no prices reach the server, or the bot skipped what arrived (see the Log tab).
 
@@ -72,8 +76,16 @@ On by default. When the bot places a trade it says why out loud, in the same wor
 ## The trade time box
 Quotex's time box has two modes: a duration (00:00:15) and a clock time (22:31, when the trade ends). The bot works in durations. If the box is in clock mode it presses **Switch time** first and checks that the box now shows a duration, and says so in the Log if it cannot. Before this, a box left in clock mode made every trade fail at the time step, before Buy or Sell was pressed.
 
+## Its own price feed (no Sniffer needed)
+The server judges strategies on candles, and candles come from your Quotex tab. The bot does that itself now:
+- `bot-hook.js` already watches the page's WebSocket for orders; it now also hands each decoded event to a second listener, `feed-hook.js` (one wrapper, one decode). That listener passes on **live prices**, the **chart history** (the aggregated candles *plus* the newest candles built from the raw ticks Quotex sends, 15 s and 30 s charts included, so there is no hole between history and live), **which pair and timeframe is on screen**, and a **SHA-256 of the Quotex account number** (only to link the account, the same way the Sniffer does). Never a balance, an order, a session, a token or an e-mail.
+- `feed-relay.js` (isolated world, document start) carries it to `feed.js` in the background worker, which sends it to `/ingest` with your own token, under the server's existing rules: one account holds each pair's live prices (a lease; the answer says which pairs to send, everything else is reduced to one tick a second), history only ever *adds* candles the server lacks and can be paused per account by the admin, and everything waits until the Quotex account on the tab is the one linked to your Tradzen account.
+- **Speed:** history goes out the moment the chart opens (not at the next tick), a few items per request and the next ones straight after the answer; ticks go in batches about once a second, handed to the relay on a microtask instead of a timer (Chrome throttles timers in background tabs). Nothing old is queued: if the server is down, ticks are dropped, history is kept for ten minutes.
+- If the Tradzen **Sniffer** is on the same page the bot stays quiet (two senders would only send everything twice). The switch is in Settings -> *Chart data (own feed)*; Diagnostics has an *Own price feed* line that says what it is doing and why not.
+- Server side nothing new is needed: `/ingest` already accepts any extension token. After updating this extension, reload it in `chrome://extensions` and press F5 on the Quotex tab.
+
 ## What the token can reach
-Your access token works only on the signal feed and the bot's own routes: `/api/bot/signals`, `/api/bot/setup` (strategies available to you, chart timeframe, guard and money-management advice) and `/api/bot/report`. It cannot read your strategies, trades or settings, or change anything but the bot's own report.
+Your access token works only on the signal feed and the bot's own routes: `/api/bot/signals`, `/api/bot/setup` (strategies available to you, chart timeframe, guard and money-management advice) and `/api/bot/report`. It cannot read your strategies, trades or settings, or change anything but the bot's own report. The one other route it uses is `/ingest` (market data, as above), which every extension token may call; it takes market data only and returns nothing private.
 
 ## The Bot page in the Tradzen admin
 Every few seconds the bot reports to your Tradzen server (the same address and token as the signals): the trades it placed with the reason for each, the signals it looked at with why it took or skipped them, and its own state (running, account, stopped by the kill switch, balance). The admin's **Bot** page (My trading → Bot) shows it: status, record against break-even per account, result per day, skip reasons, and each trade and decision with its explanation. Nothing flows back: the page cannot start, stop or change the bot.
