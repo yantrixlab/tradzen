@@ -65,12 +65,14 @@
     return (x && x.n ? `Server: ${esc(name)} made ${x.n} signal${x.n === 1 ? '' : 's'} in the last 30 min (last ${agoSpan(x.last)})` : `<b class="tone-ask">Server: ${esc(name)} has made no signal in the last 30 min, so there is nothing for the bot to do yet</b>` + probeText(k)) + probeDetail(S.probe[k]);
   };
   /** What the strategy itself answered the last time the server asked it: separates "conditions not met" from "no candles / still warming up". */
+  const chartPair = () => { const c = S.ctx.chart; return (c && c.symbol) || snapshot(false).pair || 'unknown'; };
   const probeText = (k) => {
     const p = S.probe[k];
     return p ? `<div class="mut">The server last asked it ${agoSpan(p.t)} (${esc(p.sym)}, ${tfLabel(p.tf)}); ${p.n} evaluations since the server started. Its answer: ${esc(p.dir)}${p.reason ? ' - ' + esc(p.reason) : ''}</div>` : '<div class="mut">The server has not asked this strategy about any candle since it started: it has no finished 1, 5 or 15 minute candles for it to look at yet.</div>';
   };
   /** The conditions of the last answer, one line each (the server's "factors"), and the supply / demand zones it saw: to compare "no signal" with the chart. */
   const probeDetail = (p) => {
+    if (p && p.mine === false) return `<div class="mut" style="margin-top:5px"><b class="tone-ask">The server has not judged the pair and timeframe on your chart yet (${esc(chartPair())}, ${chartNow() ? tfLabel(chartNow()) : '?'}).</b> What is shown above is for another pair, so there are no conditions to list.</div>`;
     if (!p || !Array.isArray(p.facs) || !p.facs.length) return '';
     const num = (v) => (typeof v === 'number' ? String(+v.toFixed(5)) : '–');
     const side = (v) => (v > 0 ? '<b class="up">▲ CALL side holds</b>' : v < 0 ? '<b class="dn">▼ PUT side holds</b>' : '<span class="mut">– neither side</span>');

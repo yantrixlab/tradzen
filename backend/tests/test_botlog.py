@@ -209,6 +209,14 @@ def _setup_route_checks():
     assert ext.get("/api/bot/setup", headers=tok).json()["probe"] == {}
     main.engine.bot_probe[sid] = {"n": 12, "reason": "no confluence", "dir": "SKIP", "sym": "EURUSD_otc", "tf": 60, "t": 1.0}
     assert ext.get("/api/bot/setup", headers=tok).json()["probe"][str(sid)]["reason"] == "no confluence", "what the strategy last answered"
+    # the answer for the pair and timeframe on the user's own chart wins over the latest answer for some other pair
+    main.engine.bot_probe_pairs[(sid, "NZDJPY_otc", 15)] = {"n": 30, "reason": "mine", "dir": "SKIP", "sym": "NZDJPY_otc", "tf": 15, "t": __import__("time").time()}
+    main.engine.user_sel[uid]["symbol"], main.engine.user_sel[uid]["shown"] = "NZDJPY_otc", 15
+    p = ext.get("/api/bot/setup", headers=tok).json()["probe"][str(sid)]
+    assert p["reason"] == "mine" and p["mine"] is True, p
+    main.engine.user_sel[uid]["symbol"] = "OTHER_otc"
+    p = ext.get("/api/bot/setup", headers=tok).json()["probe"][str(sid)]
+    assert p["reason"] == "no confluence" and p["mine"] is False, p
 
     # the bot's signal feed is reachable with the token, and nobody else's strategies are in it
     main.engine._bot_feed([_sig(sid)])

@@ -1129,7 +1129,7 @@ async def bot_setup(request: Request, account: str = "demo", tz: int = 0) -> dic
             a = activity.setdefault(str(e["strategy_id"]), {"last": 0.0, "n": 0})
             a["n"] += 1
             a["last"] = max(a["last"], e["t"])
-    probe = {str(s["id"]): engine.bot_probe[s["id"]] for s in strategies if s["id"] in engine.bot_probe}
+    probe = {str(s["id"]): p for s in strategies if (p := engine.probe_for(s["id"], chart and chart["symbol"], chart and chart["tf"]))}
     return {"now": now, "strategies": sorted(strategies, key=lambda s: s["name"].lower()), "chart": chart, "guard": guard, "advice": advice, "activity": activity, "probe": probe}
 
 

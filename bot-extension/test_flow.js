@@ -211,6 +211,12 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     assert(/CALL side holds · Supertrend points the trade's way/.test(txt) && /neither side · This candle touches a zone/.test(txt) && /PUT side holds · The candle closed back out/.test(txt), txt.slice(0, 900));
     assert(/Demand zone 264\.18 to 264\.2, visit 1, touched 2 candle/.test(txt) && /Supply zone: none touched/.test(txt) && /3\.2 ATR/.test(txt) && /none known/.test(txt), 'zones are shown: ' + txt.slice(0, 1200)); }
 
+  // ---- 6f. the server's answer is for another pair than the chart: the panel says so and shows no conditions
+  { t.bot.S.ctx = { ...t.bot.S.ctx, chart: { tf: 15, symbol: 'NZDJPY_otc', age: 1 } };
+    t.bot.S.probe = { 7: { n: 85, reason: 'warming up (51/60 candles)', dir: 'SKIP', sym: 'USDEGP_otc', tf: 300, t: NOW() - 18, mine: false, facs: [{ k: 'trend', n: 'T', v: 1 }] } }; t.bot.render(true);
+    const txt = t.w.document.getElementById('tzb-host').shadowRoot.getElementById('c').textContent;
+    assert(/has not judged the pair and timeframe on your chart yet \(NZDJPY_otc, 15 s\)/.test(txt) && !/CALL side holds/.test(txt), txt.slice(-700)); }
+
   // ---- 7. account safety on the real-money side
   t = await start({ cfg: { account: 'live' } });          // page is on DEMO, bot on LIVE
   await t.bot.setEnabled(true); assert.strictEqual(t.bot.S.cfg.enabled, false, 'cannot start on the wrong account page');

@@ -86,6 +86,7 @@ class Engine:
         self.notify_log: list[dict] = []
         self.bot_log: list[dict] = []                   # every signal of the strategies made available to the Tradzen Bot (see _bot_feed)
         self.bot_seq = 0
+        self.bot_probe_pairs: dict[tuple, dict] = {}    # (strategy id, symbol, timeframe) -> that pair's last answer: the panel shows the one for the chart the user has open
         self.bot_probe: dict[int, dict] = {}            # strategy id -> what its last evaluation said (for the bot panel: 'looked at N candles, last: <reason>')
         self._atr: dict[int, float] = {}          # signal id -> ATR at signal time (for outcome margins)
         self._cbuf: list[tuple] = []              # write buffers, flushed in batches
@@ -786,7 +787,7 @@ class Engine:
         issued = []
         for d, res in results.values():
             if (self.strategy_meta.get(d["id"]) or {}).get("bot"):
-                self.bot_probe[d["id"]] = {"n": self.eval_counts.get(d["id"], 0), "reason": str(res.reason)[:140], "dir": res.direction, "sym": sym, "tf": tf, "t": time.time(),
+                self.bot_probe[d["id"]] = self.bot_probe_pairs[(d["id"], sym, tf)] = {"n": self.eval_counts.get(d["id"], 0), "reason": str(res.reason)[:140], "dir": res.direction, "sym": sym, "tf": tf, "t": time.time(),
                                             "candle": row["t"], "candles": len(rows), **self._probe_detail(d, res, rows, window, cache)}
             sig = self._record(d, res, sym, tf, row, rows)
             if sig and sig["direction"] != "SKIP":
@@ -797,6 +798,17 @@ class Engine:
         self._alert(issued)
         if not syn:
             self._heads_up(defs, results, sym, tf, row, rows)
+
+    def probe_for(self, sid: int, sym: str | None, tf: int | None) -> dict | None:
+        """The strategy's last answer for the pair and timeframe the user has open (marked mine), else the latest answer for any pair (marked not). Old entries are dropped."""
+        cut = time.time() - 3600
+        for k in [k for k, v in self.bot_probe_pairs.items() if v["t"] < cut]:
+            del self.bot_probe_pairs[k]
+        mine = self.bot_probe_pairs.get((sid, sym, tf)) if sym and tf else None
+        if mine is not None:
+            return {**mine, "mine": True}
+        other = self.bot_probe.get(sid)
+        return {**other, "mine": False} if other else None
 
     def _probe_detail(self, d: dict, res: strategy.Result, rows: list[dict], window: list[dict], cache: dict) -> dict:
         """What the last answer was made of, for the bot's Diagnostics: each factor's side on the candle that just closed (+1 = the CALL side holds, -1 = the PUT side, 0 = neither),
