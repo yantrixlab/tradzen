@@ -218,6 +218,9 @@ def _setup_route_checks():
     p = ext.get("/api/bot/setup?symbol=NZDJPY_otc&tf=15", headers=tok).json()["probe"][str(sid)]
     assert p["reason"] == "mine" and p["mine"] is True, "the pair the bot reads off the page decides which answer is shown"
     assert main.engine.bot_wanted.get(("NZDJPY_otc", 15)), "and it is judged on fast candles for a while"
+    assert ext.get("/api/bot/setup?symbol=NZDJPY_otc&tf=15", headers=tok).json()["hist"] is None, "no history received for the pair yet"
+    main.engine.hist_notes["NZDJPY_otc"] = {"asset": "NZDJPY_otc", "rows": 195, "tf": 15, "new": 190, "to": 1_700_000_000, "at": 1_700_000_100, "result": "seeded"}
+    assert ext.get("/api/bot/setup?symbol=NZDJPY_otc&tf=15", headers=tok).json()["hist"] == {"rows": 195, "tf": 15, "new": 190, "to": 1_700_000_000, "at": 1_700_000_100, "result": "seeded"}
     assert ext.get("/api/bot/setup?symbol=bad%20name!&tf=15", headers=tok).status_code == 200 and ("bad name!", 15) not in main.engine.bot_wanted
     p = ext.get("/api/bot/setup", headers=tok).json()["probe"][str(sid)]
     assert p["reason"] == "no confluence" and p["mine"] is False, p

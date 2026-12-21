@@ -86,6 +86,7 @@ class Engine:
         self.notify_log: list[dict] = []
         self.bot_log: list[dict] = []                   # every signal of the strategies made available to the Tradzen Bot (see _bot_feed)
         self.bot_seq = 0
+        self.hist_notes: dict[str, dict] = {}            # pair -> what the last chart history received for it was and what was done with it (for the bot's Diagnostics)
         self.bot_wanted: dict[tuple, float] = {}        # (symbol, timeframe) -> when a bot last said it has that pair and chart open: fast candles are judged for it for a while
         self.bot_probe_pairs: dict[tuple, dict] = {}    # (strategy id, symbol, timeframe) -> that pair's last answer: the panel shows the one for the chart the user has open
         self.bot_probe: dict[int, dict] = {}            # strategy id -> what its last evaluation said (for the bot panel: 'looked at N candles, last: <reason>')
@@ -670,6 +671,8 @@ class Engine:
 
     def seed_history(self, sym: str | None, rows: list[dict]) -> None:
         note = {"asset": sym, "rows": len(rows), "at": time.time(), "result": ""}
+        if sym:
+            self.hist_notes[str(sym)] = note
         log = self.ingest_stats.setdefault("hist", [])
         log.append(note)
         del log[:-8]

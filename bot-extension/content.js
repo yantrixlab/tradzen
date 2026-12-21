@@ -49,7 +49,7 @@
     if (!r) return;
     if (r.ok) { S.known = {}; for (const x of r.list) S.known[x.id] = { name: x.name, status: x.status }; saveKnown(); S.settingsDirty = true; S.listErr = ''; }
     else S.listErr = r.err || 'no answer';
-    if (r.ok) { S.ctx = { ...S.ctx, chart: r.chart || null }; S.activity = r.activity || {}; S.probe = r.probe || {}; S.activityAt = nowS(); }
+    if (r.ok) { S.ctx = { ...S.ctx, chart: r.chart || null }; S.activity = r.activity || {}; S.probe = r.probe || {}; S.hist = r.hist || null; S.activityAt = nowS(); }
     render(true);
   }
   const followed = () => acct().strategies.map((k) => (S.known[k] && S.known[k].name) || k + ' (not available)');
@@ -66,6 +66,13 @@
   };
   /** What the strategy itself answered the last time the server asked it: separates "conditions not met" from "no candles / still warming up". */
   const chartPair = () => { const c = S.ctx.chart; return (c && c.symbol) || snapshot(false).pair || 'unknown'; };
+  /** What the server did with the last history this chart brought (it brings the candles back to the left of the chart when the page is opened or reloaded). */
+  const histText = () => {
+    const h = S.hist;
+    if (!h) return '<b class="tone-ask">Chart history: the server has received none for this pair since it started - press F5 on this tab and keep it visible</b>';
+    const ago = (t) => (t ? agoSpan(t) : '?');
+    return `Chart history: ${h.rows} candle${h.rows === 1 ? '' : 's'}${h.tf ? ' of ' + tfLabel(h.tf) : ''} received ${ago(h.at)}${h.to ? ', the newest of them ' + agoSpan(h.to) : ''}: ${esc(h.result || '?')}${h.new === 0 ? ' (nothing new in it)' : ''}`;
+  };
   const probeText = (k) => {
     const p = S.probe[k];
     return p ? `<div class="mut">The server last asked it ${agoSpan(p.t)} (${esc(p.sym)}, ${tfLabel(p.tf)}); ${p.n} evaluations since the server started. Its answer: ${esc(p.dir)}${p.reason ? ' - ' + esc(p.reason) : ''}</div>` : '<div class="mut">The server has not asked this strategy about any candle since it started: it has no finished 1, 5 or 15 minute candles for it to look at yet.</div>';
@@ -578,7 +585,7 @@
     const dot = !S.activityAt && S.feedAge === undefined ? 'a' : !feedOk ? 'r' : (k && !(x && x.n)) ? 'a' : 'g';
     const strat = a.strategies.length ? esc(followed().join(', ')) : '<b class="tone-ask">none picked: the bot will not trade</b>';
     return `<details class="dg" data-d="diag" ${isOpen('diag', false) ? 'open' : ''}><summary><span class="pill ${dot}"></span> Diagnostics</summary><div class="diag card">
-      <div>Strategy: ${strat}</div><div>Chart timeframe: ${chartTxt}${tfSrc}</div><div>Signal feed: ${feedText()}</div><div>${serverSaw() || 'Server: no strategy picked'}</div>
+      <div>Strategy: ${strat}</div><div>Chart timeframe: ${chartTxt}${tfSrc}</div><div>${histText()}</div><div>Signal feed: ${feedText()}</div><div>${serverSaw() || 'Server: no strategy picked'}</div>
       <div>Reached the bot: ${S.rx.n} signal${S.rx.n === 1 ? '' : 's'}${S.rx.n ? ' (last ' + agoSpan(S.rx.last) + (typeof S.rx.lag === 'number' ? ', ' + S.rx.lag.toFixed(1) + ' s after the server made it' : '') + '), of your strategy: ' + S.rx.mine : ''}</div></div></details>`;
   }
 

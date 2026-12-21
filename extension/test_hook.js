@@ -207,6 +207,30 @@ assert.strictEqual(JSON.stringify(win.__qxs.drainFeed().filter((i) => i.k === 'a
   assert.deepStrictEqual(h3[0].rows.map((r) => r[0]), [T0 - 60, T0 - 120, T0, T0 + 60], 'millisecond timestamps are read; a minute whose ticks stop 30 s early is still built (a quiet market), and the running one');
 }
 
+// a 15 s chart: the same hole between the aggregated candles and the live ticks is filled from the raw ticks (it used to be left, cutting the history off from the live candles)
+{
+  win.__qxs.drainFeed();
+  const T0 = 1700000040;
+  const aggregated = [[T0 - 30, 1.0, 1.1, 1.2, 0.9, 12, T0 - 16], [T0 - 15, 1.1, 1.12, 1.15, 1.08, 12, T0 - 1]];
+  const ticks = [];
+  for (let s = 0; s < 100; s++) ticks.push([T0 + s + 0.5, 1.12 + (s % 10) * 0.001]);                       // 100 s of one tick a second: six whole 15 s candles and a running one
+  text('451-["history/list/v2",{"_placeholder":true,"num":0}]');
+  bin({ asset: 'CHFJPY', period: 15, candles: aggregated, history: ticks });
+  const h = JSON.parse(JSON.stringify(win.__qxs.drainFeed())).filter((i) => i.k === 'h');
+  assert.deepStrictEqual(h[0].rows.map((r) => r[0]), [T0 - 30, T0 - 15, T0, T0 + 15, T0 + 30, T0 + 45, T0 + 60, T0 + 75, T0 + 90], 'every 15 s candle after the aggregate is built from the ticks');
+  assert.strictEqual(h[0].rows[2][5], 15, 'tick count of a whole 15 s candle');
+  // never invented on a fast chart either: 12 s of silence inside a 15 s candle, or one that opens 8 s late, is a hole
+  win.__qxs.drainFeed();
+  const holey = [[T0 + 0.5, 1.0], [T0 + 1.5, 1.0], [T0 + 2.5, 1.0],                                       // first candle: starts fine, then 12 s of silence below
+                 [T0 + 14.9, 1.0], [T0 + 15.5, 1.0], [T0 + 16.5, 1.0], [T0 + 29, 1.0],                  // second candle: a 12 s gap inside it
+                 [T0 + 38.5, 1.2], [T0 + 39.5, 1.2], [T0 + 44.5, 1.2],                                  // third candle (T0+30) opens 8.5 s late
+                 [T0 + 45.5, 1.0], [T0 + 46.5, 1.0], [T0 + 50.5, 1.0], [T0 + 55.5, 1.0], [T0 + 59.5, 1.0], [T0 + 60.5, 1.0]];
+  text('451-["history/list/v2",{"_placeholder":true,"num":0}]');
+  bin({ asset: 'CHFJPY', period: 15, history: holey });
+  const h2 = JSON.parse(JSON.stringify(win.__qxs.drainFeed())).filter((i) => i.k === 'h');
+  assert.deepStrictEqual(h2[0].rows.map((r) => r[0]), [T0 + 45, T0 + 60], 'the candle with a long silence and the one that opened late are not built; the whole one and the running one are');
+}
+
 // the currency sign the page shows next to the balance
 {
   const cf = win.__qxs._currencyFromText;

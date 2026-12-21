@@ -238,6 +238,7 @@ def test_a_fast_charts_history_is_seeded_so_the_warm_up_is_instant(tmp_path):
     eng.on_tick(sym, t0 + 200 * 15 + 1, 1.0)
     eng.seed_history(sym, rows)
     assert len(eng.series[(sym, 15)].rows) == 200, "the chart's own history fills the 15 s series at once"
+    assert eng.hist_notes[sym]['rows'] == 200 and eng.hist_notes[sym]['tf'] == 15 and eng.hist_notes[sym]['result'] == 'seeded', "what came and what was done with it is remembered per pair"
     assert (sym, 60) not in eng.series or not eng.series[(sym, 60)].rows, "and does not invent 1 minute candles"
     eng.close()
 

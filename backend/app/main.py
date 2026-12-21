@@ -1138,7 +1138,9 @@ async def bot_setup(request: Request, account: str = "demo", tz: int = 0, symbol
             a["n"] += 1
             a["last"] = max(a["last"], e["t"])
     probe = {str(s["id"]): p for s in strategies if (p := engine.probe_for(s["id"], page_sym or (chart and chart["symbol"]), page_tf or (chart and chart["tf"])))}
-    return {"now": now, "strategies": sorted(strategies, key=lambda s: s["name"].lower()), "chart": chart, "guard": guard, "advice": advice, "activity": activity, "probe": probe}
+    hn = engine.hist_notes.get(page_sym or (chart and chart["symbol"]) or "")
+    hist = {k: hn.get(k) for k in ("rows", "tf", "new", "to", "at", "result")} if hn else None
+    return {"now": now, "strategies": sorted(strategies, key=lambda s: s["name"].lower()), "chart": chart, "guard": guard, "advice": advice, "activity": activity, "probe": probe, "hist": hist}
 
 
 @app.get("/api/bot")

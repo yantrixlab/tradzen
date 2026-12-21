@@ -53,7 +53,7 @@ async function setup(account, c, page) {
 async function strategies(m) {
   try {
     const j = await setup(m && m.account, await conn(), m);
-    return { ok: true, now: j.now, activity: j.activity || {}, probe: j.probe || {}, chart: j.chart && j.chart.tf ? { tf: j.chart.tf, symbol: j.chart.symbol, age: j.chart.age } : null, list: (j.strategies || []).map((s) => ({ id: String(s.id), name: String(s.name || s.id).slice(0, 80), status: String(s.status || ''), own: !!s.own })) };
+    return { ok: true, now: j.now, activity: j.activity || {}, probe: j.probe || {}, hist: j.hist || null, chart: j.chart && j.chart.tf ? { tf: j.chart.tf, symbol: j.chart.symbol, age: j.chart.age } : null, list: (j.strategies || []).map((s) => ({ id: String(s.id), name: String(s.name || s.id).slice(0, 80), status: String(s.status || ''), own: !!s.own })) };
   } catch (e) { return { ok: false, list: [], err: String((e && e.message) || e) }; }
 }
 

@@ -120,7 +120,9 @@
   // very same ticks, so the rules are loose on purpose - a quiet market sends a tick every few seconds and still has a candle on Quotex's chart: the only minute that
   // cannot be built is the FIRST one of the batch when its ticks start mid-minute (its open is unknown, TICK_START_SLACK s); later minutes may open up to TICK_OPEN_SLACK s
   // after their start, and a silence longer than TICK_GAP s inside a minute (or at the end of a finished one) still means ticks were lost, so that minute stays a hole.
-  const TICK_START_SLACK = 3, TICK_OPEN_SLACK = 20, TICK_GAP = 45, TICK_MAX = 20000, PERIODS = [60, 300, 900];
+  const TICK_START_SLACK = 3, TICK_OPEN_SLACK = 20, TICK_GAP = 45, TICK_MAX = 20000, PERIODS = [15, 30, 60, 300, 900];
+  // a 15 s / 30 s candle is shorter than the minute's 45 s of allowed silence, so for those the limits shrink with it (otherwise a candle with no ticks for most of its life would be built)
+  const openSlack = (period) => (period < 60 ? 6 : TICK_OPEN_SLACK), tickGap = (period) => (period < 60 ? 10 : TICK_GAP);
   function candlesFromTicks(raw, period, afterT) {
     if (!Array.isArray(raw) || raw.length < 2 || PERIODS.indexOf(period) < 0) return [];
     const pts = [];
@@ -144,11 +146,11 @@
     const firstB = Math.floor(pts[0][0] / period) * period;                           // the minute the whole batch of ticks starts in
     for (const b of [...groups.keys()].sort((x, y) => x - y)) {
       const g = groups.get(b);
-      if (g[0][0] - b > (b === firstB ? TICK_START_SLACK : TICK_OPEN_SLACK)) continue;   // the batch starts mid-candle: its open is unknown
+      if (g[0][0] - b > (b === firstB ? TICK_START_SLACK : openSlack(period))) continue;   // the batch starts mid-candle: its open is unknown
       let whole = true;
-      for (let i = 1; i < g.length; i++) if (g[i][0] - g[i - 1][0] > TICK_GAP) { whole = false; break; }
+      for (let i = 1; i < g.length; i++) if (g[i][0] - g[i - 1][0] > tickGap(period)) { whole = false; break; }
       const last = g[g.length - 1][0];
-      if (b + period <= newest && b + period - last > TICK_GAP) whole = false;        // a finished candle must have ticks up to its end
+      if (b + period <= newest && b + period - last > tickGap(period)) whole = false;        // a finished candle must have ticks up to its end
       if (!whole) continue;
       let hi = -Infinity, lo = Infinity;
       for (const pt of g) { if (pt[1] > hi) hi = pt[1]; if (pt[1] < lo) lo = pt[1]; }
@@ -177,7 +179,7 @@
         const period = periodOf(arg, have);
         // The aggregated list may end with a stub of the minute that is running (one tick, last tick seconds after its open): it must not hide the minutes before it,
         // so "the last aggregated candle" is the newest one that really ran to its end (no last-tick field = taken as whole).
-        const whole = (r) => typeof r[0] === 'number' && !(typeof r[6] === 'number' && period > 0 && r[6] < r[0] + period - TICK_GAP);
+        const whole = (r) => typeof r[0] === 'number' && !(typeof r[6] === 'number' && period > 0 && r[6] < r[0] + period - tickGap(period));
         const afterT = have.reduce((m, r) => (whole(r) && r[0] > m ? r[0] : m), -Infinity);
         const extra = candlesFromTicks(arg.history, period, afterT);
         S.histories[arg.asset] = { at: Math.round(Date.now() / 1000), period, aggregated: have.length, aggFrom: have.length ? Math.min(...have.map((r) => r[0])) : null, aggTo: Number.isFinite(afterT) ? afterT : null,

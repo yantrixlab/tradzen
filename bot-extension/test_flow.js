@@ -225,6 +225,13 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     t.bot.S.probe[7].eng.prev.dz.valid = false; t.bot.render(true);
     assert(/not valid \(its push made no new high \/ low\)/.test(t.w.document.getElementById('tzb-host').shadowRoot.getElementById('c').textContent), 'an invalid zone is called out'); }
 
+  // ---- 6e3. Diagnostics says what the server did with the chart's history
+  t = await start({ cfg: { account: 'demo', demo: { strategies: ['7'] } } }); t.bot.S.activityAt = Date.now() / 1000; t.bot.S.hist = null; t.bot.S.ui.tab = 'bot'; t.bot.render(true);
+  { const txt = () => t.w.document.getElementById('tzb-host').shadowRoot.getElementById('c').textContent;
+    assert(/Chart history: the server has received none for this pair since it started - press F5/.test(txt()), txt().slice(-700));
+    t.bot.S.hist = { rows: 195, tf: 15, new: 190, to: NOW() - 130, at: NOW() - 20, result: 'seeded' }; t.bot.render(true);
+    assert(/Chart history: 195 candles of 15 s received.*seeded/.test(txt()), txt().slice(-700)); }
+
   // ---- 6f. the server's answer is for another pair than the chart: the panel says so and shows no conditions
   { t.bot.S.ctx = { ...t.bot.S.ctx, chart: { tf: 15, symbol: 'NZDJPY_otc', age: 1 } };
     t.bot.S.probe = { 7: { n: 85, reason: 'warming up (51/60 candles)', dir: 'SKIP', sym: 'USDEGP_otc', tf: 300, t: NOW() - 18, mine: false, facs: [{ k: 'trend', n: 'T', v: 1 }] } }; t.bot.render(true);
