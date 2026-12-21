@@ -71,6 +71,25 @@ def _supertrend_sr() -> dict:
             "gates": {"min_candles": 60, "min_agree": 3}, "filters": [], "expiry_candles": 1}
 
 
+def _trend_zone_rejection() -> dict:
+    """Trade WITH the trend from a fresh zone: demand zones in an up-trend, supply zones in a down-trend, never the other way. ALL THREE must agree on the candle that just closed
+    (min_agree 3), and that candle is the SIGNAL candle; the bot then trades the NEXT candle.
+      1. TREND   Supertrend(10, 3) is up (CALL) or down (PUT): the green line under price / the red line over it.
+      2. FRESH   this candle is touching a zone of the trade's kind (demand for a CALL, supply for a PUT) on its FIRST visit: a zone price has already come back to once is spent.
+      3. REJECT  the candle's range went into the zone and it closed back out of it in the trend's direction: a green candle closing above the demand zone's top (a red one closing
+                 below the supply zone's bottom). Nothing else: no size or room filter, as the rule says.
+    Zones are the tracked supply / demand bands (zones.py). None of this is presumed profitable: it ships in paper mode to be measured like the others."""
+    ind = [{"id": "st", "type": "supertrend", "n": 10, "mult": 3.0}, {"id": "zn", "type": "zones"}]
+    return {"engine": "spec/1", "kind": "factors", "timeframes": ALL_TFS, "indicators": ind,
+            "factors": [
+                {"id": "trend", "name": "Supertrend points the trade's way", "weight": 34, "kind": "expr", "call": "st.dir == 1", "put": "st.dir == -1"},
+                {"id": "fresh", "name": "This candle touches a zone for the first time (demand for a CALL, supply for a PUT)", "weight": 33, "kind": "expr",
+                 "call": "zn.dz_lo > 0 and zn.dz_since == 0 and zn.dz_tests <= 1", "put": "zn.sz_lo > 0 and zn.sz_since == 0 and zn.sz_tests <= 1"},
+                {"id": "reject", "name": "The candle went into the zone and closed back out in the trend's direction", "weight": 33, "kind": "expr",
+                 "call": "green and low <= zn.dz_hi and close > zn.dz_hi", "put": "red and high >= zn.sz_lo and close < zn.sz_lo"}],
+            "gates": {"min_candles": 60, "min_agree": 3}, "filters": [], "expiry_candles": 1}
+
+
 BUILTINS: list[dict] = [
     {"key": DEFAULT_KEY, "name": "Confluence 5-Factor", "status": "live", "tags": ["confluence", "reversal"],
      "description": "Bollinger bounce (30), RSI divergence (25), Stochastic cross (20), CCI reversal (15) and candlestick pattern (10) vote; "
@@ -178,6 +197,12 @@ BUILTINS: list[dict] = [
                     "and the candle that just closed must reject it: a decisive candle in the trade's colour closing back off the level, with at least 1 ATR of room. "
                     "All three must agree. Sizes are in ATR, so it fits any pair and timeframe. Ships in paper mode to be measured, not assumed to work.",
      "spec": _supertrend_sr()},
+
+    {"key": "trend-zone-rejection", "name": "Trend Zone Rejection (Demand/Supply)", "status": "paper", "tags": ["trend", "price action", "support resistance"],
+     "description": "Trade with the trend from a fresh zone. Supertrend(10, 3) gives the direction: in an up-trend only demand zones count, in a down-trend only supply zones. The signal candle "
+                    "touches a zone on its first visit, goes into it and closes back out in the trend's direction (green above the demand zone, red below the supply zone); the bot trades the "
+                    "next candle. A zone that was already visited once is not traded again. Ships in paper mode to be measured, not assumed to work."
+     ,"spec": _trend_zone_rejection()},
 
     {"key": "macd-sma8", "name": "MACD Cross + SMA 8", "status": "paper", "tags": ["trend", "momentum"],
      "description": "MACD(12, 26, 9) with the 8-candle simple moving average as the trend filter. CALL: the MACD line (green) crosses above its signal line (red) and the candle that just closed "
