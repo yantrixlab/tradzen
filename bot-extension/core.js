@@ -161,9 +161,9 @@
   // ------------------------------------------------------------------ the decision
   const SKIP = (code, why, extra) => ({ action: 'skip', code, why, ...extra });
   const names = (s) => String(s || '').split(/[,\s;]+/).map((x) => x.trim().toLowerCase()).filter(Boolean);
-  /** The server makes signals on 1, 5 and 15 minute candles only. A chart on 15 seconds (or any other period) has no signals of its own, so nothing is filtered by it. */
-  const SIGNAL_TFS = [60, 300, 900];
-  const tfName = (s) => ({ 60: '1 minute', 300: '5 minute', 900: '15 minute' })[s] || (s + ' s');
+  /** The server makes signals on 15 s and 30 s candles (for the pair and chart the user has open) and on 1, 5 and 15 minute candles. A chart on any other period has no signals of its own, so nothing is filtered by it. */
+  const SIGNAL_TFS = [15, 30, 60, 300, 900];
+  const tfName = (s) => ({ 15: '15 second', 30: '30 second', 60: '1 minute', 300: '5 minute', 900: '15 minute' })[s] || (s + ' s');
   const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 
   /**

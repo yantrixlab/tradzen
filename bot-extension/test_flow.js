@@ -191,6 +191,16 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     await sleep(5600); assert(!r.querySelector('.toast'), 'the toast dismisses itself');
     await sleep(3500); assert(!r.getElementById('beam').classList.contains('sweep'), 'the beam goes away by itself'); t.bot.playBeam(); assert(r.getElementById('beam').classList.contains('sweep'), 'and comes back for a new pair or chart'); t.bot.setEnabled(false); t.bot.render(true); }
 
+  // ---- 6d. the ring shows the direction of the signal (it said "put" for a CALL), and not a signal of another strategy
+  t = await start(); await t.bot.setEnabled(true); t.bot.S.ui.tab = 'bot';
+  { const r = t.w.document.getElementById('tzb-host').shadowRoot;
+    t.bot.S.current = { ev: signal({ id: 950, direction: 'CALL', strength: 62 }), d: { action: 'skip', code: 'payout', why: 'x' }, at: NOW() }; t.bot.render(true);
+    assert(r.querySelector('.bd').classList.contains('up') && /call/.test(r.querySelector('.bd .bt').textContent) && /62/.test(r.querySelector('.bd .bt').textContent), 'a CALL signal makes a green ring that says call: ' + r.querySelector('.bd').outerHTML.slice(0, 300));
+    t.bot.S.current = { ev: signal({ id: 951, direction: 'PUT', strength: 40 }), d: { action: 'skip', code: 'payout', why: 'x' }, at: NOW() }; t.bot.render(true);
+    assert(r.querySelector('.bd').classList.contains('dn') && /put/.test(r.querySelector('.bd .bt').textContent));
+    t.bot.S.current = { ev: signal({ id: 952, direction: 'CALL', strength: 55 }), d: { action: 'skip', code: 'strategy', why: 'not followed' }, at: NOW() }; t.bot.render(true);
+    assert(!r.querySelector('.bd').classList.contains('up') && /setup/.test(r.querySelector('.bd .bt').textContent), 'a signal of a strategy this bot does not follow is not shown in the ring'); }
+
   // ---- 7. account safety on the real-money side
   t = await start({ cfg: { account: 'live' } });          // page is on DEMO, bot on LIVE
   await t.bot.setEnabled(true); assert.strictEqual(t.bot.S.cfg.enabled, false, 'cannot start on the wrong account page');

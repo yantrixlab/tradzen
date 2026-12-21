@@ -20,7 +20,7 @@ from . import clinic, control, evaluator, momentum_ai, mtg
 from . import features as feat_mod
 from . import sentiment as sentiment_mod
 from . import strategy
-from .candles import TFS, Series, aggregate, bucket, infer_tf, is_display_only, rows_from_history
+from .candles import FAST_TFS, TFS, Series, aggregate, bucket, infer_tf, is_display_only, rows_from_history
 from .db import DEFAULT_STRATEGY_KEY, open_db, open_user_db
 from .backtest import BacktestRunner
 from .ai import Advisor
@@ -594,7 +594,7 @@ class Engine:
             # server-time gap vs wall-clock gap tells "delivery paused" (both large) from "ticks lost upstream" (wall small)
             self._log("tick-gap", f"{sym}: {ts - prev['ts']:.0f}s of ticks missing (arrived {time.time() - prev['recv']:.0f}s after the previous one)")
         self.last_tick[sym] = {"ts": ts, "price": price, "recv": time.time()}
-        for tf in TFS:
+        for tf in (*TFS, *FAST_TFS):
             key = (sym, tf)
             b = bucket(ts, tf)
             cur = self.open.get(key)
@@ -689,7 +689,7 @@ class Engine:
                                    (sym, tf, closed[0]["t"], closed[-1]["t"])).fetchone()[0]
             note["new"] = max(0, len({r["t"] for r in closed}) - have)
             note["from"], note["to"] = min(r["t"] for r in closed), max(r["t"] for r in closed)
-        if tf in STORE_ONLY_TFS and tf not in TFS:         # kept for research/backtests; the live engine does not trade these
+        if tf in STORE_ONLY_TFS and tf not in TFS and tf not in FAST_TFS:         # kept for research/backtests; the live engine does not trade these
             for r in closed:
                 self._queue_candle(sym, tf, {k: r[k] for k in ("t", "o", "h", "l", "c", "n")}, "history")
             note["result"] = "stored (not traded)"
@@ -700,7 +700,7 @@ class Engine:
             row = {k: r[k] for k in ("t", "o", "h", "l", "c", "n")}
             self._series(sym, tf).put(row)
             self._queue_candle(sym, tf, row, "history")
-        if closed:
+        if closed and tf not in FAST_TFS:                  # (a fast chart's history does not make the 1 minute candles: those are built from ticks and their own history)
             self._derive_higher(sym, tf, closed[0]["t"], closed[-1]["t"], ref)
         for r in forming:                                  # continue the forming candle with live ticks
             cur = self.open.get((sym, tf))
@@ -746,9 +746,18 @@ class Engine:
                "factor_votes": {f["key"]: f["vote"] for f in sig["factors"]}}
         return feat_mod.finalize(self._fbase, ctx)
 
+    def _fast_wanted(self, sym: str, tf: int) -> bool:
+        """A 15 s / 30 s candle is judged only while a user has that pair open on a chart of that timeframe (they are many and cheap to build, costly to judge for every pair)."""
+        return any(v.get("symbol") == sym and v.get("shown") == tf for v in self.user_sel.values())
+
     def _run_strategies(self, sym: str, tf: int, row: dict) -> None:
         """Evaluate every active strategy on the candle that just closed, record the signals, then raise grouped alerts."""
-        defs = [d for d in self.strategies.values() if tf in d["spec"]["timeframes"] and self._in_scope(d["spec"], sym)]
+        if tf in FAST_TFS:
+            if not self._fast_wanted(sym, tf):
+                return
+            defs = [d for d in self.strategies.values() if (self.strategy_meta.get(d["id"]) or {}).get("bot") and self._in_scope(d["spec"], sym)]
+        else:
+            defs = [d for d in self.strategies.values() if tf in d["spec"]["timeframes"] and self._in_scope(d["spec"], sym)]
         if not defs:
             return
         rows, syn = self._series(sym, tf).bridged_tail(tf)
@@ -782,6 +791,8 @@ class Engine:
             if sig and sig["direction"] != "SKIP":
                 issued.append(sig)
         self._bot_feed(issued)
+        if tf in FAST_TFS:
+            return                                          # a fast candle is for the bot only: no alert, no heads-up
         self._alert(issued)
         if not syn:
             self._heads_up(defs, results, sym, tf, row, rows)

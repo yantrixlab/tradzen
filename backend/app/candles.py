@@ -4,6 +4,9 @@ from __future__ import annotations
 from collections import Counter
 
 TFS = (60, 300, 900)
+# Fast candles, built from ticks next to the ones above but judged only for the Tradzen Bot: a strategy made available to the bot is also run on the 15 s / 30 s candle of the pair
+# that user has open, when the chart there is on that timeframe, so the bot can follow a fast chart. They raise no alert, no heads-up and are not part of any statistics page.
+FAST_TFS = (15, 30)
 MAX_ROWS = 1500
 # Markets that are only SHOWN (the crypto candles from Binance, see cryptofeed.py): their symbols end like this. They are charted and locked like any pair, but no strategy runs on them,
 # no signal, alert or settlement comes from them, and the AI, the Edge Lab, the research and the sweeps do not learn from them.

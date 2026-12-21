@@ -193,6 +193,50 @@ def test_the_engine_remembers_its_starts_and_hands_them_to_every_series(tmp_path
     e2.close()
 
 
+def test_fast_candles_are_built_and_judged_for_the_bot_only_on_the_chart_the_user_has_open(tmp_path, monkeypatch):
+    from app.candles import FAST_TFS
+    eng = Engine(tmp_path / "fast.db")
+    d = next(x for x in eng.strategies.values() if x["spec"]["kind"] != "meta")
+    other = next(x for x in eng.strategies.values() if x["spec"]["kind"] != "meta" and x["id"] != d["id"])
+    eng.strategy_meta[d["id"]]["bot"] = True
+    eng.strategy_meta[other["id"]]["bot"] = False
+    monkeypatch.setattr("app.engine.evaluator.evaluate", lambda *a, **k: strategy.Result("CALL", 1.0, 60, 3, [], "test", "A"))
+    sym, base = "EURUSD_otc", 1_700_000_100 // 900 * 900
+
+    def run(shown, open_pair=True):
+        if open_pair:
+            eng.user_sel[1] = {"symbol": sym, "period": 60, "shown": shown, "at": base}
+        eng.bot_log.clear()
+        for i in range(0, 130):                                    # two minutes of one tick a second
+            eng.on_tick(sym, base + i, 1.0 + (i % 7) * 0.0001)
+    assert FAST_TFS == (15, 30)
+    run(15)
+    assert len(eng.series[(sym, 15)].rows) >= 7 and len(eng.series[(sym, 30)].rows) >= 3, "fast candles are built from ticks next to the others"
+    got = [e for e in eng.bot_log if e["tf"] in FAST_TFS]
+    assert got and {e["tf"] for e in got} == {15}, "only the timeframe of the chart the user has open is judged"
+    assert {e["strategy_id"] for e in got} == {d["id"]}, "only a strategy made available to the bot runs on a fast candle"
+    assert all(e["expire_t"] == e["target_t"] + 15 for e in got)
+    assert not [e for e in eng.notify_log if e.get("tf") in FAST_TFS], "no alert comes from a fast candle"
+    base += 900
+    run(60)
+    assert not [e for e in eng.bot_log if e["tf"] in FAST_TFS], "a chart on 1 minute: nothing is judged on 15 s"
+    eng.user_sel.clear(); base += 900
+    run(15, open_pair=False)
+    assert not [e for e in eng.bot_log if e["tf"] in FAST_TFS], "nobody has the pair open: nothing is judged"
+    eng.close()
+
+
+def test_a_fast_charts_history_is_seeded_so_the_warm_up_is_instant(tmp_path):
+    eng = Engine(tmp_path / "fasth.db")
+    sym, t0 = "EURUSD_otc", 1_700_000_100 // 900 * 900
+    rows = [{"t": t0 + i * 15, "o": 1.0, "h": 1.1, "l": 0.9, "c": 1.05, "n": 5, "last": None} for i in range(200)]
+    eng.on_tick(sym, t0 + 200 * 15 + 1, 1.0)
+    eng.seed_history(sym, rows)
+    assert len(eng.series[(sym, 15)].rows) == 200, "the chart's own history fills the 15 s series at once"
+    assert (sym, 60) not in eng.series or not eng.series[(sym, 60)].rows, "and does not invent 1 minute candles"
+    eng.close()
+
+
 def test_signal_tiers():
     seen = set()
     for seed in range(120):
