@@ -20,6 +20,9 @@ so live trading (given that many candles) and a backtest over the whole history 
 Fields (Series aligned to the candles; NaN where nothing applies). dz_* = a DEMAND zone price is trading into on this very candle, sz_* = a SUPPLY zone:
   lo, hi    the band            visit  which visit this candle belongs to (1 = the first time back)   nth   which candle of that visit (1 = the one that touched the zone)
   age       candles since the zone formed
+  valid     1 = the push that made the zone BROKE the last swing: it closed above the highest high of the `brk_n` candles before the engulfed candle (below the lowest low for
+            supply) on the engulfing candle or within `leg_n` candles after it; 0 = it did not (a weak push that made no new high / low). Only the zones that
+            prove it are worth trading when the rule says "the leg must break the last high"
   body      the engulfing move's size in ATRs (how strong the push away was)                      run   how many candles the engulfing move took (1 = one candle)
   room_up   ATRs from the close up to the nearest supply zone still alive above (0 = inside one, 99 = none);  room_dn  the same down to the nearest demand zone
 """
@@ -34,21 +37,22 @@ from . import indicators as ind
 from . import structure
 
 NONE_NEAR = 99.0
-FIELDS = ["dz_lo", "dz_hi", "dz_visit", "dz_nth", "dz_age", "dz_body", "dz_run", "sz_lo", "sz_hi", "sz_visit", "sz_nth", "sz_age", "sz_body", "sz_run", "room_up", "room_dn"]
+FIELDS = ["dz_lo", "dz_hi", "dz_visit", "dz_nth", "dz_age", "dz_body", "dz_run", "dz_valid", "sz_lo", "sz_hi", "sz_visit", "sz_nth", "sz_age", "sz_body", "sz_run", "sz_valid", "room_up", "room_dn"]
 
 
 def compute(df: pd.DataFrame, swing: int = 3, trend_age: int = 120, max_age: int = 120, min_body: float = 0.5, max_run: int = 3, visits: int = 1,
-            brk_atr: float = 0.3, atr_n: int = 14, log: list | None = None) -> SimpleNamespace:
+            brk_atr: float = 0.3, atr_n: int = 14, brk_n: int = 10, leg_n: int = 3, log: list | None = None) -> SimpleNamespace:
     """`log` (optional list): one record per zone life, for drawing; it changes nothing about the result."""
     o, h, l, c = (df[k].to_numpy(float) for k in ("open", "high", "low", "close"))
     n = len(c)
     a = ind.atr(df["high"], df["low"], df["close"], int(atr_n)).to_numpy(float)
     trend = structure.compute(df, swing=swing, max_age=trend_age).trend.to_numpy(float)
     max_age, max_run, visits = int(max_age), max(1, int(max_run)), max(1, int(visits))
+    brk_n, leg_n = max(1, int(brk_n)), max(0, int(leg_n))
     out = {k: np.full(n, np.nan) for k in FIELDS}
     out["room_up"][:] = NONE_NEAR
     out["room_dn"][:] = NONE_NEAR
-    # zone = dict: kind (+1 demand / -1 supply), lo, hi, born, visits, inside, body, run, rec
+    # zone = dict: kind (+1 demand / -1 supply), lo, hi, born, visits, inside, body, run, rec, swing (the price its push has to break), valid
     zones: list[dict] = []
 
     def finish(z, i, why):
@@ -63,6 +67,10 @@ def compute(df: pd.DataFrame, swing: int = 3, trend_age: int = 120, max_age: int
         touched = []
         for z in zones[:]:
             kind, lo, hi = z["kind"], z["lo"], z["hi"]
+            if not z["valid"] and z["born"] < i <= z["born"] + leg_n and not np.isnan(z["swing"]) and ((c[i] > z["swing"]) if kind == 1 else (c[i] < z["swing"])):
+                z["valid"] = True                                                  # a candle of the leg that follows the engulf closes beyond the last swing
+                if z["rec"] is not None:
+                    z["rec"]["valid"] = True
             if (kind == 1 and c[i] < lo - brk_atr * ai) or (kind == -1 and c[i] > hi + brk_atr * ai):
                 zones.remove(z)
                 finish(z, i, "broken")
@@ -92,9 +100,10 @@ def compute(df: pd.DataFrame, swing: int = 3, trend_age: int = 120, max_age: int
         for kind, pre in ((1, "dz"), (-1, "sz")):
             ts = [z for z in touched if z["kind"] == kind]
             if ts:
-                z = max(ts, key=lambda z: z["born"])
+                z = max(ts, key=lambda z: (z["valid"], z["born"]))                      # a zone that proved itself wins over a newer one that did not
                 out[pre + "_lo"][i], out[pre + "_hi"][i], out[pre + "_visit"][i], out[pre + "_nth"][i] = z["lo"], z["hi"], z["visits"], z["nth"]
                 out[pre + "_age"][i], out[pre + "_body"][i], out[pre + "_run"][i] = i - z["born"], z["body"], z["run"]
+                out[pre + "_valid"][i] = 1.0 if z["valid"] else 0.0
         # 3) a zone born on this candle: a candle (or short run) engulfs the opposite candle before it. Zones are marked wherever that happens; the structure
         #    trend decides whether a strategy trades them (a supply zone from the top of an up-move is ready when the trend turns down).
         body = c[i] - o[i]
@@ -114,12 +123,15 @@ def compute(df: pd.DataFrame, swing: int = 3, trend_age: int = 120, max_age: int
                 strong = abs(c[i] - o[first]) >= min_body * ai
                 if beyond and starts_at and first_completion and strong:
                     lo, hi = float(l[j]), float(h[j])                                          # the zone: the full high-low range of the ENGULFED candle
+                    before = slice(max(0, j - brk_n), j)                                       # the swing the push has to break: the extreme of the candles before the engulfed one
+                    swing = (float(h[before].max()) if kind == 1 else float(l[before].min())) if j > 0 else float("nan")
+                    valid = bool(not np.isnan(swing) and ((c[first:i + 1] > swing).any() if kind == 1 else (c[first:i + 1] < swing).any()))
                     rec = None
                     if log is not None:
                         rec = {"kind": "demand" if kind == 1 else "supply", "lo": lo, "hi": hi, "start": j, "base": [j, j], "dep": [first, i], "end": None,
-                               "why": None, "move": round(abs(c[i] - o[first]) / ai, 2), "touches": [], "run": m, "with_trend": bool(trend[i] == kind)}
+                               "why": None, "move": round(abs(c[i] - o[first]) / ai, 2), "touches": [], "run": m, "with_trend": bool(trend[i] == kind), "valid": valid}
                         log.append(rec)
-                    zones.append({"kind": kind, "lo": lo, "hi": hi, "born": i, "visits": 0, "inside": False, "nth": 0, "last": -1, "body": abs(c[i] - o[first]) / ai, "run": m, "rec": rec})
+                    zones.append({"kind": kind, "lo": lo, "hi": hi, "born": i, "visits": 0, "inside": False, "nth": 0, "last": -1, "body": abs(c[i] - o[first]) / ai, "run": m, "rec": rec, "swing": swing, "valid": valid})
         # 5) room to the nearest opposing zone that is still alive
         up = [(0.0 if z["lo"] <= c[i] <= z["hi"] else (z["lo"] - c[i]) / ai) for z in zones if z["kind"] == -1 and z["hi"] >= c[i]]
         dn = [(0.0 if z["lo"] <= c[i] <= z["hi"] else (c[i] - z["hi"]) / ai) for z in zones if z["kind"] == 1 and z["lo"] <= c[i]]

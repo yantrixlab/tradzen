@@ -28,7 +28,7 @@ async function start({ cfg = {}, pageOpts = {} } = {}) {
   const state = { armedUntil: 0, killed: null, reports: [], reportOk: true };
   const bg = (m) => {
     if (m.t === 'report') { if (state.reportOk) state.reports.push(m); return { ok: state.reportOk, err: state.reportOk ? '' : 'HTTP 500' }; }
-    if (m.t === 'strategies') return { ok: true, now: NOW(), activity: { 7: { last: NOW() - 100, n: 3 } }, probe: { 9: { n: 40, reason: 'no confluence', dir: 'SKIP', sym: 'EURUSD_otc', tf: 60, t: NOW() - 20 } }, chart: { tf: 60, symbol: 'USDDZD_otc', age: 4 }, list: [{ id: '7', name: 'Zone reversal', status: 'live', source: 'own' }, { id: '9', name: 'Scalper', status: 'live', source: 'library' }] };
+    if (m.t === 'strategies') { state.lastStrategiesMsg = m; } if (m.t === 'strategies') return { ok: true, now: NOW(), activity: { 7: { last: NOW() - 100, n: 3 } }, probe: { 9: { n: 40, reason: 'no confluence', dir: 'SKIP', sym: 'EURUSD_otc', tf: 60, t: NOW() - 20 } }, chart: { tf: 60, symbol: 'USDDZD_otc', age: 4 }, list: [{ id: '7', name: 'Zone reversal', status: 'live', source: 'own' }, { id: '9', name: 'Scalper', status: 'live', source: 'library' }] };
     if (m.t === 'poll') return { ok: true, err: '', skew: 0, armedUntil: state.armedUntil, killed: state.killed, events: [], seq: 1, ctx: null };
     if (m.t === 'kill') { state.killed = m.why; state.armedUntil = 0; return { ok: true }; }
     if (m.t === 'resume') { state.killed = null; return { ok: true }; }
@@ -211,11 +211,29 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     assert(/CALL side holds · Supertrend points the trade's way/.test(txt) && /neither side · This candle touches a zone/.test(txt) && /PUT side holds · The candle closed back out/.test(txt), txt.slice(0, 900));
     assert(/Demand zone 264\.18 to 264\.2, visit 1, touched 2 candle/.test(txt) && /Supply zone: none touched/.test(txt) && /3\.2 ATR/.test(txt) && /none known/.test(txt), 'zones are shown: ' + txt.slice(0, 1200)); }
 
+  // ---- 6e2. the zone-pullback strategy: structure, the zone on the signal candle and on this candle, and whether its push was valid
+  t = await start({ cfg: { account: 'demo', demo: { strategies: ['7'] } } }); t.bot.S.activityAt = Date.now() / 1000;
+  t.bot.S.probe = { 7: { n: 30, reason: 'only 2 factor(s) agree (need 3)', dir: 'SKIP', sym: 'NZDJPY_otc', tf: 15, t: NOW() - 5, candles: 400, mine: true,
+    facs: [{ k: 'trend', n: 'The price structure runs the trade\'s way', v: 1 }, { k: 'zone', n: 'The candle before was the signal candle', v: 1 }, { k: 'confirm', n: 'This candle confirms', v: 0 }],
+    eng: { bias: 1, candle: { open: 87.04, high: 87.05, low: 87.03, close: 87.035 }, before: { open: 87.06, high: 87.07, low: 87.02, close: 87.03 },
+      prev: { dz: { lo: 87.01, hi: 87.04, visit: 1, nth: 1, valid: true }, sz: null }, now: { dz: { lo: 87.01, hi: 87.04, visit: 1, nth: 2, valid: true }, sz: null } } } };
+  t.bot.S.ui.tab = 'bot'; t.bot.render(true);
+  { const txt = t.w.document.getElementById('tzb-host').shadowRoot.getElementById('c').textContent;
+    assert(/Price structure: up-trend \(higher highs and higher lows\)/.test(txt), txt.slice(-900));
+    assert(/The candle before \(the signal candle if this one confirms\).*Demand zone 87\.01 to 87\.04 - valid \(its push broke the last swing\), visit 1, candle 1 of the visit/.test(txt), txt.slice(-900));
+    assert(/This candle: open 87\.04.*candle 2 of the visit.*no supply zone touched/.test(txt), txt.slice(-900));
+    t.bot.S.probe[7].eng.prev.dz.valid = false; t.bot.render(true);
+    assert(/not valid \(its push made no new high \/ low\)/.test(t.w.document.getElementById('tzb-host').shadowRoot.getElementById('c').textContent), 'an invalid zone is called out'); }
+
   // ---- 6f. the server's answer is for another pair than the chart: the panel says so and shows no conditions
   { t.bot.S.ctx = { ...t.bot.S.ctx, chart: { tf: 15, symbol: 'NZDJPY_otc', age: 1 } };
     t.bot.S.probe = { 7: { n: 85, reason: 'warming up (51/60 candles)', dir: 'SKIP', sym: 'USDEGP_otc', tf: 300, t: NOW() - 18, mine: false, facs: [{ k: 'trend', n: 'T', v: 1 }] } }; t.bot.render(true);
     const txt = t.w.document.getElementById('tzb-host').shadowRoot.getElementById('c').textContent;
     assert(/has not judged the pair and timeframe on your chart yet \(NZDJPY_otc, 15 s\)/.test(txt) && !/CALL side holds/.test(txt), txt.slice(-700)); }
+
+  // ---- 6g. the panel tells the server which pair and timeframe it has open (read off the page)
+  t = await start({ cfg: { account: 'demo', demo: { strategies: ['7'] } } }); await t.bot.loadStrategies(true);
+  { const m = t.state && t.state.lastStrategiesMsg; assert(m, 'the strategies call was seen'); assert.strictEqual(m.symbol, 'NZDCHF_otc', JSON.stringify(m)); assert(m.tf > 0, JSON.stringify(m)); }
 
   // ---- 7. account safety on the real-money side
   t = await start({ cfg: { account: 'live' } });          // page is on DEMO, bot on LIVE

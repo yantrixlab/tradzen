@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import threading
 import time
 from contextlib import asynccontextmanager
@@ -1103,15 +1104,22 @@ async def bot_signals(request: Request, after: int | None = None, wait: float = 
 
 
 @app.get("/api/bot/setup")
-async def bot_setup(request: Request, account: str = "demo", tz: int = 0) -> dict:
+async def bot_setup(request: Request, account: str = "demo", tz: int = 0, symbol: str | None = None, tf: int | None = None) -> dict:
     """What the bot extension needs besides the signals, in one call its access token may make: the strategies available to it for this user, the timeframe of the chart open on the
-    user's own Quotex tab, the Trading guard's state and the stake Money management advises. account: demo | live."""
+    user's own Quotex tab, the Trading guard's state and the stake Money management advises. account: demo | live.
+    symbol / tf: the pair and timeframe the bot itself reads off the page (it knows what is on screen better than anyone): the strategy answers shown are for them, and fast (15 s / 30 s)
+    candles of that pair are judged for the next two minutes."""
     if account not in ("demo", "live", "real"):
         raise HTTPException(400, "account must be demo or live")
     u = _user(request)
     strategies = [{"id": sid, "name": engine.names.get(sid, str(sid)), "status": m["status"], "own": m["owner"] == u["id"]} for sid, m in engine.strategy_meta.items()
                   if m.get("bot") and m["status"] in ("live", "paper") and access.receives(u, sid)]
     mine = engine.user_sel.get(int(u["id"]))
+    page_sym = symbol if symbol and re.fullmatch(r"[A-Za-z0-9_]{3,24}", symbol) else None
+    page_tf = tf if tf and 1 <= tf <= 86400 else None
+    if page_sym and page_tf:
+        engine.bot_wanted[(page_sym, page_tf)] = time.time()
+        engine.probe_now(page_sym, page_tf)                    # a chart the bot has just opened: its strategy answers from the candles already held, without waiting for a candle to close
     chart = {"symbol": mine["symbol"], "tf": mine.get("shown", mine["period"]), "age": round(time.time() - mine["at"], 1)} if mine else None      # tf: what the chart really shows (15 s too); signals exist only for 1, 5 and 15 minutes
     guard = advice = None
     try:
@@ -1129,7 +1137,7 @@ async def bot_setup(request: Request, account: str = "demo", tz: int = 0) -> dic
             a = activity.setdefault(str(e["strategy_id"]), {"last": 0.0, "n": 0})
             a["n"] += 1
             a["last"] = max(a["last"], e["t"])
-    probe = {str(s["id"]): p for s in strategies if (p := engine.probe_for(s["id"], chart and chart["symbol"], chart and chart["tf"]))}
+    probe = {str(s["id"]): p for s in strategies if (p := engine.probe_for(s["id"], page_sym or (chart and chart["symbol"]), page_tf or (chart and chart["tf"])))}
     return {"now": now, "strategies": sorted(strategies, key=lambda s: s["name"].lower()), "chart": chart, "guard": guard, "advice": advice, "activity": activity, "probe": probe}
 
 

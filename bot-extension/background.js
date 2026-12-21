@@ -45,13 +45,14 @@ async function report(m) {
 
 /** Everything the bot needs besides the signals, from ONE route its access token may call (a token reaches no other private page): the strategies made available to the bot for this
  *  user, the timeframe of the chart open on their Quotex tab, the Trading guard's state and the stake Money management advises. */
-async function setup(account, c) {
+async function setup(account, c, page) {
   const tz = -new Date().getTimezoneOffset();
-  return api('/api/bot/setup?account=' + (account === 'live' ? 'live' : 'demo') + '&tz=' + tz, c);
+  const on = page && /^[A-Za-z0-9_]{3,24}$/.test(page.symbol || '') && Number.isFinite(+page.tf) && +page.tf > 0 ? '&symbol=' + page.symbol + '&tf=' + Math.round(+page.tf) : '';      // the pair and timeframe the panel reads off the page
+  return api('/api/bot/setup?account=' + (account === 'live' ? 'live' : 'demo') + '&tz=' + tz + on, c);
 }
 async function strategies(m) {
   try {
-    const j = await setup(m && m.account, await conn());
+    const j = await setup(m && m.account, await conn(), m);
     return { ok: true, now: j.now, activity: j.activity || {}, probe: j.probe || {}, chart: j.chart && j.chart.tf ? { tf: j.chart.tf, symbol: j.chart.symbol, age: j.chart.age } : null, list: (j.strategies || []).map((s) => ({ id: String(s.id), name: String(s.name || s.id).slice(0, 80), status: String(s.status || ''), own: !!s.own })) };
   } catch (e) { return { ok: false, list: [], err: String((e && e.message) || e) }; }
 }
@@ -77,7 +78,7 @@ async function poll(m) {
     if (out.events.length) {
       const ctx = { guard: null, advice: null, chart: null };
       try {
-        const j = await setup(m.account, c);
+        const j = await setup(m.account, c, m);
         if (m.wantGuard && j.guard) ctx.guard = { state: j.guard.state, headline: j.guard.headline };
         if (m.wantAdvice && j.advice) ctx.advice = { stake: j.advice.stake, status: j.advice.status, headline: j.advice.headline };
         if (j.chart && j.chart.tf) ctx.chart = { tf: j.chart.tf, symbol: j.chart.symbol, age: j.chart.age };

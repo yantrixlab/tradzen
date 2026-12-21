@@ -45,7 +45,7 @@
   async function loadStrategies(force) {
     if (!force && Date.now() - S.knownAt < 30000) return;
     S.knownAt = Date.now();
-    const r = await send({ t: 'strategies', account: S.cfg.account });
+    const r = await send({ t: 'strategies', account: S.cfg.account, symbol: pageSymbol(), tf: chartNow() });
     if (!r) return;
     if (r.ok) { S.known = {}; for (const x of r.list) S.known[x.id] = { name: x.name, status: x.status }; saveKnown(); S.settingsDirty = true; S.listErr = ''; }
     else S.listErr = r.err || 'no answer';
@@ -82,6 +82,14 @@
       const c = z.candle || {}, zone = (name, o) => (o ? `${name} zone ${num(o.lo)} to ${num(o.hi)}, visit ${num(o.tests)}, touched ${num(o.since)} candle(s) ago` : `${name} zone: none touched in the last 3 candles`);
       h += `<div class="mut">Candle: open ${num(c.open)}, high ${num(c.high)}, low ${num(c.low)}, close ${num(c.close)}</div><div class="mut">${zone('Demand', z.dz)}; ${zone('Supply', z.sz)}</div>`
         + `<div class="mut">Room to the next supply zone above: ${typeof z.room_up !== 'number' || z.room_up >= 99 ? 'none known' : z.room_up.toFixed(1) + ' ATR'}; to the next demand zone below: ${typeof z.room_dn !== 'number' || z.room_dn >= 99 ? 'none known' : z.room_dn.toFixed(1) + ' ATR'}</div>`;
+    }
+    const g = p.eng;
+    if (g) {
+      const zn = (name, o) => (o ? `${name} zone ${num(o.lo)} to ${num(o.hi)} - ${o.valid ? 'valid (its push broke the last swing)' : '<b class="tone-ask">not valid (its push made no new high / low)</b>'}, visit ${o.visit}, candle ${o.nth} of the visit` : `no ${name.toLowerCase()} zone touched`);
+      const c = g.candle || {}, b = g.before;
+      h += `<div class="mut">Price structure: ${g.bias === 1 ? '<b class="up">up-trend (higher highs and higher lows)</b>' : g.bias === -1 ? '<b class="dn">down-trend (lower highs and lower lows)</b>' : 'no clear trend'}</div>`
+        + (b ? `<div class="mut">The candle before (the signal candle if this one confirms): open ${num(b.open)}, high ${num(b.high)}, low ${num(b.low)}, close ${num(b.close)} - ${zn('Demand', g.prev && g.prev.dz)}; ${zn('Supply', g.prev && g.prev.sz)}</div>` : '')
+        + `<div class="mut">This candle: open ${num(c.open)}, high ${num(c.high)}, low ${num(c.low)}, close ${num(c.close)} - ${zn('Demand', g.now && g.now.dz)}; ${zn('Supply', g.now && g.now.sz)}</div>`;
     }
     return h;
   };
@@ -318,7 +326,7 @@
 
   // ------------------------------------------------------------------ the loop
   async function poll() {
-    const r = await send({ t: 'poll', enabled: S.cfg.enabled, account: S.cfg.account, wantAdvice: acct().stakeKind === 'advice', wantGuard: acct().followGuard, after: S.lastSeq, hold: true });
+    const r = await send({ t: 'poll', enabled: S.cfg.enabled, account: S.cfg.account, wantAdvice: acct().stakeKind === 'advice', wantGuard: acct().followGuard, after: S.lastSeq, hold: true, symbol: pageSymbol(), tf: chartNow() });
     if (!r) return;
     S.conn = { ok: r.ok, err: r.err || '' };
     if (typeof r.skew === 'number') S.skew = r.skew;
@@ -530,6 +538,8 @@
   /** a time that keeps counting without redrawing the panel: painted every second by paintLive() */
   const agoSpan = (t) => `<span data-ago="${+t || 0}"></span>`;
   /** what the chart is on: read from the page (exact and live), else what the server saw the Sniffer report; null when neither is known */
+  /** The pair on the page as the server names it ("NZD/JPY (OTC)" is NZDJPY_otc). */
+  const pageSymbol = () => { const p = snapshot(false).pair; return p ? String(p).replace(/\s*\(OTC\)\s*/i, '').replace(/[^A-Za-z0-9]/g, '') + (/\(OTC\)/i.test(p) ? '_otc' : '') : null; };
   const chartNow = () => { const p = snapshot(false).tf; if (p) return p; const c = S.ctx.chart; return c && c.tf ? c.tf : null; };
   const candleTf = () => { const t = chartNow(); return t >= 5 && t <= 86400 ? t : 60; };           // the candle really on the chart (15 s, 1 min, ...); 1 min until the chart is known
   const mmss = (s) => { s = Math.max(0, Math.ceil(s)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
@@ -742,7 +752,7 @@
     const scanning = stateOf()[1] === 'scan'; w.classList.toggle('scanning', scanning);
     { const pr = snapshot(false).pair || null, tfk = chartNow() || 0;
       if (lastPair !== null && pr !== lastPair) { S.ringShown = 0; S.pairFresh = true; S.pairPop = true; setTimeout(() => { S.pairFresh = false; }, 700); }
-      if ((lastPair !== null && pr !== lastPair) || (lastTf !== null && tfk !== lastTf)) playBeam();       // a new pair or a new chart: one sweep, twice, over the chart
+      if ((lastPair !== null && pr !== lastPair) || (lastTf !== null && tfk !== lastTf)) { playBeam(); loadStrategies(true); }       // a new pair or a new chart: one sweep, twice, over the chart
       lastPair = pr; lastTf = tfk; }
     chip.className = 'chip ' + (live ? 'livec' : 'demo'); chip.textContent = live ? 'REAL' : 'DEMO';
     root.getElementById('dot').className = 'dot ' + (S.killed ? 'bad' : S.cfg.enabled ? (live ? 'live' : 'run') : 'idle');

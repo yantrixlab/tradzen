@@ -90,6 +90,36 @@ def _trend_zone_rejection() -> dict:
             "gates": {"min_candles": 60, "min_agree": 3}, "filters": [], "expiry_candles": 1}
 
 
+def _zone_pullback_confirm() -> dict:
+    """Trade a pullback into a zone WITH the market structure, one candle after the confirmation. ALL THREE must agree on the candle that just closed (min_agree 3): that
+    candle is the CONFIRMATION candle, and the bot trades the NEXT candle.
+      1. TREND    the price structure (structure.py): an up-trend = higher highs and higher lows, a down-trend = lower highs and lower lows. A CALL needs an up-trend and uses demand
+                  zones only, a PUT needs a down-trend and uses supply zones only. The trend flips by itself the moment the last higher low (lower high) breaks.
+      2. ZONE     the candle BEFORE this one was the SIGNAL candle: the first red candle (green for a PUT) that CLOSED INSIDE a valid zone, on the zone's first visit.
+                  - zone: a red candle that a green candle (or a run of up to 3) engulfed, marked from its high to its low (a green candle engulfed by red = supply). See engulf.py.
+                  - valid: the push that engulfed it broke the last swing high - it closed above the highest high of the 10 candles before the engulfed one, on the engulfing
+                    candle or within 3 candles after it (below the lowest low for supply). A push that made no new high is not a zone.
+                  - first visit only: a zone price has already come back to once is spent (engulf.py `visits`). A zone dies when a candle closes 0.3 ATR beyond its far edge
+                    or 80 candles after it formed.
+      3. CONFIRM  this candle is green (red for a PUT) OR a hammer (a shooting star for a PUT), and did not close below the zone (above it for supply).
+    Sizes are in ATR, so it fits any pair and timeframe. None of this is presumed profitable: it ships in paper mode to be measured like the others."""
+    ind = [{"id": "ms", "type": "structure", "swing": 3, "max_age": 120},
+           {"id": "eg", "type": "engulf", "swing": 3, "trend_age": 120, "max_age": 80, "min_body": 0.5, "max_run": 3, "visits": 1, "brk_atr": 0.3, "brk_n": 10, "leg_n": 3}]
+    call_zone = ("eg.dz_visit[1] == 1 and eg.dz_valid[1] == 1 and (eg.dz_nth[1] == 1 or (eg.dz_nth[1] == 2 and close[2] > eg.dz_hi[1])) "
+                 "and red[1] and close[1] >= eg.dz_lo[1] and close[1] <= eg.dz_hi[1]")
+    put_zone = ("eg.sz_visit[1] == 1 and eg.sz_valid[1] == 1 and (eg.sz_nth[1] == 1 or (eg.sz_nth[1] == 2 and close[2] < eg.sz_lo[1])) "
+                "and green[1] and close[1] >= eg.sz_lo[1] and close[1] <= eg.sz_hi[1]")
+    return {"engine": "spec/1", "kind": "factors", "timeframes": ALL_TFS, "indicators": ind,
+            "factors": [
+                {"id": "trend", "name": "The price structure runs the trade's way (higher highs and lows for a CALL, lower for a PUT)", "weight": 34, "kind": "expr",
+                 "call": "ms.bias == 1", "put": "ms.bias == -1"},
+                {"id": "zone", "name": "The candle before was the signal candle: the first one to close inside a valid, fresh zone", "weight": 33, "kind": "expr",
+                 "call": call_zone, "put": put_zone},
+                {"id": "confirm", "name": "This candle confirms: the trend's colour or a hammer / shooting star, still holding the zone", "weight": 33, "kind": "expr",
+                 "call": "(green or hammer) and close >= eg.dz_lo[1]", "put": "(red or star) and close <= eg.sz_hi[1]"}],
+            "gates": {"min_candles": 60, "min_agree": 3}, "filters": [], "expiry_candles": 1}
+
+
 BUILTINS: list[dict] = [
     {"key": DEFAULT_KEY, "name": "Confluence 5-Factor", "status": "live", "tags": ["confluence", "reversal"],
      "description": "Bollinger bounce (30), RSI divergence (25), Stochastic cross (20), CCI reversal (15) and candlestick pattern (10) vote; "
@@ -203,6 +233,13 @@ BUILTINS: list[dict] = [
                     "touches a zone on its first visit, goes into it and closes back out in the trend's direction (green above the demand zone, red below the supply zone); the bot trades the "
                     "next candle. A zone that was already visited once is not traded again. Ships in paper mode to be measured, not assumed to work."
      ,"spec": _trend_zone_rejection()},
+
+    {"key": "zone-pullback-confirm", "name": "Zone Pullback + Confirmation (Demand/Supply)", "status": "paper", "tags": ["trend", "price action", "support resistance"],
+     "description": "Trade the pullback into a zone with the price structure. A demand zone is a red candle that a green push engulfed (a supply zone: a green candle engulfed by red); the push "
+                    "must have broken the last swing high (low). In an up-trend (higher highs and lows) only demand zones count, in a down-trend only supply zones. The signal candle is the first "
+                    "red (green) candle to close inside the zone on its first visit; the NEXT candle must confirm - green (red) or a hammer (shooting star) - and the bot trades the candle after that. "
+                    "A zone dies when a candle closes through it, after one visit, or 80 candles after it formed. Ships in paper mode to be measured, not assumed to work.",
+     "spec": _zone_pullback_confirm()},
 
     {"key": "macd-sma8", "name": "MACD Cross + SMA 8", "status": "paper", "tags": ["trend", "momentum"],
      "description": "MACD(12, 26, 9) with the 8-candle simple moving average as the trend filter. CALL: the MACD line (green) crosses above its signal line (red) and the candle that just closed "

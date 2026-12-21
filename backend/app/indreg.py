@@ -119,7 +119,7 @@ REGISTRY = {
     # weak high / weak low left by a shooting star / hammer and what price does on its way back to it - see weaklevels.py
     "weak": (weaklevels_mod.compute, weaklevels_mod.DEFAULTS, weaklevels_mod.FIELDS),
     # engulfing-candle supply/demand zones, used once, in the direction of the structure - see engulf.py
-    "engulf": (engulf_mod.compute, {"swing": 3, "trend_age": 120, "max_age": 120, "min_body": 0.5, "max_run": 3, "visits": 1, "brk_atr": 0.3, "atr_n": 14}, engulf_mod.FIELDS),
+    "engulf": (engulf_mod.compute, {"swing": 3, "trend_age": 120, "max_age": 120, "min_body": 0.5, "max_run": 3, "visits": 1, "brk_atr": 0.3, "atr_n": 14, "brk_n": 10, "leg_n": 3}, engulf_mod.FIELDS),
 }
 
 

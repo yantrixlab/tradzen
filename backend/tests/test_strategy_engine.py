@@ -180,7 +180,7 @@ def test_builtins_produce_signals_somewhere():
                 if evaluator.evaluate(spec, rows[:cut]).direction != "SKIP":
                     n += 1
         fired[b["key"]] = n
-    rare = {"cover-reversal", "supertrend-sr", "trend-zone-rejection"}                                      # a three-candle pattern: random walks almost never draw it; tests/test_cover_reversal.py and tests/test_supertrend_sr.py prove they fire on their shapes (a tracked support/resistance bounce is just as rare on a random walk)
+    rare = {"cover-reversal", "supertrend-sr", "trend-zone-rejection", "zone-pullback-confirm"}                                      # a three-candle pattern: random walks almost never draw it; tests/test_cover_reversal.py and tests/test_supertrend_sr.py prove they fire on their shapes (a tracked support/resistance bounce is just as rare on a random walk)
     silent = [k for k, v in fired.items() if v == 0 and k not in rare]
     assert len(silent) <= 2, f"strategies that never fire on random data: {silent}"
 

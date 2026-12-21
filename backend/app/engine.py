@@ -86,6 +86,7 @@ class Engine:
         self.notify_log: list[dict] = []
         self.bot_log: list[dict] = []                   # every signal of the strategies made available to the Tradzen Bot (see _bot_feed)
         self.bot_seq = 0
+        self.bot_wanted: dict[tuple, float] = {}        # (symbol, timeframe) -> when a bot last said it has that pair and chart open: fast candles are judged for it for a while
         self.bot_probe_pairs: dict[tuple, dict] = {}    # (strategy id, symbol, timeframe) -> that pair's last answer: the panel shows the one for the chart the user has open
         self.bot_probe: dict[int, dict] = {}            # strategy id -> what its last evaluation said (for the bot panel: 'looked at N candles, last: <reason>')
         self._atr: dict[int, float] = {}          # signal id -> ATR at signal time (for outcome margins)
@@ -703,6 +704,8 @@ class Engine:
             self._queue_candle(sym, tf, row, "history")
         if closed and tf not in FAST_TFS:                  # (a fast chart's history does not make the 1 minute candles: those are built from ticks and their own history)
             self._derive_higher(sym, tf, closed[0]["t"], closed[-1]["t"], ref)
+        if closed and self._fast_wanted(sym, tf):          # the chart was just opened (or changed): tell the bot's panel what its strategy makes of the whole history now
+            self.probe_now(sym, tf)
         for r in forming:                                  # continue the forming candle with live ticks
             cur = self.open.get((sym, tf))
             seen = r.get("last") or float(r["t"])
@@ -749,7 +752,7 @@ class Engine:
 
     def _fast_wanted(self, sym: str, tf: int) -> bool:
         """A 15 s / 30 s candle is judged only while a user has that pair open on a chart of that timeframe (they are many and cheap to build, costly to judge for every pair)."""
-        return any(v.get("symbol") == sym and v.get("shown") == tf for v in self.user_sel.values())
+        return any(v.get("symbol") == sym and v.get("shown") == tf for v in self.user_sel.values()) or time.time() - self.bot_wanted.get((sym, tf), 0.0) < 120
 
     def _run_strategies(self, sym: str, tf: int, row: dict) -> None:
         """Evaluate every active strategy on the candle that just closed, record the signals, then raise grouped alerts."""
@@ -799,6 +802,27 @@ class Engine:
         if not syn:
             self._heads_up(defs, results, sym, tf, row, rows)
 
+    def probe_now(self, sym: str, tf: int) -> None:
+        """Answer the bot's strategies for the newest closed candle of this pair and timeframe straight away, from the candles the server already holds (the history the chart brought
+        when it was opened, plus the ticks since), so Diagnostics shows what the strategy sees at chart open instead of after the next candle closes. Records no signal and sends nothing:
+        a pair the live evaluation has already answered is left alone. Never raises."""
+        try:
+            defs = [d for d in self.strategies.values() if (self.strategy_meta.get(d["id"]) or {}).get("bot") and d["spec"]["kind"] != "meta" and d["key"] != momentum_ai.AI_KEY
+                    and self._in_scope(d["spec"], sym) and (d["id"], sym, tf) not in self.bot_probe_pairs]
+            if not defs:
+                return
+            rows, syn = self._series(sym, tf).bridged_tail(tf)
+            if len(rows) < 2:
+                return
+            window, cache = rows[-400:], {}
+            ctx = {"payout": self.instruments.get(sym, {}).get("payout")}
+            for d in defs:
+                res = self._gap_guard(evaluator.evaluate(d["spec"], evaluator.tail_for(d["spec"], rows, window), cache, ctx), syn)
+                self.bot_probe_pairs[(d["id"], sym, tf)] = {"n": self.eval_counts.get(d["id"], 0), "reason": str(res.reason)[:140], "dir": res.direction, "sym": sym, "tf": tf,
+                                                            "t": time.time(), "candle": rows[-1]["t"], "candles": len(rows), "at_open": True, **self._probe_detail(d, res, rows, window, cache)}
+        except Exception as e:                              # noqa: BLE001 - a diagnostics aid must never break the data feed
+            self._log("probe-error", f"{sym} tf={tf}: {e}")
+
     def probe_for(self, sid: int, sym: str | None, tf: int | None) -> dict | None:
         """The strategy's last answer for the pair and timeframe the user has open (marked mine), else the latest answer for any pair (marked not). Old entries are dropped."""
         cut = time.time() - 3600
@@ -829,6 +853,29 @@ class Engine:
                                 **{p: ({"lo": at(p + "_lo"), "hi": at(p + "_hi"), "tests": at(p + "_tests"), "since": at(p + "_since")} if at(p + "_lo") is not None else None) for p in ("dz", "sz")},
                                 "room_up": at("room_up"), "room_dn": at("room_dn")}
         except Exception:                                  # a diagnostic must never get in the way of the strategies
+            pass
+        try:                                               # a strategy built on the engulfing-candle zones (engulf.py) and the price structure (structure.py)
+            spec = d["spec"]
+            ei = next((it for it in spec.get("indicators", []) if it.get("type") == "engulf"), None)
+            if ei is not None and len(rows) >= 20:
+                df = evaluator.build_df(evaluator.tail_for(spec, rows, window))
+                e = indreg.compute(cache, df, "engulf", {k: v for k, v in ei.items() if k not in ("id", "type")})
+                si = next((it for it in spec.get("indicators", []) if it.get("type") == "structure"), None)
+                bias = None
+                if si is not None:
+                    b = float(indreg.compute(cache, df, "structure", {k: v for k, v in si.items() if k not in ("id", "type")}).bias.iloc[-1])
+                    bias = None if b != b else int(b)
+
+                def zone(p: str, k: int):
+                    lo = float(getattr(e, p + "_lo").iloc[k])
+                    if lo != lo:
+                        return None
+                    g = lambda f: round(float(getattr(e, p + f).iloc[k]), 6)          # noqa: E731
+                    return {"lo": round(lo, 6), "hi": g("_hi"), "visit": int(g("_visit")), "nth": int(g("_nth")), "valid": bool(g("_valid"))}
+                ohlc = lambda k: {c: round(float(df.iloc[k][c]), 6) for c in ("open", "high", "low", "close")}          # noqa: E731
+                out["eng"] = {"bias": bias, "candle": ohlc(-1), "before": ohlc(-2) if len(df) > 1 else None,
+                              "now": {"dz": zone("dz", -1), "sz": zone("sz", -1)}, "prev": {"dz": zone("dz", -2), "sz": zone("sz", -2)}}
+        except Exception:                                  # (same: never in the way)
             pass
         return out
 

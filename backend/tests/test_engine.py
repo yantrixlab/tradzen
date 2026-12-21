@@ -223,6 +223,11 @@ def test_fast_candles_are_built_and_judged_for_the_bot_only_on_the_chart_the_use
     eng.user_sel.clear(); base += 900
     run(15, open_pair=False)
     assert not [e for e in eng.bot_log if e["tf"] in FAST_TFS], "nobody has the pair open: nothing is judged"
+    import time as _t
+    eng.bot_wanted[(sym, 15)] = _t.time()                            # a bot says it has this pair open on a 15 s chart (it reads that off the page itself)
+    base += 900
+    run(15, open_pair=False)
+    assert {e["tf"] for e in eng.bot_log if e["tf"] in FAST_TFS} == {15}, "the pair the bot reports is judged even when the server was not told which chart is open"
     eng.close()
 
 
@@ -234,6 +239,28 @@ def test_a_fast_charts_history_is_seeded_so_the_warm_up_is_instant(tmp_path):
     eng.seed_history(sym, rows)
     assert len(eng.series[(sym, 15)].rows) == 200, "the chart's own history fills the 15 s series at once"
     assert (sym, 60) not in eng.series or not eng.series[(sym, 60)].rows, "and does not invent 1 minute candles"
+    eng.close()
+
+
+def test_opening_a_chart_gives_the_bots_strategy_an_answer_at_once_without_a_signal(tmp_path):
+    """The chart's whole history arrives when it is opened: the strategy must answer for it then (Diagnostics), not only after the next candle closes - and must not trade it."""
+    eng = Engine(tmp_path / "open.db")
+    d = next(x for x in eng.strategies.values() if x["spec"]["kind"] != "meta")
+    eng.strategy_meta[d["id"]]["bot"] = True
+    sym, t0 = "EURUSD_otc", 1_700_000_100 // 900 * 900
+    rows = [{"t": t0 + i * 15, "o": 1.0 + (i % 5) * 0.001, "h": 1.01 + (i % 5) * 0.001, "l": 0.99 + (i % 5) * 0.001, "c": 1.0 + ((i + 1) % 5) * 0.001, "n": 5, "last": None} for i in range(200)]
+    eng.on_tick(sym, t0 + 200 * 15 + 1, 1.0)
+    eng.seed_history(sym, rows)
+    assert (d["id"], sym, 15) not in eng.bot_probe_pairs, "nobody has this chart open yet: nothing is judged"
+    eng.user_sel[1] = {"symbol": sym, "period": 60, "shown": 15, "at": t0}
+    eng.seed_history(sym, rows)                                       # the user opens the chart: its history arrives
+    p = eng.bot_probe_pairs[(d["id"], sym, 15)]
+    assert p["at_open"] and p["candles"] >= 200 and p["tf"] == 15 and "reason" in p
+    assert not eng.bot_log, "an answer for Diagnostics is not a signal: nothing reaches the bot"
+    eng.bot_probe_pairs.clear()
+    eng.user_sel.clear()
+    eng.probe_now(sym, 15)                                             # the bot reporting its own chart does the same from the candles the server already holds
+    assert (d["id"], sym, 15) in eng.bot_probe_pairs
     eng.close()
 
 
