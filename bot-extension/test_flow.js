@@ -235,7 +235,7 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     assert(/the chart feed sent 2 history items.*none of them for this pair/.test(txt()), txt().slice(-700)); t.bot.S.histSeen = null; 
     // the bot's own price feed line (it works without the Sniffer)
     const feedLine = (f) => { t.bot.S.feed = f; t.bot.render(true); return (txt().match(/Own price feed:[^]*?(?=Signal feed:)/) || [''])[0]; };
-    assert(/standing by - the Tradzen Sniffer is on this page/.test(feedLine({ on: true, mode: 'sniffer', requests: 3 })));
+    assert(/the Tradzen Sniffer is on this page too/.test(feedLine({ on: true, mode: 'own', ok: true, requests: 3, live: 'on', hold: [], contrib: 'on', rows: 5, rowsNew: 5, queued: 0, sniffer: true })));
     assert(/switched off/.test(feedLine({ on: false, mode: 'off' })));
     assert(/did not answer \(HTTP 401/.test(feedLine({ on: true, mode: 'own', ok: false, err: 'HTTP 401', requests: 2 })));
     assert(/nothing sent yet/.test(feedLine({ on: true, mode: 'own', ok: null, requests: 0 })));

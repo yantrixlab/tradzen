@@ -3,7 +3,8 @@
 //   - live prices: the SERVER decides which pairs it wants (one account holds each pair - a lease); this browser says which pairs it sees ("presence") and sends only those ticks;
 //   - chart history: offered to the shared candle store, which only ever ADDS candles it does not have, and which the admin can pause for an account;
 //   - the Quotex account number never leaves the browser: only a SHA-256 of it, so the server can tell the tab is on the Quotex account linked to your Tradzen account.
-// When the Tradzen Sniffer is on the same page it already does all this: the bot then stays quiet (two senders would only send everything twice).
+// The Tradzen Sniffer may be on the same page too. The bot does NOT stand down for it: a Sniffer that is muted, signed in as someone else or paused would leave the bot blind, and
+// what both send is harmless - the server applies a tick once (the second is "late"), and a candle it already has is only counted as known.
 // Loaded by background.js (importScripts). Needs: chrome.storage, chrome.tabs, fetch, crypto.subtle.
 const FEED_ACCT_SALT = 'tradzen-qx-v1:';                 // the same salt as the Sniffer: both turn the account number into the same hash
 const FEED_SEEN_MS = 15000, FEED_PRESENCE_MS = 5000, FEED_SEND_MS = 20000, FEED_TICKS_MAX = 600, FEED_TICK_EVERY = 1000;
@@ -59,7 +60,7 @@ function feedSave() {
 function feedStatus() {
   const q = [...feedHist.values()].reduce((a, x) => a + x.length, 0);
   return {
-    on: feedSt.on, mode: !feedSt.on ? 'off' : (Date.now() - feedSt.sniffer < 20000 ? 'sniffer' : feedSt.feeder === true ? 'feeder' : 'own'),
+    on: feedSt.on, mode: !feedSt.on ? 'off' : feedSt.feeder === true ? 'feeder' : 'own', sniffer: Date.now() - feedSt.sniffer < 20000,
     ok: feedSt.lastOk, err: feedSt.lastErr, at: feedSt.lastAt, requests: feedSt.requests, link: feedSt.qx ? feedSt.qx.state : null, linkHint: feedSt.qx ? feedSt.qx.hint : null,
     contrib: feedSt.contrib, live: feedSt.live, hold: feedSt.liveHold, queued: q, ticks: feedSt.ticksSent, rows: feedSt.rowsSent, rowsNew: feedSt.rowsNew, items: feedSt.histItems,
     seen: [...feedSeen].filter(([, t]) => Date.now() - t < FEED_SEEN_MS).map(([s]) => s).slice(0, 12),
@@ -71,7 +72,7 @@ function feedStatus() {
 async function feedIn(items, tabId, sniffer) {
   await feedLoad();
   if (sniffer) feedSt.sniffer = Date.now();
-  if (!feedSt.on || (sniffer && feedSt.feeder !== true) || !Array.isArray(items)) return;           // off, or the Sniffer does this page
+  if (!feedSt.on || !Array.isArray(items)) return;
   const now = Date.now();
   let urgent = false;
   for (const i of items) {

@@ -38,11 +38,12 @@ const answerOn = (extra = {}) => (n, body) => ({
 const sha = (u) => crypto.createHash('sha256').update('tradzen-qx-v1:' + u).digest('hex');
 
 (async () => {
-  // 1. the Sniffer is on the page: the bot stays quiet
+  // 1. the Sniffer is on the page too: the bot does not stand down (a muted Sniffer would leave it blind) and says so
   let b = boot(answerOn());
-  await b.in([tk('EURUSD_otc'), hist('EURUSD_otc')], 7, true);
-  assert.strictEqual(b.sent.length, 0, 'nothing is sent while the Sniffer feeds the server');
-  assert.strictEqual(b.run('feedStatus().mode'), 'sniffer');
+  await b.in([{ k: 'a', u: '555111' }, tk('EURUSD_otc'), hist('EURUSD_otc')], 7, true);
+  assert(b.sent.length >= 1 && b.sent.some((q) => q.body.items.some((i) => i.k === 'h')), 'it still sends');
+  assert.strictEqual(b.run('feedStatus().mode'), 'own');
+  assert.strictEqual(b.run('feedStatus().sniffer'), true);
 
   // 2. switched off in the settings
   b = boot(answerOn(), { ownFeed: false });

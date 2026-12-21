@@ -83,14 +83,14 @@
     const f = S.feed;
     if (!f) return '<span class="mut">Own price feed: not known yet</span>';
     if (!f.on) return '<b class="tone-ask">Own price feed: switched off (Settings: Chart data) - prices come only from a Sniffer or the server</b>';
-    if (f.mode === 'sniffer') return 'Own price feed: standing by - the Tradzen Sniffer is on this page and feeds the server';
     if (f.mode === 'feeder') return 'Own price feed: this token is the admin price feed; the server takes everything from it';
     if (f.ok === false) return `<b class="tone-bad">Own price feed: the server did not answer (${esc(f.err || '?')})</b>`;
     if (!f.requests) return '<b class="tone-ask">Own price feed: nothing sent yet - waiting for prices from the chart (press F5 on this tab if it stays so)</b>';
     const why = { wait: 'waits for the Quotex account on this tab to be the linked one', paused: 'paused for your account', busy: 'the server is busy', off: 'off on the server' };
     const st = (n, v) => (v === 'on' || v == null ? '' : ` - ${n} ${why[v] || v}`);
     const link = f.link && f.link !== 'ok' && f.link !== 'bound' ? ` - Quotex account: ${esc(f.link)}` : '';
-    return `Own price feed: sending ${f.live === 'on' ? (f.hold && f.hold.length ? 'live prices of ' + f.hold.map(esc).join(', ') : 'presence (the server holds the pair through another account)') : 'nothing live'}; candles: ${f.rows} sent, ${f.rowsNew} new${f.queued ? ', ' + f.queued + ' waiting' : ''}${st('prices', f.live)}${st('candles', f.contrib)}${link}`;
+    const both = f.sniffer ? ' (the Tradzen Sniffer is on this page too; what both send twice is ignored by the server)' : '';
+    return `Own price feed: sending ${f.live === 'on' ? (f.hold && f.hold.length ? 'live prices of ' + f.hold.map(esc).join(', ') : 'presence (the server holds the pair through another account)') : 'nothing live'}; candles: ${f.rows} sent, ${f.rowsNew} new${f.queued ? ', ' + f.queued + ' waiting' : ''}${st('prices', f.live)}${st('candles', f.contrib)}${link}${both}`;
   };
   const probeText = (k) => {
     const p = S.probe[k];
