@@ -1,0 +1,201 @@
+/* Tradzen Bot - the zone preview that lies over the Quotex chart.
+ *
+ * It is our OWN chart of the same pair and timeframe, drawn over Quotex's one: candles from the Tradzen server with the demand / supply zones, the signal candles (yellow
+ * boxes), the swing zigzag and the structure breaks of "Structure Shift Zones". It is not painted onto Quotex's candles: their scale and scroll position cannot be read, so
+ * lines drawn there would sit at the wrong price. It only reads; it never touches the Buy / Sell buttons, and the pair tabs above the chart stay free.
+ *
+ * window.TZB_PREVIEW = { chartRect, draw, create }
+ */
+(() => {
+  'use strict';
+  const EVERY = 1000;              // ms between refreshes; a new pair or timeframe refreshes at once
+  const TOP_CLEAR = 142;           // px from the top of the window left free for Quotex's header and pair tabs
+  const COL = { bg: '#0f1424', grid: 'rgba(255,255,255,.06)', text: '#8a94a8', up: '#22c55e', dn: '#ef4444', demand: '#22ff55', supply: '#ff1f8f', label: '#ffe600', mark: '#ffe600', line: '#ffffff', price: '#3b9dff' };
+
+  /** Where Quotex's chart is: the page's biggest canvas, running on to the right as far as the trade panel, below the pair tabs. */
+  function chartRect(doc, win) {
+    const W = win.innerWidth || 1280, H = win.innerHeight || 800;
+    let l = 96, t = TOP_CLEAR, r = W - 300, b = H - 40;
+    try {
+      let best = null;
+      for (const c of doc.querySelectorAll('canvas')) {
+        if (c.getAttribute('data-tzb')) continue;                       // our own
+        const q = c.getBoundingClientRect();
+        if (q.width > 300 && q.height > 200 && (!best || q.width * q.height > best.width * best.height)) best = q;
+      }
+      const box = [...doc.querySelectorAll('input')].find((x) => /^\d{1,2}:\d{2}(:\d{2})?$/.test(String(x.value || '').trim()) && x.getBoundingClientRect().width > 0);
+      const edge = box ? box.getBoundingClientRect().left - 110 : r;
+      if (best) { l = best.left; t = Math.max(best.top, TOP_CLEAR); b = best.bottom; r = Math.min(edge, W - 8); }
+    } catch (_) { /* the defaults above are used */ }
+    const x = Math.max(0, l), y = Math.max(0, t);
+    return { x, y, w: Math.max(320, Math.min(W, r) - x), h: Math.max(220, Math.min(H, b) - y) };
+  }
+
+  const decimals = (span) => Math.max(2, Math.min(6, 2 - Math.floor(Math.log10(span || 1))));
+
+  /** The zigzag as a trader draws it: high, low, high, low - of two highs in a row the higher one stays, of two lows the lower one. */
+  function zigzag(swings) {
+    const out = [];
+    for (const s of swings) {
+      const last = out[out.length - 1];
+      if (!last || last.kind !== s.kind) out.push(s);
+      else if (s.kind === 'high' ? s.price > last.price : s.price < last.price) out[out.length - 1] = s;
+    }
+    return out;
+  }
+
+  /** Draw one answer of /api/bot/chart. Returns what was drawn: { candles, zones, signals }. */
+  function draw(ctx, data, w, h) {
+    ctx.clearRect(0, 0, w, h);
+    ctx.fillStyle = COL.bg; ctx.fillRect(0, 0, w, h);
+    const all = (data && data.candles) || [];
+    const rows = data && data.forming && (!all.length || data.forming.t > all[all.length - 1].t) ? all.concat([data.forming]) : all;
+    const pad = { l: 8, r: 64, t: 30, b: 18 };
+    ctx.font = '11px Inter, "Segoe UI", system-ui, sans-serif'; ctx.textBaseline = 'middle';
+    if (rows.length < 2) {
+      ctx.fillStyle = COL.text; ctx.fillText('Waiting for candles of this pair from the server…', 16, h / 2);
+      return { candles: 0, zones: 0, signals: 0 };
+    }
+    const slot = Math.max(5, Math.min(18, (w - pad.l - pad.r) / Math.min(rows.length + 3, 110)));
+    const fit = Math.max(10, Math.floor((w - pad.l - pad.r) / slot) - 3);
+    const view = rows.slice(-fit), n = view.length;
+    let lo = Math.min(...view.map((c) => c.l)), hi = Math.max(...view.map((c) => c.h));
+    const room = (hi - lo) * 0.08 || Math.abs(hi) * 1e-4 || 1e-4; lo -= room; hi += room;
+    const X = (i) => pad.l + slot * (i + 0.5), Y = (p) => pad.t + (hi - p) / (hi - lo) * (h - pad.t - pad.b);
+    const clampY = (p) => Math.max(pad.t, Math.min(h - pad.b, Y(p)));
+    const at = new Map(view.map((c, i) => [c.t, i]));
+    const first = view[0].t;
+    const index = (t) => (at.has(t) ? at.get(t) : t < first ? 0 : n - 1);
+    const dp = decimals(hi - lo), right = w - pad.r;
+
+    ctx.lineWidth = 1; ctx.strokeStyle = COL.grid; ctx.fillStyle = COL.text;
+    for (let k = 0; k <= 5; k++) {
+      const p = lo + (hi - lo) * k / 5, y = Y(p);
+      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(right, y); ctx.stroke();
+      ctx.fillText(p.toFixed(dp), right + 6, y);
+    }
+
+    // zones first, candles over them
+    let zones = 0;
+    for (const z of data.zones || []) {
+      if ((z.t1 !== null && z.t1 < first) || z.lo > hi || z.hi < lo) continue;
+      const x0 = X(index(z.t0)) - slot / 2, x1 = z.t1 === null ? right : X(index(z.t1)) + slot / 2;
+      const y0 = clampY(z.hi), y1 = clampY(z.lo), col = z.kind === 'demand' ? COL.demand : COL.supply;
+      const open = z.t1 === null, traded = z.why === 'used';
+      ctx.globalAlpha = open ? 0.13 : traded ? 0.08 : 0.03; ctx.fillStyle = col; ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+      ctx.globalAlpha = open || traded ? 0.95 : 0.35; ctx.strokeStyle = col; ctx.lineWidth = 1.5;
+      ctx.setLineDash(open || traded ? [] : [3, 4]); ctx.strokeRect(x0, y0, x1 - x0, y1 - y0); ctx.setLineDash([]);
+      if ((open || traded) && x1 - x0 > 48 && y1 - y0 > 9) { ctx.fillStyle = COL.label; ctx.fillText(z.kind === 'demand' ? 'DEMAND' : 'SUPPLY', x0 + 6, (y0 + y1) / 2); }
+      ctx.globalAlpha = 1; zones++;
+    }
+
+    // where the structure shifted, and the zigzag of swings
+    ctx.strokeStyle = COL.line; ctx.lineWidth = 1; ctx.globalAlpha = 0.45; ctx.setLineDash([5, 4]);
+    for (const b of data.breaks || []) {
+      if (b.t < first) continue;
+      ctx.beginPath(); ctx.moveTo(X(index(b.from)), Y(b.price)); ctx.lineTo(X(index(b.t)), Y(b.price)); ctx.stroke();
+    }
+    ctx.setLineDash([]); ctx.globalAlpha = 0.7;
+    const zz = zigzag((data.swings || []).filter((s) => s.t >= first));
+    if (zz.length > 1) { ctx.beginPath(); zz.forEach((s, i) => (i ? ctx.lineTo(X(index(s.t)), Y(s.price)) : ctx.moveTo(X(index(s.t)), Y(s.price)))); ctx.stroke(); }
+    ctx.globalAlpha = 1;
+
+    const bw = Math.max(2, Math.floor(slot * 0.68));
+    view.forEach((c, i) => {
+      const col = c.c >= c.o ? COL.up : COL.dn, x = X(i);
+      ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(x, Y(c.h)); ctx.lineTo(x, Y(c.l)); ctx.stroke();
+      ctx.fillRect(x - bw / 2, Y(Math.max(c.o, c.c)), bw, Math.max(1, Y(Math.min(c.o, c.c)) - Y(Math.max(c.o, c.c))));
+    });
+
+    // the signal candles, boxed in yellow the way the trader marks them
+    let signals = 0;
+    for (const s of data.signals || []) {
+      if (!at.has(s.t)) continue;
+      const i = at.get(s.t), c = view[i], x = X(i) - slot / 2 - 2, y = Y(c.h) - 4, ht = Y(c.l) - Y(c.h) + 8, call = s.dir === 'CALL';
+      ctx.strokeStyle = COL.mark; ctx.lineWidth = 2; ctx.strokeRect(x, y, slot + 4, ht);
+      ctx.fillStyle = call ? COL.up : COL.dn; ctx.font = 'bold 11px Inter, "Segoe UI", system-ui, sans-serif';
+      ctx.fillText(call ? '▲ CALL' : '▼ PUT', x - 8, call ? y + ht + 10 : y - 9);
+      ctx.font = '11px Inter, "Segoe UI", system-ui, sans-serif'; signals++;
+    }
+
+    const last = view[n - 1].c, ly = Y(last);
+    ctx.strokeStyle = COL.price; ctx.setLineDash([4, 4]); ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(0, ly); ctx.lineTo(right, ly); ctx.stroke(); ctx.setLineDash([]);
+    ctx.fillStyle = COL.price; ctx.fillRect(right + 1, ly - 9, pad.r - 2, 18); ctx.fillStyle = '#fff'; ctx.fillText(last.toFixed(dp), right + 6, ly);
+    return { candles: n, zones, signals };
+  }
+
+  const tfText = (s) => (s >= 60 && s % 60 === 0 ? s / 60 + ' min' : s + ' s');
+
+  /** The overlay on a page. send(message) -> the background's answer. onClose() is called when the ✕ is pressed. */
+  function create(doc, win, send, onClose) {
+    let host = null, canvas = null, title = null, note = null, on = false, symbol = null, tf = null, data = null, why = '', busy = false, timer = 0, asked = '';
+
+    function mount() {
+      host = doc.createElement('div'); host.id = 'tzb-preview';
+      const root = host.attachShadow({ mode: 'open' });
+      root.innerHTML = '<style>:host{all:initial}.p{position:fixed;z-index:2147482000;overflow:hidden;border:1px solid rgba(139,123,255,.55);border-radius:10px;background:#0f1424;font:12px Inter,"Segoe UI",system-ui,sans-serif;color:#e8ebf2}'
+        + 'canvas{display:block;width:100%;height:100%}.bar{position:absolute;left:10px;right:8px;top:5px;display:flex;gap:10px;align-items:center;pointer-events:none;white-space:nowrap}'
+        + '.t{font-weight:600}.n{color:#f5b942;overflow:hidden;text-overflow:ellipsis}.x{margin-left:auto;pointer-events:auto;cursor:pointer;border:0;border-radius:6px;background:rgba(255,255,255,.1);color:#fff;padding:2px 9px;font:inherit}</style>'
+        + '<div class="p"><canvas data-tzb="1"></canvas><div class="bar"><span class="t"></span><span class="n"></span><button class="x" title="Close the preview">✕ Quotex chart</button></div></div>';
+      canvas = root.querySelector('canvas'); title = root.querySelector('.t'); note = root.querySelector('.n');
+      root.querySelector('.x').addEventListener('click', () => { set(false); if (onClose) onClose(); });
+      doc.documentElement.appendChild(host);
+    }
+
+    function paint() {
+      if (!on || !host) return;
+      const box = canvas.parentNode, r = chartRect(doc, win), ratio = win.devicePixelRatio || 1;
+      box.style.left = r.x + 'px'; box.style.top = r.y + 'px'; box.style.width = r.w + 'px'; box.style.height = r.h + 'px';
+      title.textContent = `${symbol ? symbol.replace(/_otc$/i, ' OTC') : 'pair unknown'} · ${tf ? tfText(tf) : 'timeframe unknown'} · Structure Shift Zones`;
+      note.textContent = why || (data && data.have < 60 ? `only ${data.have} candles known - zones need more history` : '');
+      const ctx = canvas.getContext && canvas.getContext('2d');
+      if (!ctx) return;
+      const cw = Math.round(r.w * ratio), ch = Math.round(r.h * ratio);
+      if (canvas.width !== cw || canvas.height !== ch) { canvas.width = cw; canvas.height = ch; }
+      ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+      draw(ctx, data, r.w, r.h);
+    }
+
+    async function refresh() {
+      if (!on || busy) return;
+      if (!symbol || !tf) { why = 'the pair or the chart timeframe cannot be read from the page yet'; data = null; paint(); return; }
+      const want = symbol + '|' + tf;
+      busy = true; asked = want;
+      try {
+        const res = await send({ t: 'chart', symbol, tf });
+        if (!on || want !== symbol + '|' + tf) return;                  // the pair changed while the answer was on its way
+        if (!res) why = 'the extension did not answer - reload this tab';
+        else if (!res.ok) why = res.why || res.err || 'no answer from the server';
+        else { data = res; why = ''; }
+        paint();
+      } finally { busy = false; if (on && asked !== symbol + '|' + tf) refresh(); }
+    }
+
+    /** What is on the Quotex page now; a change is fetched at once, not at the next second. */
+    function update(sym, t) {
+      if (sym === symbol && t === tf) return;
+      symbol = sym; tf = t; data = null; why = '';
+      if (on) { paint(); refresh(); }
+    }
+
+    function set(value) {
+      const next = !!value;
+      if (next === on) return;
+      on = next;
+      if (on) {
+        mount(); paint(); refresh();
+        timer = win.setInterval(() => { if (!doc.hidden) refresh(); }, EVERY);
+      } else {
+        win.clearInterval(timer); timer = 0; data = null; why = '';
+        if (host) host.remove(); host = null;
+      }
+    }
+
+    return { set, update, isOn: () => on, refresh };
+  }
+
+  const api = { chartRect, draw, create, zigzag };
+  if (typeof window !== 'undefined') window.TZB_PREVIEW = api;
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+})();

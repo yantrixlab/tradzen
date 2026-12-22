@@ -1,0 +1,54 @@
+// Tests for preview.js: what it draws for an answer of /api/bot/chart (a recording canvas), and where it puts itself.   node test_preview.js
+const assert = require('assert');
+const P = require('./preview.js');
+
+function recorder() {
+  const calls = [];
+  const ctx = new Proxy({}, {
+    get: (t, k) => (k in t ? t[k] : (...a) => { calls.push([k, a, { fill: t.fillStyle, stroke: t.strokeStyle }]); }),
+    set: (t, k, v) => { t[k] = v; return true; },
+  });
+  return { ctx, calls, texts: () => calls.filter((c) => c[0] === 'fillText').map((c) => c[1][0]) };
+}
+
+const candle = (i, o, c) => ({ t: 1000 + 15 * i, o, h: Math.max(o, c) + 0.02, l: Math.min(o, c) - 0.02, c });
+const candles = Array.from({ length: 60 }, (_, i) => candle(i, 10 + (i % 10) / 100, 10 + ((i + 1) % 10) / 100));
+const data = {
+  have: 60, candles, forming: candle(60, 10, 10.05),
+  zones: [{ kind: 'demand', lo: 9.99, hi: 10.03, t0: candles[5].t, born: candles[9].t, t1: null, why: null },
+    { kind: 'supply', lo: 10.07, hi: 10.1, t0: candles[10].t, born: candles[20].t, t1: candles[40].t, why: 'used' },
+    { kind: 'supply', lo: 99, hi: 100, t0: candles[1].t, born: candles[2].t, t1: null, why: null }],          // far off the chart: not drawn
+  signals: [{ t: candles[40].t, dir: 'PUT' }, { t: 5, dir: 'CALL' }],                                          // the second is older than what is shown
+  swings: [{ t: candles[12].t, kind: 'high', price: 10.1 }, { t: candles[30].t, kind: 'low', price: 9.99 }],
+  breaks: [{ t: candles[20].t, from: candles[12].t, price: 10.1, dir: 1 }],
+};
+
+// ---- the whole picture
+let r = recorder();
+assert.deepStrictEqual(P.draw(r.ctx, data, 1200, 600), { candles: 61, zones: 2, signals: 1 }, 'the running candle counts, the zone outside the prices does not');
+assert(r.texts().includes('DEMAND') && r.texts().includes('SUPPLY') && r.texts().includes('▼ PUT') && !r.texts().includes('▲ CALL'), r.texts().join());
+const yellow = r.calls.filter((c) => c[0] === 'strokeRect' && c[2].stroke === '#ffe600');
+assert.strictEqual(yellow.length, 1, 'the signal candle is boxed in yellow');
+assert(r.texts().includes(data.forming.c.toFixed(3)) || r.texts().some((t) => String(t).startsWith('10.05')), 'the last price is the running candle: ' + r.texts().join());
+
+// ---- a narrow chart shows the newest candles only
+r = recorder();
+const small = P.draw(r.ctx, data, 300, 300);
+assert(small.candles < 61 && small.candles >= 10, JSON.stringify(small));
+
+// ---- nothing to show yet
+r = recorder();
+assert.deepStrictEqual(P.draw(r.ctx, { candles: [] }, 800, 400), { candles: 0, zones: 0, signals: 0 });
+assert(/Waiting for candles/.test(r.texts().join()));
+assert.deepStrictEqual(P.draw(recorder().ctx, null, 800, 400).candles, 0);
+
+// ---- the zigzag alternates: of two highs in a row the higher stays
+assert.deepStrictEqual(P.zigzag([{ kind: 'high', price: 1 }, { kind: 'high', price: 2 }, { kind: 'low', price: 0.5 }, { kind: 'low', price: 0.7 }, { kind: 'high', price: 3 }]).map((s) => s.price), [2, 0.5, 3]);
+
+// ---- where it sits: over the biggest canvas, below the pair tabs, left of the trade panel
+const el = (left, top, width, height, extra = {}) => ({ getBoundingClientRect: () => ({ left, top, width, height, right: left + width, bottom: top + height }), getAttribute: () => null, ...extra });
+const doc = { querySelectorAll: (s) => (s === 'canvas' ? [el(80, 60, 1400, 800), el(0, 0, 100, 40)] : [el(1500, 300, 150, 30, { value: '00:00:15' })]) };
+assert.deepStrictEqual(P.chartRect(doc, { innerWidth: 1900, innerHeight: 900 }), { x: 80, y: 142, w: 1310, h: 718 });
+assert.deepStrictEqual(P.chartRect({ querySelectorAll: () => [] }, { innerWidth: 1900, innerHeight: 900 }), { x: 96, y: 142, w: 1504, h: 718 }, 'no canvas found: a sensible default');
+
+console.log('preview.js: all tests passed');

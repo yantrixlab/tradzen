@@ -120,6 +120,13 @@ def _zone_pullback_confirm() -> dict:
             "gates": {"min_candles": 60, "min_agree": 3}, "filters": [], "expiry_candles": 1}
 
 
+def _structure_shift_zones() -> dict:
+    """The trader's own drawing rule (shiftzones.py). A zone is drawn when the structure SHIFTS (a close beyond the last swing high / low): where that move started. It is traded
+    once: price leaves, comes back, and the first candle that closes in the zone's direction (green / hammer at demand, red / shooting star at supply) is the CONFIRMATION; the
+    bot trades the NEXT candle. No trend filter: a demand zone is bought in a down-trend too."""
+    return _single([{"id": "zn", "type": "shift"}], "zn.call == 1", "zn.put == 1", "A candle confirms the return to a structure-shift zone")
+
+
 BUILTINS: list[dict] = [
     {"key": DEFAULT_KEY, "name": "Confluence 5-Factor", "status": "live", "tags": ["confluence", "reversal"],
      "description": "Bollinger bounce (30), RSI divergence (25), Stochastic cross (20), CCI reversal (15) and candlestick pattern (10) vote; "
@@ -240,6 +247,12 @@ BUILTINS: list[dict] = [
                     "red (green) candle to close inside the zone on its first visit; the NEXT candle must confirm - green (red) or a hammer (shooting star) - and the bot trades the candle after that. "
                     "A zone dies when a candle closes through it, after one visit, or 80 candles after it formed. Ships in paper mode to be measured, not assumed to work.",
      "spec": _zone_pullback_confirm()},
+
+    {"key": "structure-shift-zones", "name": "Structure Shift Zones (Demand/Supply)", "status": "paper", "tags": ["price action", "support resistance"],
+     "description": "Demand and supply zones are marked where a move that broke the structure started (the old swing high or low, or the big breaking candle). Price has to leave the zone and "
+                    "come back; the first green candle (or hammer) at a demand zone = CALL, the first red candle (or shooting star) at a supply zone = PUT, and the bot trades the candle after it. "
+                    "Each zone is used once. It trades demand and supply in up-trends and down-trends alike. Ships in paper mode to be measured, not assumed to work.",
+     "spec": _structure_shift_zones()},
 
     {"key": "macd-sma8", "name": "MACD Cross + SMA 8", "status": "paper", "tags": ["trend", "momentum"],
      "description": "MACD(12, 26, 9) with the 8-candle simple moving average as the trend filter. CALL: the MACD line (green) crosses above its signal line (red) and the candle that just closed "

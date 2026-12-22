@@ -14,6 +14,7 @@ import pandas as pd
 
 from . import evaluator, expr, indreg, patterns, spec as spec_mod, vec
 from . import engulf as engulf_mod
+from . import shiftzones as shift_mod
 from . import marketread
 from . import structure as structure_mod
 from . import zones as zones_mod
@@ -31,6 +32,7 @@ PLOTS: dict[str, list[tuple[str | None, str, str]]] = {
     "supertrend": [("line", "price", "line")], "psar": [("sar", "price", "dots")],
     "zones": [("dz_hi", "price", "dash"), ("dz_lo", "price", "dash"), ("sz_hi", "price", "dash"), ("sz_lo", "price", "dash")],   # the zone price just touched
     "engulf": [("dz_hi", "price", "dash"), ("dz_lo", "price", "dash"), ("sz_hi", "price", "dash"), ("sz_lo", "price", "dash")],     # (replaced by the drawn zones)
+    "shift": [("dz_hi", "price", "dash"), ("dz_lo", "price", "dash"), ("sz_hi", "price", "dash"), ("sz_lo", "price", "dash")],      # (replaced by the drawn zones)
     "weak": [("hi_lvl", "price", "dash"), ("lo_lvl", "price", "dash")],                                 # the armed weak high / weak low of a star / hammer
     "structure": [("sh", "price", "dash"), ("sl", "price", "dash")],                                  # the newest swing high / low
     "rsi": [(None, "osc", "line")], "cci": [(None, "osc", "line")], "williams": [(None, "osc", "line")],
@@ -140,7 +142,7 @@ MAX_ZONES_DRAWN = 60            # per request that draws one stretch (the builde
 def _with_default_marks(inds: list[dict]) -> list[dict]:
     """The chart's own supply/demand zones and market structure: used when the strategy (or no strategy at all) does not declare those indicators."""
     have = {it["type"] for it in inds}
-    wanted = ["structure"] + ([] if have & {"zones", "engulf"} else ["engulf"])             # the default zones are the engulfing-candle zones; a strategy's own zone indicator wins
+    wanted = ["structure"] + ([] if have & {"zones", "engulf", "shift"} else ["engulf"])             # the default zones are the engulfing-candle zones; a strategy's own zone indicator wins
     extra = [{"id": t[:2] + "_auto", "type": t, **indreg.defaults(t)} for t in wanted if t not in have]
     return [*inds, *extra]
 
@@ -194,6 +196,19 @@ def _zone_and_swing_marks(inds: list[dict], df: pd.DataFrame, tail: int, limit: 
                         "base": [at(r["base"][0]), at(r["base"][1])] if r["base"][1] >= first else None,
                         "dep": [at(r["dep"][0]), at(r["dep"][1])] if r["dep"][1] >= first else None,
                         "touches": [at(i) for i in r["touches"] if i >= first][:12]})
+            elif it["type"] == "shift":
+                an = shift_mod.analyse(df, **params)
+                for r in an["zones"]:
+                    end = n - 1 if r["end"] is None else r["end"]
+                    if gone({"kind": r["kind"], "lo": r["lo"], "hi": r["hi"], "start": r["born"]}):
+                        continue
+                    away = closes[r["born"]] - r["hi"] if r["kind"] == "demand" else r["lo"] - closes[r["born"]]
+                    zones_out.append({
+                        "id": it["id"], "kind": r["kind"], "lo": r["lo"], "hi": r["hi"], "t0": at(max(r["base"], first)), "t1": at(end), "alive": r["end"] is None,
+                        "broken": r["why"] == "broken", "flip": False, "move": max(0.0, float(away / an["atr"][r["born"]])), "tests": 1 if r["confirm"] is not None else 0,
+                        "src": "swing", "tag": "SHIFT", "why": r["why"],
+                        "base": [at(r["base"]), at(r["base"])] if r["base"] >= first else None, "dep": None,
+                        "touches": [at(r["confirm"])] if r["confirm"] is not None and r["confirm"] >= first else []})
             elif it["type"] == "structure":
                 for p in structure_mod.pivots(df, params.get("swing", 3)):
                     if p["i"] >= first:
@@ -321,8 +336,8 @@ def build(rows: list[dict], raw_spec: dict, exprs: dict[str, str] | None = None,
     else:
         have = {it["type"] for it in inds}
         zones_out, swings_out = _zone_and_swing_marks(inds, df, tail, zone_limit)                    # what the strategy declared ...
-        sz, ss, breaks_out = _smart_marks(an, df, tail, zone_limit, not have & {"zones", "engulf"}, True)      # ... and the chart's own where it declared nothing; the swings are always the market read's (down to single candles)
-        zones_out = sz if not have & {"zones", "engulf"} else zones_out
+        sz, ss, breaks_out = _smart_marks(an, df, tail, zone_limit, not have & {"zones", "engulf", "shift"}, True)      # ... and the chart's own where it declared nothing; the swings are always the market read's (down to single candles)
+        zones_out = sz if not have & {"zones", "engulf", "shift"} else zones_out
         swings_out = ss
         flow_out = marketread.summary(an, df)
         plots.append({"id": "flow_auto", "type": "flow", "label": "Buyers vs Sellers", "panel": "osc", "levels": [0], "range": [-100, 100],

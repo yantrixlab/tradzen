@@ -134,6 +134,8 @@ def lookback(spec: dict) -> int:
             need = max(need, int(it.get("max_age", 250)) + int(it.get("base_len", 8)) + 230)      # a zone lives max_age candles; +230: ATR (14-candle smoothing) is exact to ~1e-8 by then
         elif it.get("type") == "engulf":
             need = max(need, int(it.get("max_age", 120)) + int(it.get("trend_age", 120)) + 2 * int(it.get("swing", 3)) + 250)   # zone life + the structure behind its birth + ATR warm-up
+        elif it.get("type") == "shift":
+            need = max(need, 2 * int(it.get("max_age", 200)) + 250)   # zone life + the swings and breaks behind it + ATR warm-up
         elif it.get("type") == "structure":
             need = max(need, 2 * int(it.get("max_age", 120)) + 2 * int(it.get("swing", 3)) + 20)   # swings count for max_age candles, and `age` looks back another max_age
     return min(need, MAX_LOOKBACK)

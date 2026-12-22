@@ -268,3 +268,31 @@ def test_the_bot_feed_carries_every_signal_of_the_strategies_made_available_to_i
     e.is_muted = lambda sid: sid == a                                                     # a muted strategy is still delivered, and says so
     e._bot_feed([_sig(a, n=5)])
     assert e.bot_events_since(3)[-1]["muted"] is True
+
+
+def test_the_preview_chart_route_needs_the_token_and_the_strategy_to_be_offered_to_the_bot():
+    from test_auth import _cleanup
+    try:
+        _preview_route_checks()
+    finally:
+        _cleanup()
+
+
+def _preview_route_checks():
+    from test_auth import ADMIN, ADMIN_PW, H, _client, _main
+    main = _main(QXS_ENV="production", QXS_SECRET_KEY="k" * 32, QXS_ADMIN_USER=ADMIN, QXS_ADMIN_PASSWORD=ADMIN_PW)
+    adm = _client(main)
+    assert adm.post("/api/auth/login", json={"username": ADMIN, "password": ADMIN_PW}).status_code == 200
+    tok = {"Authorization": f"Bearer {adm.post('/api/tokens', json={'label': 'bot'}, headers=H).json()['secret']}"}
+    ext = _client(main)
+    url = "/api/bot/chart?symbol=NZDJPY_otc&tf=15"
+    assert ext.get(url).status_code == 401
+    got = ext.get(url, headers=tok).json()
+    assert got["ok"] is False and "not available" in got["why"], "not until staff offer the strategy to the bot"
+    sid = next(s["id"] for s in adm.get("/api/strategies").json() if s["key"] == "structure-shift-zones")
+    assert adm.put(f"/api/strategies/{sid}/bot", json={"on": True}, headers=H).status_code == 200
+    got = ext.get(url, headers=tok).json()
+    assert got["ok"] is True and got["symbol"] == "NZDJPY_otc" and got["tf"] == 15 and got["candles"] == [] and got["zones"] == []
+    assert main.engine.bot_wanted.get(("NZDJPY_otc", 15)), "a previewed chart is judged on fast candles too"
+    assert ("NZDJPY_otc", 15) not in main.engine.series, "asking for a pair creates nothing"
+    assert ext.get("/api/bot/chart?symbol=bad%20name!&tf=15", headers=tok).status_code == 400

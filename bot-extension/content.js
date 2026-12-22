@@ -8,7 +8,7 @@
   'use strict';
   if (window.__tzbLoaded) return;
   window.__tzbLoaded = true;
-  const C = window.TZB_CORE, PG = window.TZB_PAGE;
+  const C = window.TZB_CORE, PG = window.TZB_PAGE, PV = window.TZB_PREVIEW;
 
   const send = (m) => new Promise((res) => { try { chrome.runtime.sendMessage(m, (r) => { void chrome.runtime.lastError; res(r || null); }); } catch (_) { res(null); } });
   const store = { get: (k) => new Promise((r) => { try { chrome.storage.local.get(k, (v) => r(v || {})); } catch (_) { r({}); } }), set: (o) => new Promise((r) => { try { chrome.storage.local.set(o, () => r()); } catch (_) { r(); } }) };
@@ -654,6 +654,7 @@
       h += armed ? `<div class="banner warn">REAL MONEY armed until ${new Date((S.armedUntil) * 1000).toLocaleTimeString()}. <button class="ib" data-a="disarm">Disarm</button></div>` : '<div class="banner bad">Real-money trading is LOCKED. Arm it to allow trades.</div>';
       if (!armed) h += '<button class="btn warn" data-a="arm" style="margin-bottom:7px">Arm real-money trading…</button>';
     }
+    if (PV) h += `<button class="btn stop" data-a="preview" style="margin-bottom:6px" title="Our chart with demand / supply zones and signal candles, laid over the Quotex chart">${previewOn() ? 'Hide zone preview' : 'Show zone preview on chart'}</button>`;
     h += `<div class="row stg" style="gap:6px;--i:6"><button class="btn ${S.cfg.enabled ? 'stop' : 'go'}" data-a="toggle" ${live && !armed && !S.cfg.enabled ? 'disabled' : ''}>${S.cfg.enabled ? 'Stop bot' : 'Start bot'}</button><button class="btn dang" style="width:auto;padding:8px 11px" data-a="kill" title="Stops everything immediately">KILL</button></div>`;
     h += `<div class="foot"><button class="lnk" data-a="resetstats" title="Restarts the counter on screen. The daily limits still count the whole day.">Reset win rate</button>${diagHtml(a)}</div>`;
     return h;
@@ -771,6 +772,15 @@
     el.classList.remove('sweep'); void el.offsetWidth; el.classList.add('sweep');
     clearTimeout(beamTimer); beamTimer = setTimeout(() => el.classList.remove('sweep'), 3300);
   }
+  /** The zone preview over the Quotex chart: our own chart with the zones and signal candles (preview.js). */
+  let preview = null;
+  function showPreview(on) {
+    if (!PV) return;
+    if (!preview) preview = PV.create(document, window, send, () => { store.set({ tzbPreview: false }); render(true); });
+    preview.update(pageSymbol(), chartNow());
+    preview.set(on);
+  }
+  const previewOn = () => !!preview && preview.isOn();
   let lastTab = null, lastHtml = '', lastPair = null, lastTf = null, beamTimer = 0;
   function render(force) {
     if (!host) mount();
@@ -782,6 +792,7 @@
       if (lastPair !== null && pr !== lastPair) { S.ringShown = 0; S.pairFresh = true; S.pairPop = true; setTimeout(() => { S.pairFresh = false; }, 700); }
       if ((lastPair !== null && pr !== lastPair) || (lastTf !== null && tfk !== lastTf)) { playBeam(); loadStrategies(true); }       // a new pair or a new chart: one sweep, twice, over the chart
       lastPair = pr; lastTf = tfk; }
+    if (previewOn()) preview.update(pageSymbol(), chartNow());                  // another pair or timeframe: the preview follows at once
     chip.className = 'chip ' + (live ? 'livec' : 'demo'); chip.textContent = live ? 'REAL' : 'DEMO';
     root.getElementById('dot').className = 'dot ' + (S.killed ? 'bad' : S.cfg.enabled ? (live ? 'live' : 'run') : 'idle');
     root.getElementById('min').textContent = '▾';
@@ -818,6 +829,7 @@
     else if (a === 'tap') await testTap(v === 'PUT' ? 'PUT' : 'CALL');
     else if (a === 'resetstats') { S.ui.statsFrom = Math.floor(nowS()); store.set({ ui: S.ui }); render(true); }
     else if (a === 'strategies') { await loadStrategies(true); S.settingsDirty = true; render(true); }
+    else if (a === 'preview') { const on = !previewOn(); showPreview(on); store.set({ tzbPreview: on }); render(true); }
     else if (a === 'ownfeed') { S.feed = (await send({ t: 'feed-set', on: v === 'on' })) || S.feed; S.settingsDirty = true; render(true); }
     else if (a === 'check') { S.check = page.selfTest(); S.settingsDirty = true; render(true); }
     else if (a === 'reset') { S.cfg[S.cfg.account] = C.normalizeAccount(null, S.cfg.account); S.cfg.enabled = false; await saveCfg(); S.settingsDirty = true; render(true); }
@@ -846,7 +858,7 @@
 
   // ------------------------------------------------------------------ start
   async function init() {
-    const v = await store.get(['cfg', 'ledger', 'decisions', 'ui', 'known']);
+    const v = await store.get(['cfg', 'ledger', 'decisions', 'ui', 'known', 'tzbPreview']);
     S.known = v.known && typeof v.known === 'object' ? v.known : {};
     S.cfg = C.normalizeConfig(v.cfg); S.ledger = Array.isArray(v.ledger) ? v.ledger : []; S.decisions = Array.isArray(v.decisions) ? v.decisions : []; S.ui = { ...S.ui, ...(v.ui || {}) };
     if (S.cfg.enabled) { S.cfg.enabled = false; await saveCfg(); }                   // a page load never resumes trading by itself: you press Start
@@ -854,6 +866,7 @@
     setStatus('idle', 'Stopped. Choose the account, check the page, then press Start.');
     try { chrome.storage.onChanged.addListener((ch, area) => { if (area === 'local' && ch.cfg && !S.busyExec) { const nv = C.normalizeConfig(ch.cfg.newValue); if (JSON.stringify(nv) !== JSON.stringify(S.cfg)) { S.cfg = nv; page = PG.create(document, window, S.cfg.selectors); S.settingsDirty = true; render(true); } } }); } catch (_) { /* ignore */ }
     loadStrategies(true).catch(() => {});
+    if (v.tzbPreview) showPreview(true);                                        // left open last time
     const frame = () => { try { paintBars(); } catch (_) { /* a frame must never stop the next one */ } requestAnimationFrame(frame); }; requestAnimationFrame(frame);
     (async () => { for (;;) { const t0 = Date.now(); try { await poll(); } catch (_) { /* keep going */ } await new Promise((r) => setTimeout(r, S.cfg.enabled ? Math.max(40, 400 - (Date.now() - t0)) : 1500)); } })();      // one poll after another: while the bot runs the server holds each one until a signal exists
     setInterval(tick, 1000);

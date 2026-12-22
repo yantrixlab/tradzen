@@ -35,6 +35,7 @@ The bot needs **no other extension**: it reads the prices and the chart history 
 
 ## Tests
 ```
+node test_preview.js       # the zone preview: what it draws, where it sits
 node test_core.js          # decisions, proof levels, limits, stake, explanation text, order parsing
 node test_bot_hook.js      # the order observer: only order/balance fields leave, frames untouched
 node test_feed_hook.js     # the page tap: prices, history built from ticks, pair on screen, account number - nothing private
@@ -83,6 +84,13 @@ The server judges strategies on candles, and candles come from your Quotex tab. 
 - **Speed:** history goes out the moment the chart opens (not at the next tick), a few items per request and the next ones straight after the answer; ticks go in batches about once a second, handed to the relay on a microtask instead of a timer (Chrome throttles timers in background tabs). Nothing old is queued: if the server is down, ticks are dropped, history is kept for ten minutes.
 - If the Tradzen **Sniffer** is on the same page the bot does not stand down (a muted or paused Sniffer would leave it blind): both send, and the server applies a tick once and only counts a known candle as known, so the double sending is harmless. The switch is in Settings -> *Chart data (own feed)*; Diagnostics has an *Own price feed* line that says what it is doing and why not.
 - Server side nothing new is needed: `/ingest` already accepts any extension token. After updating this extension, reload it in `chrome://extensions` and press F5 on the Quotex tab.
+
+## The zone preview over the chart
+
+**Show zone preview on chart** lays the bot's own chart over the Quotex chart: the same pair and timeframe, with the demand / supply zones, the signal candles (yellow boxes),
+the swing zigzag and the structure breaks of **Structure Shift Zones**. It follows a pair or timeframe change at once and refreshes every second. It is a separate drawing,
+not lines on Quotex's own candles (their scale and scroll position cannot be read). It needs that strategy to be offered to the bot (Strategies page), and it needs candle
+history on the server: with sharing paused it only knows the candles made since the prices started arriving. Close it with **✕ Quotex chart**. It never trades.
 
 ## What the token can reach
 Your access token works only on the signal feed and the bot's own routes: `/api/bot/signals`, `/api/bot/setup` (strategies available to you, chart timeframe, guard and money-management advice) and `/api/bot/report`. It cannot read your strategies, trades or settings, or change anything but the bot's own report. The one other route it uses is `/ingest` (market data, as above), which every extension token may call; it takes market data only and returns nothing private.

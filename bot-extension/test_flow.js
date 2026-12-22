@@ -5,7 +5,7 @@ const fs = require('fs');
 const { build, JSDOM } = require('./test_fixture.js');
 if (!JSDOM) { console.log('flow tests skipped (jsdom not installed; set JSDOM_PATH)'); process.exit(0); }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const code = ['core.js', 'page.js', 'content.js'].map((f) => fs.readFileSync(__dirname + '/' + f, 'utf8'));
+const code = ['core.js', 'page.js', 'preview.js', 'content.js'].map((f) => fs.readFileSync(__dirname + '/' + f, 'utf8'));
 
 const NOW = () => Date.now() / 1000;
 const signal = (o = {}) => ({
@@ -44,6 +44,22 @@ const openMsg = (ev, o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/open',
 const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d: { deals: [{ id: 555, amount: 1, profit: 1.83, ...o }] } });
 
 (async () => {
+  // ---- 0. the zone preview over the chart: the button lays it over the page, it asks for the pair and timeframe on screen, the choice is remembered, the ✕ closes it
+  {
+    const p = await start();
+    const shadow = () => p.d.getElementById('tzb-host').shadowRoot, btn = () => shadow().querySelector('[data-a="preview"]'), over = () => p.d.getElementById('tzb-preview');
+    assert(btn() && /Show zone preview/.test(btn().textContent) && !over());
+    btn().click(); await sleep(40);
+    assert(over(), 'the overlay is on the page');
+    const asked = p.sent.filter((m) => m.t === 'chart').at(-1);
+    assert.deepStrictEqual([asked.symbol, asked.tf], ['NZDCHF_otc', 60]);
+    assert.strictEqual(p.mem.tzbPreview, true); assert(/Hide zone preview/.test(btn().textContent));
+    assert(/NZDCHF OTC · 1 min/.test(over().shadowRoot.querySelector('.t').textContent), over().shadowRoot.querySelector('.t').textContent);
+    assert.strictEqual(p.log.buy + p.log.sell, 0, 'looking never trades');
+    over().shadowRoot.querySelector('.x').click(); await sleep(20);
+    assert(!over() && p.mem.tzbPreview === false && /Show zone preview/.test(btn().textContent));
+  }
+
   // ---- 1. demo, automatic: signal -> pair switched, stake and time set, Buy pressed, broker confirms, result recorded
   let t = await start();
   assert.strictEqual(t.bot.S.cfg.enabled, false, 'a page load never starts trading by itself');

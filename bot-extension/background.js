@@ -58,6 +58,17 @@ async function strategies(m) {
   } catch (e) { return { ok: false, list: [], err: String((e && e.message) || e) }; }
 }
 
+/** The zone preview over the chart: candles, zones and signal candles of the pair and timeframe on the page. */
+async function chartData(m) {
+  if (!/^[A-Za-z0-9_]{3,24}$/.test(String(m.symbol || '')) || !(+m.tf > 0)) return { ok: false, why: 'the pair or the chart timeframe is unknown' };
+  try {
+    return await api('/api/bot/chart?symbol=' + m.symbol + '&tf=' + Math.round(+m.tf), await conn(), { timeout: 5000 });
+  } catch (e) {
+    const err = String((e && e.message) || e);
+    return { ok: false, err: err === 'HTTP 404' ? 'your Tradzen server does not have the preview yet - deploy the latest version' : err };
+  }
+}
+
 async function poll(m) {
   const st = await session.get(['armedUntil', 'killed']);
   const out = { ok: lastOk, err: lastErr, skew, armedUntil: st.armedUntil || 0, killed: st.killed || null, events: [], seq: m.after, ctx: null, feedAge: undefined };
@@ -99,6 +110,7 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
       case 'poll': return reply(await poll(m));
       case 'report': return reply(await report(m));
       case 'strategies': return reply(await strategies(m));
+      case 'chart': return reply(await chartData(m));
       case 'kill': await session.set({ killed: String(m.why || 'stopped').slice(0, 300), armedUntil: 0 }); return reply({ ok: true });
       case 'resume': await chrome.storage.session.remove('killed'); return reply({ ok: true });
       case 'arm': { const until = Math.floor(Date.now() / 1000) + Math.round(Math.min(480, Math.max(5, +m.minutes || 120)) * 60); await session.set({ armedUntil: until }); return reply({ ok: true, armedUntil: until }); }

@@ -1150,6 +1150,21 @@ async def bot_setup(request: Request, account: str = "demo", tz: int = 0, symbol
     return {"now": now, "strategies": sorted(strategies, key=lambda s: s["name"].lower()), "chart": chart, "guard": guard, "advice": advice, "activity": activity, "probe": probe, "hist": hist, "hist_seen": engine.contrib_seen.get(int(u["id"]))}
 
 
+@app.get("/api/bot/chart")
+async def bot_chart(request: Request, symbol: str, tf: int) -> dict:
+    """The bot's preview overlay: the candles of the chart open on the user's Quotex tab with the demand / supply zones and signal candles of Structure Shift Zones on them.
+    Only for users who receive that strategy and only while staff offer it to the bot."""
+    u = _user(request)
+    if not re.fullmatch(r"[A-Za-z0-9_]{3,24}", symbol) or not 1 <= tf <= 86400:
+        raise HTTPException(400, "unknown pair or timeframe")
+    sid = next((i for i, d in engine.strategies.items() if d["key"] == "structure-shift-zones"), None)
+    m = engine.strategy_meta.get(sid) or {}
+    if sid is None or not m.get("bot") or not access.receives(u, sid):
+        return {"ok": False, "why": "Structure Shift Zones is not available to the bot for your account"}
+    engine.bot_wanted[(symbol, tf)] = time.time()          # a chart being previewed counts as open: its fast candles are judged too
+    return {"ok": True, "now": time.time(), **engine.shift_preview(symbol, tf)}
+
+
 @app.get("/api/bot")
 async def bot_overview(request: Request, account: str = "all", tz: int = 0, days: float = 0, limit: int = 100) -> dict:
     """The Bot page: the bot's state, its record (trades, win rate against break-even, per day) on the demo and the live account, the trades with the reason given for each
