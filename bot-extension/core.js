@@ -167,8 +167,9 @@
   }
 
   // ------------------------------------------------------------------ recovery after a loss
-  const cents = (x) => Math.ceil(x * 100 - 1e-6) / 100;        // rounded UP: a win must really cover what it has to win back
-  const floorCents = (x) => Math.floor(x * 100 + 1e-6) / 100;
+  // Quotex's Investment box takes whole numbers only (typed 220.49, it shows 220), so every stake is a whole number
+  const wholeUp = (x) => Math.ceil(x - 1e-6);                  // a recovery stake is rounded UP: a win must really cover what it has to win back
+  const wholeDown = (x) => Math.floor(x + 1e-6);               // any other stake is rounded DOWN: never more than asked for
   const NO_LADDER = Object.freeze({ step: 0, owed: 0, base: null });
   const recoveryName = (a) => (a.recovery === 'fib' ? 'Fibonacci' : 'MTG');
 
@@ -191,9 +192,9 @@
 
   /** The stake of one recovery step. MTG: exactly what wins `owed` back at this pair's payout. Fibonacci: the sequence times the first stake. Never under the broker's minimum of 1. */
   function recoveryStake(a, step, owed, base, payout) {
-    if (a.recovery === 'fib') return Math.max(1, floorCents(base * FIB[Math.min(step, FIB.length - 1)]));
+    if (a.recovery === 'fib') return Math.max(1, wholeDown(base * FIB[Math.min(step, FIB.length - 1)]));
     const p = payout / 100;
-    return Math.max(1, cents((owed + (a.mtgAim === 'profit' ? base * p : 0)) / p));
+    return Math.max(1, wholeUp((owed + (a.mtgAim === 'profit' ? base * p : 0)) / p));
   }
 
   /** The whole run if every trade loses, at one payout: [{ step, stake, spent (all stakes so far), ifWin (the run's result if this one wins) }]. */
@@ -287,7 +288,7 @@
     } else stake = a.stake;
     let cap = a.maxStake;
     if (bal) cap = Math.min(cap, bal * a.maxStakePct / 100);
-    stake = floorCents(Math.min(stake, cap));
+    stake = wholeDown(Math.min(stake, cap));
     // recovery: a step is staked in full or not at all - a cut stake would not win the loss back, so the run is dropped and the first stake is used again
     let step = 0, owed = 0, base = stake, note = '';
     const lad = inp.ladder;

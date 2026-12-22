@@ -262,7 +262,7 @@
     if (S.ledger.some((t) => t.status === 'open' && t.expireAt > nowS() - 5)) return bad('a trade is still open. Wait until it has finished.');
     if (s.account !== 'demo') return bad('this works on the DEMO account only, and this page is on ' + (s.account ? s.account.toUpperCase() : 'an unknown account') + '.');
     if (!s.pair) return bad('no pair was found on the page.');
-    const sec = 15, stake = Math.max(1, Math.floor(Math.min(a.stake, a.maxStake, s.balance || 1e9) * 100) / 100);
+    const sec = 15, stake = Math.max(1, Math.floor(Math.min(a.stake, a.maxStake, s.balance || 1e9) + 1e-6));
     if (!window.confirm(`Test tap: place ONE real trade on the DEMO account?\n\n${label.toUpperCase()} on ${s.pair}, stake ${C.money(stake)}, ${sec} seconds.\nIt uses demo money only.`)) return false;
     S.busyExec = true; setStatus('work', `Test tap: preparing ${label} on ${s.pair}…`); render(true);
     try {
@@ -371,7 +371,10 @@
   async function afterSettle(e) {
     if (!S.cfg.enabled || S.killed || e.test || e.step === undefined || e.account !== S.cfg.account || acct().recovery === 'off') return;
     const lad = ladderNow();
-    if (lad.step && acct().mtgWhen === 'next' && S.ladderEv && String(S.ladderEv.sig) === String(e.sig) && nowS() - (e.expireAt || 0) < 30) { await handleSignal(reentry(S.ladderEv.ev, lad)); return; }
+    if (lad.step && acct().mtgWhen === 'next' && S.ladderEv && String(S.ladderEv.sig) === String(e.sig) && nowS() - (e.expireAt || 0) < 30) {
+      await handleSignal(reentry(S.ladderEv.ev, lad));
+      if (S.ledger.some((t) => t.status === 'open')) return;                        // placed. If a limit or the page stopped it, the box still has to show what comes next
+    }
     await showNextStake(lad, e.base || e.stake, e.payout);
   }
   /** The Investment box shows what comes next: the recovery stake for the payout of the pair on screen, or the first stake again. The stake is worked out again when a trade is placed. */
@@ -388,7 +391,7 @@
   function firstStake(a, snap) {
     const v = a.stakeKind === 'fixed' ? a.stake : a.stakeKind === 'percent' ? (snap.balance ? snap.balance * a.stakePct / 100 : null) : (S.ctx.advice && S.ctx.advice.stake) || null;
     if (!v) return null;
-    return Math.floor(Math.min(v, a.maxStake, snap.balance ? snap.balance * a.maxStakePct / 100 : Infinity) * 100 + 1e-6) / 100;
+    return Math.floor(Math.min(v, a.maxStake, snap.balance ? snap.balance * a.maxStakePct / 100 : Infinity) + 1e-6);
   }
   /** What the run needs when the payout is the lowest this account accepts: the biggest single stake and everything staked if every trade loses. */
   function worstRun(a, snap) {

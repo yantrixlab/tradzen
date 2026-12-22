@@ -32,12 +32,12 @@ While the bot runs, each time a candle of the chart on screen closes it asks you
 
 ## Recovery after a loss (MTG and Fibonacci)
 Settings → **After a loss**, per account, off by default. Choose 1, 2 or 3 steps.
-* **MTG: win it back** - the next stake is what was lost divided by the payout of the pair being traded, rounded up: after losing 100, 112.36 at 89% or 129.88 at 77%. **A win gives back** can also add the first stake's normal win.
+* **MTG: win it back** - the next stake is what was lost divided by the payout of the pair being traded, rounded up to a whole number (Quotex's box takes no cents): after losing 100, 113 at 89% or 130 at 77%. **A win gives back** can also add the first stake's normal win.
 * **Fibonacci** - 2x, 3x, 5x the first stake. It does **not** always win everything back; the panel shows the figures.
 * **Recovery trade** - *Next candle*: at once, same pair and side. *Next signal*: waits for your strategy. Either way the bot puts the next stake into Quotex's Investment box.
 * A step that needs more than your cap per trade or your balance is **not** cut down: the run is dropped and the first stake is used. The settings show what each step needs and offer to raise the cap.
 * A win ends the run, a draw repeats the step, an unknown result ends it. **Start over** forgets the run; a new day does too.
-* It changes the size of the bets, not the odds. One run that loses every step costs all its stakes: 100 / 112.36 / 238.61 / 506.71 is 957.68 at 89% and 1,214.71 at 77%. Try it on demo first.
+* It changes the size of the bets, not the odds. One run that loses every step costs all its stakes: 100 / 113 / 240 / 509 is 962 at 89%, and 1,217 at 77%. Try it on demo first.
 
 ## Honest limits
 * **No edge is promised.** Tradzen's own studies found no forward edge on OTC candles (about 50%); break-even at an 83-92% payout is 52-55%. The proof gate exists so the bot sits out strategies that have not shown more. A bot that trades every signal will lose money at a coin-flip win rate.

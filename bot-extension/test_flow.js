@@ -310,6 +310,7 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     const p = await start({ cfg: { account: 'demo', demo: { mode: 'auto', proof: 'off', maxLate: 8, stake: 100, maxStake: 1000, strategies: ['7'], ...demo } } });
     const stake = p.d.getElementById('stake'), pay = p.d.querySelector('#pay span');
     p.payout = 0.89; pay.textContent = (20 * (1 + p.payout)).toFixed(2) + ' $';
+    stake.addEventListener('change', () => { const v = parseFloat(stake.value); if (!Number.isNaN(v)) stake.value = Math.floor(v) + ' $'; });      // whole numbers only, as Quotex
     stake.addEventListener('input', () => { pay.textContent = (parseFloat(stake.value) * (1 + p.payout)).toFixed(2) + ' $'; });
     let id = 900;
     p.confirm = async (n) => {                                        // wait for the n-th press, then the broker's "order opened"
@@ -329,11 +330,11 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     assert.strictEqual((await p.confirm(1)).stake, 100);
     await p.close(false);
     let e = await p.confirm(2);
-    assert.deepStrictEqual([e.stake, e.step, e.owed, e.symbol, e.side], [112.36, 1, 100, 'USDDZD_otc', 'CALL'], 'same pair and side, the stake that wins 100 back at 89%');
-    assert.strictEqual(p.page.stakeNow(), 112.36, 'the Investment box shows it');
+    assert.deepStrictEqual([e.stake, e.step, e.owed, e.symbol, e.side], [113, 1, 100, 'USDDZD_otc', 'CALL'], 'same pair and side, the stake that wins 100 back at 89%');
+    assert.strictEqual(p.page.stakeNow(), 113, 'the Investment box shows it');
     await p.close(false);
     e = await p.confirm(3);
-    assert.deepStrictEqual([e.stake, e.step, e.owed], [238.61, 2, 212.36]);
+    assert.deepStrictEqual([e.stake, e.step, e.owed], [240, 2, 213]);
     await p.close(false); await sleep(60);
     assert.strictEqual(p.log.buy, 3, '2 steps and no more');
     assert.strictEqual(p.page.stakeNow(), 100, 'the box goes back to the first stake');
@@ -343,17 +344,17 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     const p = await rig({ recovery: 'mtg', mtgSteps: 1, mtgWhen: 'signal' });
     p.bot.handleSignal(signal({ id: 911 })); await p.confirm(1); await p.close(false); await sleep(60);
     assert.strictEqual(p.log.buy, 1, 'it waits for a signal');
-    assert.strictEqual(p.page.stakeNow(), 112.36, 'and already shows the next stake');
+    assert.strictEqual(p.page.stakeNow(), 113, 'and already shows the next stake');
     const bot = p.d.getElementById('tzb-host').shadowRoot;
     p.bot.S.ui.tab = 'bot'; p.bot.render(true);
-    assert(/MTG step 1 of 1: 100\.00 lost so far, next stake 112\.36 at 89%/.test(bot.getElementById('c').textContent), bot.getElementById('c').textContent.slice(0, 400));
-    p.payout = 0.77; p.d.querySelector('#pay span').textContent = (112.36 * 1.77).toFixed(2) + ' $';
+    assert(/MTG step 1 of 1: 100\.00 lost so far, next stake 113\.00 at 89%/.test(bot.getElementById('c').textContent), bot.getElementById('c').textContent.slice(0, 400));
+    p.payout = 0.77; p.d.querySelector('#pay span').textContent = (113 * 1.77).toFixed(2) + ' $';
     p.bot.handleSignal(signal({ id: 912 }));
     const e = await p.confirm(2);
-    assert.strictEqual(e.stake, 129.88, 'worked out again for the payout of the moment');
+    assert.strictEqual(e.stake, 130, 'worked out again for the payout of the moment');
     await p.close(true); await sleep(40);
     assert.strictEqual(p.page.stakeNow(), 100);
-    assert(Math.abs(p.bot.S.ledger.reduce((s, t) => s + t.net, 0)) < 0.02, 'the win gave back what was lost');
+    const net = p.bot.S.ledger.reduce((s, t) => s + t.net, 0); assert(net >= 0 && net < 0.77, 'the win gave back what was lost: ' + net);
     p.bot.S.ui.tab = 'set'; p.bot.render(true);
     const set = bot.getElementById('c').textContent;
     assert(/After a loss/.test(set) && /MTG 1/.test(set) && /All 2 lose: -/.test(set), set.slice(0, 600));
@@ -369,6 +370,12 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     assert.strictEqual((await p.confirm(2)).stake, 200);
     await p.close(true); await sleep(40);
     assert.strictEqual(p.page.stakeNow(), 100);
+  }
+
+  {
+    const p = await rig({ recovery: 'mtg', mtgSteps: 1, maxTrades: 1 });       // the next-candle trade is stopped by a limit: the box still shows what comes next
+    p.bot.handleSignal(signal({ id: 931 })); await p.confirm(1); await p.close(false); await sleep(60);
+    assert.strictEqual(p.log.buy, 1); assert.strictEqual(p.page.stakeNow(), 113, p.bot.S.status.text);
   }
 
   // ---- 10. the chosen strategy is judged on this tab's own candles: what it finds there is traded, once, and the server's stream does not trade the same candle again
