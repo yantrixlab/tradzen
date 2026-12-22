@@ -29,6 +29,7 @@ async function start({ cfg = {}, pageOpts = {} } = {}) {
   const bg = (m) => {
     if (m.t === 'report') { if (state.reportOk) state.reports.push(m); return { ok: state.reportOk, err: state.reportOk ? '' : 'HTTP 500' }; }
     if (m.t === 'strategies') { state.lastStrategiesMsg = m; } if (m.t === 'strategies') return { ok: true, now: NOW(), activity: { 7: { last: NOW() - 100, n: 3 } }, probe: { 9: { n: 40, reason: 'no confluence', dir: 'SKIP', sym: 'EURUSD_otc', tf: 60, t: NOW() - 20 } }, chart: { tf: 60, symbol: 'USDDZD_otc', age: 4 }, list: [{ id: '7', name: 'Zone reversal', status: 'live', source: 'own' }, { id: '9', name: 'Scalper', status: 'live', source: 'library' }] };
+    if (m.t === 'chart' && m.strategy && state.judge) return state.judge(m);
     if (m.t === 'poll') return { ok: true, err: '', skew: 0, armedUntil: state.armedUntil, killed: state.killed, events: [], seq: 1, ctx: null };
     if (m.t === 'kill') { state.killed = m.why; state.armedUntil = 0; return { ok: true }; }
     if (m.t === 'resume') { state.killed = null; return { ok: true }; }
@@ -368,6 +369,39 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     assert.strictEqual((await p.confirm(2)).stake, 200);
     await p.close(true); await sleep(40);
     assert.strictEqual(p.page.stakeNow(), 100);
+  }
+
+  // ---- 10. the chosen strategy is judged on this tab's own candles: what it finds there is traded, once, and the server's stream does not trade the same candle again
+  {
+    while (NOW() % 15 < 0.3 || NOW() % 15 > 4) await sleep(200);             // a 15 s candle that has only just closed
+    const p = await start({ cfg: { account: 'demo', demo: { mode: 'auto', proof: 'off', maxLate: 8 } }, pageOpts: { chartLabels: ['15s'] } });
+    const open = Math.floor(NOW() / 15) * 15, rows = [5, 4, 3, 2, 1].map((n) => [open - 15 * n, 1, 1.1, 1.2, 0.9, 5, open - 15 * n + 14]);
+    const seen = [], sig = (m, o = {}) => { const t0 = m.candles.at(-1)[0]; return signal({ id: `c7-15-${t0}`, chart: true, symbol: m.symbol, name: 'NZD/CHF (OTC)', tf: m.tf, target_t: t0 + 15, expire_t: t0 + 30, ...o }); };
+    p.state.judge = (m) => { seen.push(m); return { ok: true, judged: { supported: true, t: m.candles.at(-1)[0], dir: 'CALL', signal: sig(m) } }; };
+    p.w.TZB_BOOK.history('NZDCHF_otc', 15, rows, [[NOW(), 1.15]]);
+    await p.bot.judgeChart();
+    assert.strictEqual(seen.length, 0, 'a stopped bot asks nothing');
+    await p.bot.setEnabled(true);
+    for (let i = 0; i < 200 && p.log.buy < 1; i++) await sleep(10);
+    assert.strictEqual(p.log.buy, 1, 'the CALL found on the chart is bought: ' + p.bot.S.status.text);
+    assert.deepStrictEqual([seen[0].symbol, seen[0].tf, seen[0].strategy, seen[0].candles.at(-1)[0]], ['NZDCHF_otc', 15, 7, open - 15]);
+    p.bot.onHook(openMsg(sig(seen[0]))); p.bot.onHook(closeMsg());                 // (the broker's "order opened" is waited for only 80 ms here)
+    assert.strictEqual(p.bot.S.killed, null);
+    await sleep(700);
+    assert.strictEqual(seen.length, 1, 'one question per candle');
+    await p.bot.handleSignal(sig(seen[0], { id: 77001, chart: false }));
+    await p.bot.handleSignal(sig(seen[0], { id: 77002, chart: false, direction: 'PUT', target_t: open + 15, expire_t: open + 30 }));
+    assert.deepStrictEqual([p.log.buy, p.log.sell], [1, 0], "the server's own signal for this chart is not traded on top");
+    p.bot.S.ui.tab = 'bot'; p.bot.render(true);
+    assert(/Your chart, last candle checked/.test(p.d.getElementById('tzb-host').shadowRoot.getElementById('c').textContent));
+    // a server that has not been updated: said so in the panel, and its stream is still traded
+    const q = await start({ cfg: { account: 'demo', demo: { mode: 'auto', proof: 'off', maxLate: 8 } }, pageOpts: { chartLabels: ['15s'] } });
+    q.state.judge = () => ({ ok: true });
+    q.w.TZB_BOOK.history('NZDCHF_otc', 15, rows, [[NOW(), 1.15]]);
+    await q.bot.setEnabled(true); await q.bot.judgeChart(); q.bot.S.ui.tab = 'bot'; q.bot.render(true);
+    assert(/deploy the latest version/.test(q.d.getElementById('tzb-host').shadowRoot.getElementById('c').textContent));
+    await q.bot.handleSignal(signal({ id: 77003, tf: 15, expire_t: NOW() + 14 }));
+    assert.strictEqual(q.log.buy, 1, q.bot.S.status.text);
   }
 
   console.log('flow tests passed');

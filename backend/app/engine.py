@@ -1650,6 +1650,32 @@ class Engine:
         return {"symbol": sym, "tf": tfv, "candles": series.tail(80), "offset": (lt["ts"] - lt["recv"]) if lt else 0.0, "last_price": lt["price"] if lt else None,
                 "gap": series.last_gap(tfv), "forming": {k: forming[k] for k in ("t", "o", "h", "l", "c", "n")} if forming else None, "sentiment": self.sentiment.get(sym)}
 
+    def judge_chart(self, d: dict, sym: str, tf: int, candles: list[list[float]]) -> dict:
+        """One strategy on the newest of the candles the caller supplies ([t, o, h, l, c], oldest first): the chart a user's own tab holds, so that what is marked there is what
+        their bot acts on. Judged the way the live signals are, gap guard included, but nothing is recorded: these candles are the caller's and touch no one else's record."""
+        out = {"supported": False, "t": None, "dir": "SKIP", "reason": "", "signal": None}
+        spec = d["spec"]
+        if tf not in (*TFS, *FAST_TFS) or spec["kind"] == "meta" or d["key"] == momentum_ai.AI_KEY or not self._in_scope(spec, sym) or (tf in TFS and tf not in spec["timeframes"]):
+            return out
+        series = Series()
+        for t, o, h, l, c in candles:
+            series.put({"t": int(t), "o": o, "h": h, "l": l, "c": c, "n": 1})
+        rows, syn = series.bridged_tail(tf)
+        out["supported"] = True
+        if len(rows) < 2 or rows[-1]["t"] != int(candles[-1][0]):
+            return out
+        res = self._gap_guard(evaluator.evaluate(spec, evaluator.tail_for(spec, rows, rows[-400:]), {}, {"payout": self.instruments.get(sym, {}).get("payout")}), syn)
+        row = rows[-1]
+        out.update(t=row["t"], dir=res.direction, reason=str(res.reason)[:140])
+        if res.direction == "SKIP":
+            return out
+        sent = self.sentiment.get(sym)
+        sig = {"id": f"c{d['id']}-{tf}-{row['t']}", "symbol": sym, "tf": tf, "direction": res.direction, "tier": res.tier, "strength": res.strength, "score": res.score, "agree": res.agree,
+               "status": "pending", "entry": row["c"], "exit": None, "basis_t": row["t"], "target_t": row["t"] + tf, "sentiment": sent["pct"] if sent else None, "factors": res.factors,
+               "strategy_id": d["id"], "mode": "live" if d["status"] == "live" else "paper"}
+        out["signal"] = {**self._event("signal", sig, [], 0), "chart": True}
+        return out
+
     def shift_marks(self, candles: list[list[float]], tf: int, shown: int = 160) -> dict:
         """The zones, signal candles, swings and structure breaks of Structure Shift Zones on candles the caller supplies ([t, o, h, l, c], oldest first): the chart a
         user's own tab holds, for the bot's preview overlay. Nothing is stored and nothing else looks at them."""

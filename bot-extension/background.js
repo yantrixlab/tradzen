@@ -63,7 +63,7 @@ async function strategies(m) {
 async function chartData(m) {
   if (!/^[A-Za-z0-9_]{3,24}$/.test(String(m.symbol || '')) || !(+m.tf > 0)) return { ok: false, why: 'the pair or the chart timeframe is unknown' };
   try {
-    return await api('/api/bot/chart', await conn(), { timeout: 8000, body: { symbol: m.symbol, tf: Math.round(+m.tf), candles: Array.isArray(m.candles) ? m.candles.slice(-1000) : [] } });
+    return await api('/api/bot/chart', await conn(), { timeout: 8000, body: { symbol: m.symbol, tf: Math.round(+m.tf), candles: Array.isArray(m.candles) ? m.candles.slice(-1000) : [], ...(Number.isInteger(m.strategy) ? { strategy: m.strategy } : {}) } });
   } catch (e) {
     const err = String((e && e.message) || e);
     return { ok: false, err: err === 'HTTP 404' || err === 'HTTP 405' ? 'your Tradzen server does not have the preview yet - deploy the latest version' : err };

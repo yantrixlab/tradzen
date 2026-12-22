@@ -294,6 +294,9 @@ def _preview_route_checks():
     got = ext.post(url, json=body, headers={**tok, **H}).json()
     assert got["ok"] is True and got["symbol"] == "NZDJPY_otc" and got["tf"] == 15 and got["have"] == 5 and got["signals"] == []
     assert main.engine.bot_wanted.get(("NZDJPY_otc", 15)), "a previewed chart is judged on fast candles too"
+    judged = ext.post(url, json={**body, "strategy": sid}, headers={**tok, **H}).json()
+    assert judged["ok"] and judged["judged"]["supported"] and judged["judged"]["signal"] is None and "zones" not in judged, judged
+    assert ext.post(url, json={**body, "strategy": 999999}, headers={**tok, **H}).json()["ok"] is False
     assert ("NZDJPY_otc", 15) not in main.engine.series, "the candles sent for the preview are not stored"
     assert ext.post(url, json={**body, "symbol": "bad name!"}, headers={**tok, **H}).status_code == 422
     assert ext.post(url, json={**body, "candles": [[1, 0, 1, 1, 1]]}, headers={**tok, **H}).status_code == 400

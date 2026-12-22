@@ -1156,21 +1156,29 @@ class BotChart(BaseModel):
     symbol: str = Field(pattern=r"^[A-Za-z0-9_]{3,24}$")
     tf: int = Field(ge=1, le=86400)
     candles: list[tuple[int, float, float, float, float]] = Field(max_length=1000)
+    strategy: int | None = None          # given: judge this strategy on the newest candle instead of drawing the preview
 
 
 @app.post("/api/bot/chart")
 async def bot_chart(body: BotChart, request: Request) -> dict:
-    """The bot's preview overlay: the demand / supply zones and signal candles of Structure Shift Zones on the candles the user's chart holds. Nothing is stored.
-    Only for users who receive that strategy and only while staff offer it to the bot."""
+    """What the bot asks about the candles the user's chart holds; nothing is stored. Without `strategy`: the preview overlay (demand / supply zones and signal candles of
+    Structure Shift Zones). With it: that strategy's answer on the newest candle, and the signal when it has one. Only for strategies the user receives and staff offer to the bot."""
     u = _user(request)
-    sid = next((i for i, d in engine.strategies.items() if d["key"] == "structure-shift-zones"), None)
-    m = engine.strategy_meta.get(sid) or {}
-    if sid is None or not m.get("bot") or not access.receives(u, sid):
-        return {"ok": False, "why": "Structure Shift Zones is not available to the bot for your account"}
+    sid = body.strategy if body.strategy is not None else next((i for i, d in engine.strategies.items() if d["key"] == "structure-shift-zones"), None)
+    d, m = engine.strategies.get(sid), engine.strategy_meta.get(sid) or {}
+    if d is None or not m.get("bot") or not access.receives(u, sid):
+        what = "That strategy" if body.strategy is not None else "Structure Shift Zones"
+        return {"ok": False, "why": what + " is not available to the bot for your account"}
     if not all(math.isfinite(x) and x > 0 for r in body.candles for x in r):
         raise HTTPException(400, "bad candle")
-    engine.bot_wanted[(body.symbol, body.tf)] = time.time()          # a chart being previewed counts as open: its fast candles are judged too
-    return {"ok": True, "now": time.time(), "symbol": body.symbol, "tf": body.tf, **engine.shift_marks(body.candles, body.tf)}
+    engine.bot_wanted[(body.symbol, body.tf)] = time.time()          # a chart being previewed or traded counts as open: its fast candles are judged too
+    out = {"ok": True, "now": time.time(), "symbol": body.symbol, "tf": body.tf}
+    if body.strategy is None:
+        return {**out, **engine.shift_marks(body.candles, body.tf)}
+    judged = engine.judge_chart(d, body.symbol, body.tf, body.candles)
+    if judged["signal"] and not routes_auth.event_visible(u, judged["signal"], features.can, access):
+        judged.update(signal=None, dir="SKIP", reason="your account does not receive signals")
+    return {**out, "judged": judged}
 
 
 @app.get("/api/bot")

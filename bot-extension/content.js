@@ -143,6 +143,11 @@
 
   async function handleSignal(ev) {
     if (!ev || ev.kind !== 'signal' || S.seen.has(String(ev.id))) return;
+    if (!ev.mtg) {                                                                   // one signal per candle: the server's own and the chart's answer are the same trade
+      const twin = `${ev.symbol}|${ev.tf}|${ev.target_t}|${C.strategyKey(ev)}`;
+      if (S.seen.has(twin) || (!ev.chart && chartCovers(ev))) { S.seen.add(String(ev.id)); return; }
+      S.seen.add(twin);
+    }
     if (!ev.mtg) { S.rx.n++; S.rx.last = nowS(); S.rx.lag = Math.max(0, nowS() - (ev.t || nowS())); if (acct().strategies.includes(C.strategyKey(ev))) S.rx.mine++; }        // (a recovery trade is the bot's own, not a signal that arrived)
     learn(ev);
     const snap = snapshot();
@@ -319,6 +324,40 @@
     }
   }
   window.addEventListener('message', (e) => { if (e.source === window && e.data && e.data.__tzb === 1) { try { onHook(e.data); } catch (_) { /* ignore */ } } });
+
+  // ------------------------------------------------------------------ your strategy on this tab's own chart
+  /** The server's signal stream comes from candles the server built itself; these are the candles on screen (book.js). So the strategy you picked is also judged on them each time
+   *  one closes: what the preview marks is what the bot acts on. For the pair and timeframe on screen that answer replaces the stream's. */
+  async function judgeChart() {
+    const key = acct().strategies[0], book = window.TZB_BOOK;
+    if (!S.cfg.enabled || S.killed || !book || !/^\d+$/.test(key || '') || S.judging || Date.now() < (S.judgeRetry || 0)) return;
+    const symbol = pageSymbol(), tf = chartNow();
+    if (!symbol || !tf) return;
+    const now = book.now(symbol), rows = book.candles(symbol, tf, 700).filter((c) => c.t + tf <= now), last = rows[rows.length - 1];
+    if (!last || !last.ok) return;
+    const stamp = `${symbol}|${tf}|${key}|${last.t}`;
+    if (stamp === S.judgedStamp || nowS() - (last.t + tf) > acct().maxLate) return;               // (an old candle is not worth asking about: it could not be traded)
+    S.judging = true;
+    try {
+      const res = await send({ t: 'chart', symbol, tf, strategy: +key, candles: rows.slice(-650).map((c) => [c.t, c.o, c.h, c.l, c.c]) });
+      const j = res && res.ok ? res.judged : null;
+      if (!j) {
+        S.judge = { ok: false, why: !res ? 'the extension did not answer' : res.ok ? 'your Tradzen server cannot check your chart yet - deploy the latest version' : res.why || res.err || 'no answer' };
+        S.judgeRetry = Date.now() + 3000; return;
+      }
+      S.judgedStamp = stamp;
+      if (!j.supported) { S.judge = { ok: false, why: 'this strategy or timeframe cannot be checked on the chart: only the server\'s own signals are used' }; return; }
+      S.judge = { ok: true, key: `${symbol}|${tf}|${key}`, at: Date.now(), t: last.t + tf, dir: j.dir };
+      if (j.signal) await handleSignal(j.signal);
+    } finally { S.judging = false; render(); }
+  }
+  const chartCovers = (ev) => !!(S.judge && S.judge.ok && S.judge.key === `${ev.symbol}|${ev.tf}|${C.strategyKey(ev)}` && Date.now() - S.judge.at < (ev.tf * 2 + 10) * 1000);
+  const judgeText = () => {
+    const j = S.judge;
+    if (!S.cfg.enabled || !j) return '';
+    if (!j.ok) return `<div class="tone-ask">Your chart: ${esc(j.why)}</div>`;
+    return `<div>Your chart, last candle checked ${agoSpan(j.t)}: <b>${j.dir === 'CALL' || j.dir === 'PUT' ? j.dir + ' signal' : 'no setup'}</b></div>`;
+  };
 
   // ------------------------------------------------------------------ recovery after a loss
   /** The recovery trade of "next candle": the same signal, pair and side again, for the candle running now (the one after, when this one is nearly over). */
@@ -657,7 +696,7 @@
   function stripHtml(a, snap) {
     const tf = candleTf(), open = [...S.ledger].reverse().find((t) => t.status === 'open' && t.expireAt), sname = a.strategies[0] && S.known[a.strategies[0]] ? S.known[a.strategies[0]].name : null;
     let h = `<div class="card strip stg" style="--i:4"><div class="row"><span class="lbl">Candle closes in <span class="mut">· ${tfLabel(tf)}</span></span><span class="mono" data-live="cleft"></span></div><div class="bar"><i data-live="cfill"></i></div>`;
-    h += `<div class="watch">${sname ? `Watching <b>${esc(snap.pair || 'the chart')}</b> with <b>${esc(sname)}</b>. ${S.rx.n} signal${S.rx.n === 1 ? '' : 's'} so far${S.rx.n ? ` (${S.rx.mine} yours)` : ''}.` : 'No strategy picked, so nothing is watched. <button class="lnk" data-a="tab" data-v="set">Choose one in Settings</button>'}</div>`;
+    h += `<div class="watch">${sname ? `Watching <b>${esc(snap.pair || 'the chart')}</b> with <b>${esc(sname)}</b>. ${S.rx.n} signal${S.rx.n === 1 ? '' : 's'} so far${S.rx.n ? ` (${S.rx.mine} yours)` : ''}.` : 'No strategy picked, so nothing is watched. <button class="lnk" data-a="tab" data-v="set">Choose one in Settings</button>'}${sname ? judgeText() : ''}</div>`;
     if (open) { const up = open.side === 'CALL'; h += `<div class="trk"><div class="row"><span><span class="side ${up ? 'up' : 'dn'}">${up ? '▲' : '▼'} ${esc(open.side)}</span> <span class="mut sm">${esc(open.name || '')} · ${C.money(open.stake)}</span></span><span class="mono" data-live="left" data-t1="${open.expireAt}"></span></div><div class="bar tr ${up ? '' : 'd'}"><i data-live="fill" data-t0="${open.ts}" data-t1="${open.expireAt}"></i></div><div class="mut sm" style="margin-top:3px">${open.confirmed ? 'Open: the broker confirmed it.' : 'Placed: waiting for the broker to confirm.'}</div></div>`; }
     return h + '</div>';
   }
@@ -960,8 +999,9 @@
     const frame = () => { try { paintBars(); } catch (_) { /* a frame must never stop the next one */ } requestAnimationFrame(frame); }; requestAnimationFrame(frame);
     (async () => { for (;;) { const t0 = Date.now(); try { await poll(); } catch (_) { /* keep going */ } await new Promise((r) => setTimeout(r, S.cfg.enabled ? Math.max(40, 400 - (Date.now() - t0)) : 1500)); } })();      // one poll after another: while the bot runs the server holds each one until a signal exists
     setInterval(tick, 1000);
+    setInterval(() => { judgeChart().catch(() => {}); }, 300);
     setInterval(() => { report().catch(() => {}); }, 4000);
-    window.__tzb = { playBeam, toast, testTap, paintLive, voice, S, decideNow, handleSignal, onHook, poll, tick, report, render, loadStrategies, kill, setEnabled, chooseAccount, fire, prepare };      // for the tests and for debugging in the console
+    window.__tzb = { judgeChart, playBeam, toast, testTap, paintLive, voice, S, decideNow, handleSignal, onHook, poll, tick, report, render, loadStrategies, kill, setEnabled, chooseAccount, fire, prepare };      // for the tests and for debugging in the console
     render(true);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();

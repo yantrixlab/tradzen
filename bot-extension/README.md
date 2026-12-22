@@ -27,6 +27,9 @@ The bot needs **no other extension**: it reads the prices and the chart history 
 * **Kill switch** (panel) and automatic stops: broker did not confirm an order within 8 s, order opened on the wrong account, 3 failed attempts in a row, page left the real account, arming ran out.
 * Mode **Ask me for each trade** (live default) prepares the page and waits for you to press *Take trade*.
 
+## Signals from your own chart
+While the bot runs, each time a candle of the chart on screen closes it asks your server to judge the strategy you picked on **those** candles (the ones the preview draws). So a signal the preview marks is a signal the bot acts on. For that pair and timeframe this replaces the server's own signal stream, which is built from candles the server collects itself and can differ. Nothing from this check is stored or counted in the strategy's record. It works on 15 s, 30 s, 1, 5 and 15 minute charts, not for the AI or consensus strategies.
+
 ## Recovery after a loss (MTG and Fibonacci)
 Settings → **After a loss**, per account, off by default. Choose 1, 2 or 3 steps.
 * **MTG: win it back** - the next stake is what was lost divided by the payout of the pair being traded, rounded up: after losing 100, 112.36 at 89% or 129.88 at 77%. **A win gives back** can also add the first stake's normal win.

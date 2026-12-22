@@ -122,6 +122,25 @@ def test_the_built_in_is_a_valid_paper_strategy():
     assert spec_mod.validate_spec(B["spec"])["errors"] == [] and B["status"] == "paper"
 
 
+def test_a_strategy_judged_on_the_chart_gives_the_signal_the_preview_marks(tmp_path):
+    from app.engine import Engine
+    eng = Engine(tmp_path / "j.db")
+    d = next(d for d in eng.strategies.values() if d["key"] == "structure-shift-zones")
+    given = [[r["t"], r["o"], r["h"], r["l"], r["c"]] for r in rows_of(SETUP + [GREEN])]
+    pad = [[given[0][0] - 60 * (i + 1), given[0][1], given[0][2], given[0][3], given[0][4]] for i in range(80)][::-1]          # a strategy needs some history to warm up on
+    got = eng.judge_chart(d, "EURUSD_otc", 60, pad + given)
+    assert got["supported"] and got["dir"] == "CALL" and got["t"] == given[-1][0], got
+    ev = got["signal"]
+    assert ev["chart"] and ev["direction"] == "CALL" and ev["strategy_id"] == d["id"] and ev["target_t"] == given[-1][0] + 60 and ev["mode"] == "paper"
+    assert ev["id"] == eng.judge_chart(d, "EURUSD_otc", 60, pad + given)["signal"]["id"], "asked twice, the same signal"
+    assert not eng.signals and not eng.series, "nothing is recorded or stored"
+    assert eng.judge_chart(d, "EURUSD_otc", 60, pad + given[:-1])["signal"] is None
+    assert eng.judge_chart(d, "EURUSD_otc", 5, pad + given)["supported"] is False, "no 5 s signals"
+    holed = pad + given[:-4] + given[-2:]
+    assert eng.judge_chart(d, "EURUSD_otc", 60, holed)["signal"] is None, "a hole in the last candles pauses signals, as on the server"
+    eng.close()
+
+
 def test_the_preview_marks_the_candles_it_is_given(tmp_path):
     from app.engine import Engine
     eng = Engine(tmp_path / "p.db")
