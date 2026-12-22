@@ -1,6 +1,6 @@
 /* Tradzen Bot - the zone preview that lies over the Quotex chart.
  *
- * It is our OWN chart of the same pair and timeframe, drawn over Quotex's one: candles from the Tradzen server with the demand / supply zones, the signal candles (yellow
+ * It is our OWN chart of the same pair and timeframe, drawn over Quotex's one: the candles the tab itself received (book.js) with the demand / supply zones, the signal candles (yellow
  * boxes), the swing zigzag and the structure breaks of "Structure Shift Zones". It is not painted onto Quotex's candles: their scale and scroll position cannot be read, so
  * lines drawn there would sit at the wrong price. It only reads; it never touches the Buy / Sell buttons, and the pair tabs above the chart stay free.
  *
@@ -8,7 +8,7 @@
  */
 (() => {
   'use strict';
-  const EVERY = 1000;              // ms between refreshes; a new pair or timeframe refreshes at once
+  const EVERY = 300;               // ms between redraws; a new pair or timeframe redraws at once
   const TOP_CLEAR = 142;           // px from the top of the window left free for Quotex's header and pair tabs
   const COL = { bg: '#0f1424', grid: 'rgba(255,255,255,.06)', text: '#8a94a8', up: '#22c55e', dn: '#ef4444', demand: '#22ff55', supply: '#ff1f8f', label: '#ffe600', mark: '#ffe600', line: '#ffffff', price: '#3b9dff' };
 
@@ -127,9 +127,18 @@
 
   const tfText = (s) => (s >= 60 && s % 60 === 0 ? s / 60 + ' min' : s + ' s');
 
-  /** The overlay on a page. send(message) -> the background's answer. onClose() is called when the ✕ is pressed. */
-  function create(doc, win, send, onClose) {
-    let host = null, canvas = null, title = null, note = null, on = false, symbol = null, tf = null, data = null, why = '', busy = false, timer = 0, asked = '';
+  /** How many candles are missing between the first and the last of a list. */
+  function holes(rows, tf) {
+    let n = 0;
+    for (let i = 1; i < rows.length; i++) n += Math.max(0, Math.round((rows[i].t - rows[i - 1].t) / tf) - 1);
+    return n;
+  }
+
+  /** The overlay on a page. The candles come from the tab's own candle book (book.js), so they are what Quotex's chart holds and move with every tick; the server is asked
+   *  for the zones on them each time a candle ends. send(message) -> the background's answer. onClose() is called when the ✕ is pressed. */
+  function create(doc, win, send, onClose, book) {
+    let host = null, canvas = null, title = null, note = null, on = false, symbol = null, tf = null, why = '', busy = false, timer = 0;
+    let marks = null, marked = '', retryAt = 0, data = null;
 
     function mount() {
       host = doc.createElement('div'); host.id = 'tzb-preview';
@@ -143,12 +152,24 @@
       doc.documentElement.appendChild(host);
     }
 
+    /** The candles as they are now: the finished ones and the running one. */
+    function read() {
+      const rows = symbol && tf && book ? book.candles(symbol, tf, 700) : [];
+      const now = rows.length ? book.now(symbol) : 0;
+      const closed = rows.filter((c) => c.t + tf <= now), forming = rows.find((c) => c.t + tf > now) || null;
+      return { closed, forming };
+    }
+
     function paint() {
       if (!on || !host) return;
       const box = canvas.parentNode, r = chartRect(doc, win), ratio = win.devicePixelRatio || 1;
       box.style.left = r.x + 'px'; box.style.top = r.y + 'px'; box.style.width = r.w + 'px'; box.style.height = r.h + 'px';
+      const { closed, forming } = read(), missing = tf ? holes(closed.slice(-110), tf) : 0;
+      data = { ...(marks || {}), candles: closed, forming };
       title.textContent = `${symbol ? symbol.replace(/_otc$/i, ' OTC') : 'pair unknown'} · ${tf ? tfText(tf) : 'timeframe unknown'} · Structure Shift Zones`;
-      note.textContent = why || (data && data.have < 60 ? `only ${data.have} candles known - zones need more history` : '');
+      note.textContent = !symbol || !tf ? 'the pair or the chart timeframe cannot be read from the page yet'
+        : !closed.length && !forming ? 'no candles from this chart yet - press F5 on this tab'
+          : why || (missing ? `${missing} candle${missing === 1 ? '' : 's'} missing from what Quotex sent - press F5 on this tab` : closed.length < 60 ? `only ${closed.length} candles known - zones need more history` : '');
       const ctx = canvas.getContext && canvas.getContext('2d');
       if (!ctx) return;
       const cw = Math.round(r.w * ratio), ch = Math.round(r.h * ratio);
@@ -157,26 +178,32 @@
       draw(ctx, data, r.w, r.h);
     }
 
-    async function refresh() {
-      if (!on || busy) return;
-      if (!symbol || !tf) { why = 'the pair or the chart timeframe cannot be read from the page yet'; data = null; paint(); return; }
-      const want = symbol + '|' + tf;
-      busy = true; asked = want;
+    /** Ask for the zones when the finished candles changed (a candle ended, or history arrived). */
+    async function analyse() {
+      if (!on || busy || Date.now() < retryAt) return;
+      const { closed } = read();
+      if (closed.length < 2) return;
+      const want = symbol + '|' + tf, stamp = `${want}|${closed.length}|${closed[0].t}|${closed[closed.length - 1].t}|${closed[closed.length - 1].c}`;
+      if (stamp === marked) return;
+      busy = true;
       try {
-        const res = await send({ t: 'chart', symbol, tf });
+        const res = await send({ t: 'chart', symbol, tf, candles: closed.slice(-650).map((c) => [c.t, c.o, c.h, c.l, c.c]) });
         if (!on || want !== symbol + '|' + tf) return;                  // the pair changed while the answer was on its way
         if (!res) why = 'the extension did not answer - reload this tab';
         else if (!res.ok) why = res.why || res.err || 'no answer from the server';
-        else { data = res; why = ''; }
+        else { marks = { zones: res.zones, signals: res.signals, swings: res.swings, breaks: res.breaks }; marked = stamp; why = ''; }
+        if (why) retryAt = Date.now() + 3000;
         paint();
-      } finally { busy = false; if (on && asked !== symbol + '|' + tf) refresh(); }
+      } finally { busy = false; }
     }
 
-    /** What is on the Quotex page now; a change is fetched at once, not at the next second. */
+    const refresh = () => { paint(); return analyse(); };
+
+    /** What is on the Quotex page now; a change is shown at once, not at the next turn. */
     function update(sym, t) {
       if (sym === symbol && t === tf) return;
-      symbol = sym; tf = t; data = null; why = '';
-      if (on) { paint(); refresh(); }
+      symbol = sym; tf = t; marks = null; marked = ''; why = ''; retryAt = 0;
+      if (on) refresh();
     }
 
     function set(value) {
@@ -184,10 +211,10 @@
       if (next === on) return;
       on = next;
       if (on) {
-        mount(); paint(); refresh();
+        mount(); refresh();
         timer = win.setInterval(() => { if (!doc.hidden) refresh(); }, EVERY);
       } else {
-        win.clearInterval(timer); timer = 0; data = null; why = '';
+        win.clearInterval(timer); timer = 0; marks = null; marked = ''; why = ''; retryAt = 0;
         if (host) host.remove(); host = null;
       }
     }
@@ -195,7 +222,7 @@
     return { set, update, isOn: () => on, refresh };
   }
 
-  const api = { chartRect, draw, create, zigzag };
+  const api = { chartRect, draw, create, zigzag, holes };
   if (typeof window !== 'undefined') window.TZB_PREVIEW = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })();

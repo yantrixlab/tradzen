@@ -776,7 +776,7 @@
   let preview = null;
   function showPreview(on) {
     if (!PV) return;
-    if (!preview) preview = PV.create(document, window, send, () => { store.set({ tzbPreview: false }); render(true); });
+    if (!preview) preview = PV.create(document, window, send, () => { store.set({ tzbPreview: false }); render(true); }, window.TZB_BOOK);
     preview.update(pageSymbol(), chartNow());
     preview.set(on);
   }

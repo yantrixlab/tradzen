@@ -65,10 +65,12 @@ def test_overlapping_batches_report_only_new_rows():
 
 def test_unusual_timeframes_are_stored_but_not_traded():
     e = make()
-    note = send(e, raw(NOW - 100 * 30, 80, tf=30))
+    note = send(e, raw(NOW - 100 * 120, 80, tf=120))
     assert note["result"] == "stored (not traded)", note
-    assert count(e, 30) == 80
-    assert (SYM, 30) not in e.series
+    assert count(e, 120) == 80
+    assert (SYM, 120) not in e.series
+    fast = send(e, raw(NOW - 100 * 30, 80, tf=30))              # 30 s charts are traded: their history also warms the live series
+    assert fast["result"] == "seeded" and count(e, 30) == 80 and len(e.series[(SYM, 30)].rows) == 80, fast
     bad = send(e, raw(NOW - 100 * 45, 20, tf=45))
     assert bad["result"].startswith("ignored"), bad
 

@@ -20,7 +20,8 @@ async function api(path, c, opt = {}) {
   if (c.token) headers.Authorization = 'Bearer ' + c.token;
   const ctl = new AbortController(), limit = opt.timeout || 6000, timer = setTimeout(() => ctl.abort(), limit), t0 = Date.now();
   try {
-    const r = await fetch(c.url + path, { headers, signal: ctl.signal, cache: 'no-store' });
+    if (opt.body !== undefined) headers['Content-Type'] = 'application/json';
+    const r = await fetch(c.url + path, { headers, signal: ctl.signal, cache: 'no-store', ...(opt.body !== undefined ? { method: 'POST', body: JSON.stringify(opt.body) } : {}) });
     if (!r.ok) throw new Error(r.status === 401 ? 'HTTP 401: the access token is missing, wrong or revoked' : r.status === 403 ? 'HTTP 403: this token may not read signals' : 'HTTP ' + r.status);
     const d = r.headers.get('Date');
     if (d && !opt.held) {                          // (a held long poll says nothing about the clock: its round trip is the wait) the server's clock against this computer's, at the middle of the round trip (1 s resolution is enough for a 6-8 s entry window)
@@ -58,14 +59,14 @@ async function strategies(m) {
   } catch (e) { return { ok: false, list: [], err: String((e && e.message) || e) }; }
 }
 
-/** The zone preview over the chart: candles, zones and signal candles of the pair and timeframe on the page. */
+/** The zone preview over the chart: the zones and signal candles on the candles this tab's chart holds (book.js). */
 async function chartData(m) {
   if (!/^[A-Za-z0-9_]{3,24}$/.test(String(m.symbol || '')) || !(+m.tf > 0)) return { ok: false, why: 'the pair or the chart timeframe is unknown' };
   try {
-    return await api('/api/bot/chart?symbol=' + m.symbol + '&tf=' + Math.round(+m.tf), await conn(), { timeout: 5000 });
+    return await api('/api/bot/chart', await conn(), { timeout: 8000, body: { symbol: m.symbol, tf: Math.round(+m.tf), candles: Array.isArray(m.candles) ? m.candles.slice(-1000) : [] } });
   } catch (e) {
     const err = String((e && e.message) || e);
-    return { ok: false, err: err === 'HTTP 404' ? 'your Tradzen server does not have the preview yet - deploy the latest version' : err };
+    return { ok: false, err: err === 'HTTP 404' || err === 'HTTP 405' ? 'your Tradzen server does not have the preview yet - deploy the latest version' : err };
   }
 }
 

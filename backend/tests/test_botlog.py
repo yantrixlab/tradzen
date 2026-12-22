@@ -285,14 +285,16 @@ def _preview_route_checks():
     assert adm.post("/api/auth/login", json={"username": ADMIN, "password": ADMIN_PW}).status_code == 200
     tok = {"Authorization": f"Bearer {adm.post('/api/tokens', json={'label': 'bot'}, headers=H).json()['secret']}"}
     ext = _client(main)
-    url = "/api/bot/chart?symbol=NZDJPY_otc&tf=15"
-    assert ext.get(url).status_code == 401
-    got = ext.get(url, headers=tok).json()
+    url, body = "/api/bot/chart", {"symbol": "NZDJPY_otc", "tf": 15, "candles": [[1_700_000_010 + 15 * i, 1.0, 1.2, 0.9, 1.1] for i in range(5)]}
+    assert ext.post(url, json=body, headers=H).status_code == 401
+    got = ext.post(url, json=body, headers={**tok, **H}).json()
     assert got["ok"] is False and "not available" in got["why"], "not until staff offer the strategy to the bot"
     sid = next(s["id"] for s in adm.get("/api/strategies").json() if s["key"] == "structure-shift-zones")
     assert adm.put(f"/api/strategies/{sid}/bot", json={"on": True}, headers=H).status_code == 200
-    got = ext.get(url, headers=tok).json()
-    assert got["ok"] is True and got["symbol"] == "NZDJPY_otc" and got["tf"] == 15 and got["candles"] == [] and got["zones"] == []
+    got = ext.post(url, json=body, headers={**tok, **H}).json()
+    assert got["ok"] is True and got["symbol"] == "NZDJPY_otc" and got["tf"] == 15 and got["have"] == 5 and got["signals"] == []
     assert main.engine.bot_wanted.get(("NZDJPY_otc", 15)), "a previewed chart is judged on fast candles too"
-    assert ("NZDJPY_otc", 15) not in main.engine.series, "asking for a pair creates nothing"
-    assert ext.get("/api/bot/chart?symbol=bad%20name!&tf=15", headers=tok).status_code == 400
+    assert ("NZDJPY_otc", 15) not in main.engine.series, "the candles sent for the preview are not stored"
+    assert ext.post(url, json={**body, "symbol": "bad name!"}, headers={**tok, **H}).status_code == 422
+    assert ext.post(url, json={**body, "candles": [[1, 0, 1, 1, 1]]}, headers={**tok, **H}).status_code == 400
+    assert ext.post(url, json={**body, "candles": body["candles"] * 300}, headers={**tok, **H}).status_code == 422

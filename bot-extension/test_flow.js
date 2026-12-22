@@ -5,7 +5,7 @@ const fs = require('fs');
 const { build, JSDOM } = require('./test_fixture.js');
 if (!JSDOM) { console.log('flow tests skipped (jsdom not installed; set JSDOM_PATH)'); process.exit(0); }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const code = ['core.js', 'page.js', 'preview.js', 'content.js'].map((f) => fs.readFileSync(__dirname + '/' + f, 'utf8'));
+const code = ['core.js', 'page.js', 'book.js', 'preview.js', 'content.js'].map((f) => fs.readFileSync(__dirname + '/' + f, 'utf8'));
 
 const NOW = () => Date.now() / 1000;
 const signal = (o = {}) => ({
@@ -44,15 +44,20 @@ const openMsg = (ev, o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/open',
 const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d: { deals: [{ id: 555, amount: 1, profit: 1.83, ...o }] } });
 
 (async () => {
-  // ---- 0. the zone preview over the chart: the button lays it over the page, it asks for the pair and timeframe on screen, the choice is remembered, the ✕ closes it
+  // ---- 0. the zone preview over the chart: the button lays it over the page, it sends the server the candles this tab holds, the choice is remembered, the ✕ closes it
   {
     const p = await start();
+    const min = Math.floor(NOW() / 60) * 60, rows = [5, 4, 3, 2, 1].map((n) => [min - 60 * n, 1, 1.1, 1.2, 0.9, 20, min - 60 * n + 59]);
+    p.w.TZB_BOOK.history('NZDCHF_otc', 60, rows, [[NOW(), 1.15]]);
     const shadow = () => p.d.getElementById('tzb-host').shadowRoot, btn = () => shadow().querySelector('[data-a="preview"]'), over = () => p.d.getElementById('tzb-preview');
     assert(btn() && /Show zone preview/.test(btn().textContent) && !over());
     btn().click(); await sleep(40);
     assert(over(), 'the overlay is on the page');
     const asked = p.sent.filter((m) => m.t === 'chart').at(-1);
     assert.deepStrictEqual([asked.symbol, asked.tf], ['NZDCHF_otc', 60]);
+    const given = JSON.parse(JSON.stringify(asked.candles));              // a plain copy: the page runs in another realm
+    assert.deepStrictEqual(given.map((c) => c[0]), rows.map((r) => r[0]), 'the finished candles, not the running one');
+    assert.deepStrictEqual(given[0].slice(1), [1, 1.2, 0.9, 1.1], 'open, high, low, close');
     assert.strictEqual(p.mem.tzbPreview, true); assert(/Hide zone preview/.test(btn().textContent));
     assert(/NZDCHF OTC · 1 min/.test(over().shadowRoot.querySelector('.t').textContent), over().shadowRoot.querySelector('.t').textContent);
     assert.strictEqual(p.log.buy + p.log.sell, 0, 'looking never trades');

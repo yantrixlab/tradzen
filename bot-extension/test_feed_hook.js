@@ -38,14 +38,13 @@ function boot(extra = {}) {
   assert(first.some((i) => i.k === 't' && i.d[0][0] === 'EURUSD_otc'), 'the held price goes out');
   assert(h.posted.some((p) => p.__tzfPing), 'the tap pings the relay in case it loaded first');
 
-  // prices: any pair passes until the server says which it wants; then only those in full, the rest at one tick a second
+  // prices: the tap hands over every tick of every pair (the relay cuts them down for the server, see test_book.js)
   h = boot(); h.message({ __tzfReady: 1 }); h.posted.length = 0;
-  h.message({ __tzfWant: ['EURUSD_otc'] });
   for (let n = 0; n < 5; n++) h.bin('quotes/stream', [['EURUSD_otc', 1700000000 + n, 1.08 + n / 1000, 1], ['GBPJPY_otc', 1700000000 + n, 190 + n, 0]]);
   await h.wait();
   const ticks = h.items().filter((i) => i.k === 't').flatMap((i) => i.d);
-  assert.strictEqual(ticks.filter((t) => t[0] === 'EURUSD_otc').length, 5, 'every tick of a wanted pair');
-  assert.strictEqual(ticks.filter((t) => t[0] === 'GBPJPY_otc').length, 1, 'one tick of an unwanted pair: it only says the pair is open here');
+  assert.strictEqual(ticks.filter((t) => t[0] === 'EURUSD_otc').length, 5);
+  assert.strictEqual(ticks.filter((t) => t[0] === 'GBPJPY_otc').length, 5);
   assert.deepStrictEqual(ticks[0], ['EURUSD_otc', 1700000000, 1.08, 1], 'a tick is [pair, time, price, direction]');
 
   // the pair and timeframe on screen
@@ -63,6 +62,8 @@ function boot(extra = {}) {
   assert(row && row.asset === 'NZDJPY_otc', 'a history item for the pair');
   assert.deepStrictEqual(row.rows.map((r) => r[0]), [0, 15, 30, 45, 60, 75, 90].map((o) => T0 + o), 'aggregated candles + three built from ticks, no hole between them');
   assert.strictEqual(row.rows[4][5], 15, 'a built candle counts its ticks');
+  const raw = h.items().find((i) => i.k === 'hr');
+  assert.deepStrictEqual([raw.asset, raw.period, raw.rows.length, raw.ticks.length], ['NZDJPY_otc', 15, 4, 45], 'the candle book gets the history exactly as Quotex sent it');
   // the same answer for a 1-minute chart whose ticks start mid-candle: that first candle is NOT invented
   h.posted.length = 0;
   const min0 = 1700000040;                                  // a multiple of 60

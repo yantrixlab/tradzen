@@ -26,12 +26,13 @@ import re
 import statistics
 import time
 
-from .candles import TFS, infer_tf, is_display_only, rows_from_history
+from .candles import FAST_TFS, TFS, infer_tf, is_display_only, rows_from_history
 
 SYMBOL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]{1,31}$")
 MAX_ROWS = 1000                  # candles in one history item
 MAX_ITEMS = 12                   # history items in one /ingest batch
 MAX_AGE = 800 * 86400            # older than this is not accepted
+MEMORY_CANDLES = 1000           # contributed candles at most this many candles old also join the live memory (the longest any strategy looks back)
 CLOSE_SLACK = 5                  # a candle must have ended at least this many seconds ago
 RANGE_LIMIT = 0.25               # (high - low) / close above this is not a candle
 JUMP_LIMIT = 0.05                # open vs the previous close of the neighbouring candle
@@ -279,13 +280,15 @@ class Contributions:
         return _rel(med, near[1]) <= LEVEL_LIMIT
 
     def _into_memory(self, sym: str, tf: int, fresh: list[dict], uid: int, now: float) -> None:
-        """New candles that fall inside what the engine holds in memory join it (a hole the feed missed is closed at once); the 5m / 15m candles that become complete are added."""
-        series = self.engine.series.get((sym, tf))
-        if series is not None and series.rows:
-            first = min(series.rows)
-            for r in fresh:
-                if r["t"] >= first and r["t"] not in series.rows:
-                    series.rows[r["t"]] = {k: r[k] for k in ("t", "o", "h", "l", "c", "n")}
+        """New candles that are recent enough for a strategy to look at join what the engine holds in memory (a hole the feed missed is closed at once, and the history a chart
+        brought when it was opened is there to warm up on, not only after a restart); the 5m / 15m candles that become complete are added. Months-old scroll-back stays in the
+        database only."""
+        recent = [r for r in fresh if r["t"] >= now - MEMORY_CANDLES * tf]
+        if recent and (tf in TFS or tf in FAST_TFS):
+            series = self.engine._series(sym, tf)
+            for r in recent:
+                if r["t"] not in series.rows:
+                    series.put({k: r[k] for k in ("t", "o", "h", "l", "c", "n")})
         if tf in TFS:                                                            # timeframes that are only stored (not traded) build nothing above them
             self.engine._derive_higher(sym, tf, fresh[0]["t"], fresh[-1]["t"], now - CLOSE_SLACK, source=f"contrib:{uid}", only_missing=True)
             self.engine._flush(force=True)

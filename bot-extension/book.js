@@ -1,0 +1,133 @@
+/* Tradzen Bot - the candle book: every candle of the charts this tab has shown, built here from what Quotex itself sends.
+ *
+ * Quotex gives a tab (1) the history of the chart it opens - finished candles plus the raw [time, price] ticks of the last minutes - and (2) every live tick after that.
+ * The book folds both together, so it holds what the chart on screen holds, including the candle that was running while the page loaded. The preview is drawn from it, and
+ * finished candles are offered to the server (which drops a candle it only saw part of), so no hole stays behind.
+ *
+ * Runs in the isolated world at document_start, next to feed-relay.js. Nothing is invented: a candle exists only if Quotex sent it or a tick inside it.
+ * window.TZB_BOOK = one book; window.TZB_BOOK_NEW() = a fresh one (tests).
+ */
+(() => {
+  'use strict';
+  const GAP = 20;                       // seconds without a tick: the candle around it is incomplete (the server's own rule)
+  const HEAL_AFTER = 6;                 // seconds after a candle ended before it is offered to the server (it takes only candles that ended 5 s ago)
+  const HEAL_ROWS = 8;                  // how many of the newest finished candles are offered each time one ends
+  const SERVER_TFS = [15, 30, 60, 300, 900];
+  const MAX_ROWS = 1500, MAX_SERIES = 24, TICK_KEEP = 900;
+  const openSlack = (tf) => (tf < 60 ? 6 : 20);
+  const secs = (t) => (t > 1e11 ? t / 1000 : t);
+
+  function create() {
+    const series = new Map();            // "asset|tf" -> { asset, tf, m: Map(open time -> candle), used }
+    const recent = new Map();            // asset -> its latest ticks, for a timeframe opened afterwards
+    const clock = new Map();             // asset -> time of its newest tick (Quotex's clock)
+    const healed = new Map();            // "asset|tf" -> open time of the newest candle offered to the server
+    let uses = 0;
+
+    function get(asset, tf, make) {
+      const key = asset + '|' + tf;
+      let s = series.get(key);
+      if (!s && make) {
+        s = { asset, tf, m: new Map(), used: 0 };
+        series.set(key, s);
+        for (const [ts, p] of recent.get(asset) || []) fold(s, ts, p);
+        if (series.size > MAX_SERIES) {
+          const old = [...series].sort((a, b) => a[1].used - b[1].used)[0];
+          if (old && old[1] !== s) series.delete(old[0]);
+        }
+      }
+      if (s) s.used = ++uses;
+      return s || null;
+    }
+
+    function trim(s) {
+      if (s.m.size <= MAX_ROWS) return;
+      for (const t of [...s.m.keys()].sort((a, b) => a - b).slice(0, s.m.size - MAX_ROWS)) s.m.delete(t);
+    }
+
+    /** One tick into the candle it belongs to. */
+    function fold(s, ts, price) {
+      const t = Math.floor(ts / s.tf) * s.tf;
+      const c = s.m.get(t);
+      if (!c) { s.m.set(t, { t, o: price, h: price, l: price, c: price, first: ts, last: ts, n: 1, gap: false, whole: false }); trim(s); return; }
+      if (ts - c.last > GAP) c.gap = true;
+      if (price > c.h) c.h = price;
+      if (price < c.l) c.l = price;
+      if (ts >= c.last) { c.c = price; c.last = ts; }
+      if (!c.whole && ts < c.first) { c.o = price; c.first = ts; }
+      c.n++;
+    }
+
+    function tick(asset, ts, price) {
+      if (typeof asset !== 'string' || !Number.isFinite(ts) || !Number.isFinite(price) || price <= 0) return;
+      ts = secs(ts);
+      if (ts > (clock.get(asset) || 0)) clock.set(asset, ts);
+      let q = recent.get(asset);
+      if (!q) recent.set(asset, q = []);
+      q.push([ts, price]);
+      if (q.length > TICK_KEEP * 2) q.splice(0, q.length - TICK_KEEP);
+      for (const s of series.values()) if (s.asset === asset) fold(s, ts, price);
+    }
+
+    /** A chart's history answer. rows: [time, open, close, high, low, ticks, lastTick] (Quotex's order); ticks: the raw [time, price] of the last minutes. */
+    function history(asset, tf, rows, ticks) {
+      if (typeof asset !== 'string' || !(tf >= 1) || tf > 86400) return;
+      const s = get(asset, tf, true);
+      for (const r of Array.isArray(rows) ? rows : []) {
+        if (!Array.isArray(r) || ![r[0], r[1], r[2], r[3], r[4]].every(Number.isFinite)) continue;
+        const t = Math.floor(secs(r[0]) / tf) * tf, o = r[1], close = r[2], h = r[3], l = r[4];
+        const last = Number.isFinite(r[6]) ? secs(r[6]) : t + tf - 1, whole = last >= t + tf - (tf < 60 ? 10 : 45);
+        const c = s.m.get(t);
+        if (!c) s.m.set(t, { t, o, h, l, c: close, first: t, last, n: Number.isFinite(r[5]) ? r[5] : 0, gap: false, whole });
+        else {
+          c.o = o; c.first = t; c.h = Math.max(c.h, h); c.l = Math.min(c.l, l);
+          if (last >= c.last) { c.c = close; c.last = last; }
+          if (whole) c.whole = true;
+        }
+        if (last > (clock.get(asset) || 0)) clock.set(asset, last);
+      }
+      for (const e of Array.isArray(ticks) ? ticks : []) {
+        if (!Array.isArray(e) || !Number.isFinite(e[0]) || !Number.isFinite(e[1])) continue;
+        const ts = secs(e[0]);
+        fold(s, ts, e[1]);
+        if (ts > (clock.get(asset) || 0)) clock.set(asset, ts);
+      }
+      trim(s);
+    }
+
+    /** Is this candle the whole story: Quotex's own finished candle, or one whose ticks were seen from its start to its end without a hole. */
+    function complete(c, tf, now) {
+      if (c.whole) return true;
+      if (c.gap || c.first - c.t > openSlack(tf)) return false;
+      return now < c.t + tf || c.t + tf - c.last <= GAP;
+    }
+
+    /** The newest `n` candles, oldest first: { t, o, h, l, c, ok }. */
+    function candles(asset, tf, n = 700) {
+      if (!asset || !(tf >= 1)) return [];
+      const s = get(asset, tf, recent.has(asset));
+      if (!s) return [];
+      const now = clock.get(asset) || 0;
+      return [...s.m.keys()].sort((a, b) => a - b).slice(-n).map((t) => { const c = s.m.get(t); return { t, o: c.o, h: c.h, l: c.l, c: c.c, ok: complete(c, tf, now) }; });
+    }
+
+    /** When a candle of the chart on screen has just ended: the newest finished, complete candles as a history item for the server, else null. */
+    function heal(asset, tf) {
+      if (!asset || SERVER_TFS.indexOf(tf) < 0) return null;
+      const s = get(asset, tf, recent.has(asset)), now = clock.get(asset) || 0;
+      if (!s) return null;
+      const done = [...s.m.keys()].sort((a, b) => a - b).map((t) => s.m.get(t)).filter((c) => c.t + tf + HEAL_AFTER <= now && complete(c, tf, now)).slice(-HEAL_ROWS);
+      const key = asset + '|' + tf;
+      if (done.length < 2 || done[done.length - 1].t <= (healed.get(key) || 0)) return null;
+      healed.set(key, done[done.length - 1].t);
+      return { k: 'h', asset, rows: done.map((c) => [c.t, c.o, c.c, c.h, c.l, c.n, c.last]) };
+    }
+
+    return { tick, history, candles, heal, now: (asset) => clock.get(asset) || 0 };
+  }
+
+  const root = typeof window !== 'undefined' ? window : globalThis;
+  root.TZB_BOOK_NEW = create;
+  if (!root.TZB_BOOK) root.TZB_BOOK = create();
+  if (typeof module !== 'undefined' && module.exports) module.exports = { create };
+})();

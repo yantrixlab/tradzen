@@ -89,7 +89,6 @@ class Engine:
         self.contrib_seen: dict[int, dict] = {}          # account id -> the last time its tab sent chart history and what the server answered (on / wait / paused / busy / off)
         self.hist_notes: dict[str, dict] = {}            # pair -> what the last chart history received for it was and what was done with it (for the bot's Diagnostics)
         self.bot_wanted: dict[tuple, float] = {}        # (symbol, timeframe) -> when a bot last said it has that pair and chart open: fast candles are judged for it for a while
-        self._previews: dict[tuple, tuple] = {}         # (symbol, timeframe) -> (newest closed candle, marks) for the bot's preview overlay
         self.bot_probe_pairs: dict[tuple, dict] = {}    # (strategy id, symbol, timeframe) -> that pair's last answer: the panel shows the one for the chart the user has open
         self.bot_probe: dict[int, dict] = {}            # strategy id -> what its last evaluation said (for the bot panel: 'looked at N candles, last: <reason>')
         self._atr: dict[int, float] = {}          # signal id -> ATR at signal time (for outcome margins)
@@ -1651,34 +1650,24 @@ class Engine:
         return {"symbol": sym, "tf": tfv, "candles": series.tail(80), "offset": (lt["ts"] - lt["recv"]) if lt else 0.0, "last_price": lt["price"] if lt else None,
                 "gap": series.last_gap(tfv), "forming": {k: forming[k] for k in ("t", "o", "h", "l", "c", "n")} if forming else None, "sentiment": self.sentiment.get(sym)}
 
-    def shift_preview(self, sym: str, tf: int, shown: int = 120) -> dict:
-        """One chart as the Structure Shift Zones rule sees it, for the bot's preview overlay: the last `shown` closed candles, the running one, and the zones, signals,
-        swings and structure breaks on them. The rule is re-run only when a new candle has closed; the running candle is just passed through."""
-        series = self.series.get((sym, tf))
-        rows = series.bridged_tail(tf)[0] if series else []
-        forming = self.open.get((sym, tf))
-        out = {"symbol": sym, "tf": tf, "candles": [], "zones": [], "signals": [], "swings": [], "breaks": [], "have": len(rows),
-               "forming": {k: forming[k] for k in ("t", "o", "h", "l", "c")} if forming else None}
-        if not rows:
+    def shift_marks(self, candles: list[list[float]], tf: int, shown: int = 160) -> dict:
+        """The zones, signal candles, swings and structure breaks of Structure Shift Zones on candles the caller supplies ([t, o, h, l, c], oldest first): the chart a
+        user's own tab holds, for the bot's preview overlay. Nothing is stored and nothing else looks at them."""
+        series = Series()
+        for t, o, h, l, c in candles:
+            series.put({"t": int(t), "o": o, "h": h, "l": l, "c": c, "n": 1})
+        rows = series.bridged_tail(tf)[0][-evaluator.lookback({"indicators": [{"type": "shift"}]}):]          # read the way the strategy reads its own series
+        out = {"zones": [], "signals": [], "swings": [], "breaks": [], "have": len(rows)}
+        if len(rows) < 2:
             return out
-        stamp = (rows[-1]["t"], rows[-1]["c"], len(rows))
-        cached = self._previews.get((sym, tf))
-        if cached is None or cached[0] != stamp:
-            rows = rows[-evaluator.lookback({"indicators": [{"type": "shift"}]}):]          # the same candles the strategy is judged on
-            an = shiftzones.analyse(evaluator.build_df(rows))
-            n = len(rows)
-            first = max(0, n - shown)
-            t = lambda i: rows[i]["t"]                        # noqa: E731
-            marks = {"candles": [{k: r[k] for k in ("t", "o", "h", "l", "c")} for r in rows[first:]],
-                     "zones": [{"kind": z["kind"], "lo": z["lo"], "hi": z["hi"], "t0": t(z["base"]), "born": t(z["born"]), "t1": None if z["end"] is None else t(z["end"]), "why": z["why"]}
-                               for z in an["zones"] if z["end"] is None or z["end"] >= first],
-                     "signals": [{"t": t(z["confirm"]), "dir": "CALL" if z["kind"] == "demand" else "PUT"} for z in an["zones"] if z["confirm"] is not None and z["confirm"] >= first],
-                     "swings": [{"t": t(s["i"]), "kind": s["kind"], "price": s["price"]} for s in an["swings"] if s["i"] >= first],
-                     "breaks": [{"t": t(b["i"]), "from": t(b["from"]), "price": b["price"], "dir": b["dir"]} for b in an["breaks"] if b["i"] >= first]}
-            cached = self._previews[(sym, tf)] = (stamp, marks)
-            while len(self._previews) > 40:                     # only the charts somebody is looking at
-                self._previews.pop(next(iter(self._previews)))
-        out.update(cached[1])
+        an = shiftzones.analyse(evaluator.build_df(rows))
+        first = max(0, len(rows) - shown)
+        t = lambda i: rows[i]["t"]                        # noqa: E731
+        out["zones"] = [{"kind": z["kind"], "lo": z["lo"], "hi": z["hi"], "t0": t(z["base"]), "born": t(z["born"]), "t1": None if z["end"] is None else t(z["end"]), "why": z["why"]}
+                        for z in an["zones"] if z["end"] is None or z["end"] >= first]
+        out["signals"] = [{"t": t(z["confirm"]), "dir": "CALL" if z["kind"] == "demand" else "PUT"} for z in an["zones"] if z["confirm"] is not None and z["confirm"] >= first]
+        out["swings"] = [{"t": t(s["i"]), "kind": s["kind"], "price": s["price"]} for s in an["swings"] if s["i"] >= first]
+        out["breaks"] = [{"t": t(b["i"]), "from": t(b["from"]), "price": b["price"], "dir": b["dir"]} for b in an["breaks"] if b["i"] >= first]
         return out
 
     def mychart(self, uid: int, symbol: str | None = None, tf: int | None = None) -> dict:

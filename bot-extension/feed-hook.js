@@ -6,9 +6,9 @@
  * SHA-256 and only that leaves the browser, exactly as the Tradzen Sniffer does, so the server can tell your Quotex account is the one linked to your Tradzen account).
  * Never a session, a token, an e-mail, a balance or an order. Nothing is sent TO Quotex from here.
  *
- * Speed: ticks arrive many times a second for every pair Quotex streams. Only the pairs the SERVER asked for (`want`, sent back by the background worker) are passed on in full;
- * every other pair is reduced to one tick a second - enough for the server to know the pair is open here. Batches are handed to the relay on a microtask, not a timer (Chrome
- * throttles timers in background tabs to once a minute, which would deliver prices in late bursts).
+ * EVERY tick and the raw history of each chart are handed to the relay: the candle book (book.js) builds the chart's candles from them, so none is missing. The relay is what
+ * cuts the prices down before they go to the server. Batches are handed over on a microtask, not a timer (Chrome throttles timers in background tabs to once a minute, which would
+ * deliver prices in late bursts).
  *
  * When the Tradzen Sniffer is on the same page (it sets window.__qxsInstalled) the batches are marked `sniffer`, and the background worker leaves the feeding to it.
  */
@@ -22,8 +22,7 @@
   // ---------------------------------------------------------------- hand-over to the relay
   const feed = [];
   const FEED_MAX = 3000;
-  let queued = false, ready = false, want = null;                  // want: null = the server has not said yet (everything of every pair passes), else a Set of pairs
-  const seenAt = new Map();                                         // pair -> when its last one-a-second presence tick went out
+  let queued = false, ready = false;
   const push = (item) => {
     if (feed.length < FEED_MAX) feed.push(item);
     if (!queued) { queued = true; Promise.resolve().then(flush); }
@@ -43,14 +42,7 @@
     return out;
   }
   function ticksOut(ticks) {
-    const now = Date.now(), keep = [];
-    for (const t of ticks) {
-      const sym = t[0];
-      if (want === null || want.has(sym)) keep.push([sym, t[1], t[2], t[3] === undefined ? 0 : t[3]]);
-      else if (now - (seenAt.get(sym) || 0) >= 1000) { seenAt.set(sym, now); keep.push([sym, t[1], t[2], 0]); }       // not asked for: one tick a second says "this pair is open here"
-    }
-    if (keep.length) push({ k: 't', d: keep });
-    if (seenAt.size > 80) for (const [s, at] of seenAt) if (now - at > 60000) seenAt.delete(s);
+    push({ k: 't', d: ticks.map((t) => [t[0], t[1], t[2], t[3] === undefined ? 0 : t[3]]) });
   }
 
   // ---------------------------------------------------------------- chart history
@@ -105,9 +97,15 @@
     let rows = null;
     if (Array.isArray(arg.candles) && arg.candles.length && Array.isArray(arg.candles[0])) rows = arg.candles.map((r) => [r[0], r[1], r[2], r[3], r[4], r[5], r[6]]);          // time, open, close, high, low, ticks, lastTick
     else if (Array.isArray(arg.data) && arg.data.length && typeof arg.data[0] === 'object' && !Array.isArray(arg.data[0])) rows = arg.data.map((d) => [d.time, d.open, d.close, d.high, d.low, d.ticks, d.last_tick]);
+    const period = periodOf(arg, rows || []);
+    const raw = [];
+    for (const e of Array.isArray(arg.history) ? arg.history.slice(-TICK_MAX) : []) {
+      const t = Array.isArray(e) ? e[0] : e && (e.time !== undefined ? e.time : e.ts), p = Array.isArray(e) ? e[1] : e && e.price;
+      if (typeof t === 'number' && typeof p === 'number') raw.push([t, p]);
+    }
+    if (period > 0 && (rows || raw.length)) push({ k: 'hr', asset: arg.asset, period, rows: rows || [], ticks: raw });      // for the candle book, exactly as Quotex sent it
     if (Array.isArray(arg.history) && arg.history.length) {
       const have = rows || [];
-      const period = periodOf(arg, have);
       // the aggregated list may end with a stub of the candle that is running: it must not hide the candles before it
       const whole = (r) => typeof r[0] === 'number' && !(typeof r[6] === 'number' && period > 0 && r[6] < r[0] + period - tickGap(period));
       const afterT = have.reduce((m, r) => (whole(r) && r[0] > m ? r[0] : m), -Infinity);
@@ -160,15 +158,14 @@
   }
   taps.push(onEvent);
 
-  // the relay (isolated world) announces itself, and tells which pairs the server wants
+  // the relay (isolated world) announces itself
   if (typeof root.addEventListener === 'function') {
     root.addEventListener('message', (e) => {
       if (e.source !== root || !e.data) return;
       if (e.data.__tzfReady) { ready = true; flush(); }
-      else if (Array.isArray(e.data.__tzfWant)) want = new Set(e.data.__tzfWant.filter((s) => typeof s === 'string').slice(0, 60));
     });
   }
   push({ k: 'ev', e: 'hook-start' });                               // a new page load: the background forgets the account of this tab until it is seen again
   if (typeof root.postMessage === 'function') root.postMessage({ __tzfPing: 1 }, '*');           // in case the relay loaded first
-  root.__tzf = { drain: () => feed.splice(0), _candlesFromTicks: candlesFromTicks, setReady: () => { ready = true; }, getWant: () => want };
+  root.__tzf = { drain: () => feed.splice(0), _candlesFromTicks: candlesFromTicks, setReady: () => { ready = true; } };
 })();

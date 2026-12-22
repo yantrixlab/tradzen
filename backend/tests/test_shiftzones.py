@@ -122,16 +122,16 @@ def test_the_built_in_is_a_valid_paper_strategy():
     assert spec_mod.validate_spec(B["spec"])["errors"] == [] and B["status"] == "paper"
 
 
-def test_the_preview_carries_the_chart_its_zones_and_signals(tmp_path):
+def test_the_preview_marks_the_candles_it_is_given(tmp_path):
     from app.engine import Engine
     eng = Engine(tmp_path / "p.db")
     cs = SETUP + [GREEN]
-    for r in rows_of(cs):
-        eng._series("EURUSD_otc", 60).put(r)
-    got = eng.shift_preview("EURUSD_otc", 60)
-    assert got["have"] == len(cs) and len(got["candles"]) == len(cs) and got["forming"] is None
+    given = [[r["t"], r["o"], r["h"], r["l"], r["c"]] for r in rows_of(cs)]
+    got = eng.shift_marks(given, 60)
+    assert got["have"] == len(cs)
     assert got["signals"] == [{"t": rows_of(cs)[-1]["t"], "dir": "CALL"}]
     assert any(z["kind"] == "demand" and z["why"] == "used" for z in got["zones"])
     assert got["swings"] and got["breaks"]
-    assert eng.shift_preview("GBPUSD_otc", 60)["candles"] == []
+    assert not eng.series, "nothing is stored"
+    assert eng.shift_marks([], 60)["have"] == 0 and eng.shift_marks(given[:1], 60)["signals"] == []
     eng.close()

@@ -1,4 +1,4 @@
-// Tests for preview.js: what it draws for an answer of /api/bot/chart (a recording canvas), and where it puts itself.   node test_preview.js
+// Tests for preview.js: what it draws (a recording canvas), where it puts itself, and how it counts missing candles.   node test_preview.js
 const assert = require('assert');
 const P = require('./preview.js');
 
@@ -50,5 +50,10 @@ const el = (left, top, width, height, extra = {}) => ({ getBoundingClientRect: (
 const doc = { querySelectorAll: (s) => (s === 'canvas' ? [el(80, 60, 1400, 800), el(0, 0, 100, 40)] : [el(1500, 300, 150, 30, { value: '00:00:15' })]) };
 assert.deepStrictEqual(P.chartRect(doc, { innerWidth: 1900, innerHeight: 900 }), { x: 80, y: 142, w: 1310, h: 718 });
 assert.deepStrictEqual(P.chartRect({ querySelectorAll: () => [] }, { innerWidth: 1900, innerHeight: 900 }), { x: 96, y: 142, w: 1504, h: 718 }, 'no canvas found: a sensible default');
+
+// ---- missing candles are counted, so the overlay can say so
+assert.strictEqual(P.holes(candles, 15), 0);
+assert.strictEqual(P.holes([...candles.slice(0, 10), ...candles.slice(13)], 15), 3);
+assert.strictEqual(P.holes([], 15), 0);
 
 console.log('preview.js: all tests passed');

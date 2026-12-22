@@ -331,3 +331,25 @@ if __name__ == "__main__":
                 print("ok", name)
     finally:
         _cleanup()
+
+
+def test_contributed_candles_join_the_live_memory_so_the_strategies_see_the_whole_chart():
+    e = make()
+    give(e, 7, raw(NOW - 100 * 60, 100))
+    give(e, 7, raw(NOW - 100 * 15, 100, tf=15))
+    assert len(e.series[(SYM, 60)].rows) >= 100, "the minute chart's history is there to warm up on, not only after a restart"
+    assert len(e.series[(SYM, 15)].rows) == 100, "a 15 s chart too, although nothing was in memory for it"
+    rows, syn = e.series[(SYM, 15)].bridged_tail(15)
+    assert len(rows) == 100 and not syn
+    give(e, 7, raw(NOW - 5000 * 60, 100))
+    assert NOW - 5000 * 60 not in e.series[(SYM, 60)].rows, "old scroll-back stays in the database only"
+
+
+def test_a_candle_the_live_feed_missed_is_filled_from_the_chart():
+    e = make()
+    whole = raw(NOW - 40 * 15, 40, tf=15)
+    give(e, 7, [r for i, r in enumerate(whole) if i not in (30, 31)])
+    assert e.series[(SYM, 15)].bridged_tail(15)[0][30]["n"] == 0, "a hole is bridged with a flat candle"
+    give(e, 7, whole[-12:])
+    row = e.series[(SYM, 15)].bridged_tail(15)[0][30]
+    assert row["n"] == 20 and row["o"] == whole[30][1], "the real candle takes its place"
