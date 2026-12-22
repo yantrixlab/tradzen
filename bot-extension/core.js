@@ -4,7 +4,10 @@
  * and the expiry. It also writes the plain-language "why this trade" (the bias explanation) from the numbers the signal carries - it never invents a reason.
  *
  * What it does not do: predict anything. A bias is a reading of recent candles; the only evidence that a strategy works is its measured record, and that
- * record is shown next to every explanation together with the break-even win rate. There is no martingale / stake-doubling anywhere in this bot, on purpose.
+ * record is shown next to every explanation together with the break-even win rate.
+ *
+ * Recovery after a loss (MTG or Fibonacci, 1 to 3 steps) is OFF unless the account's settings switch it on. It changes how much is staked, never the odds of a candle: a run that
+ * loses every step loses all of its stakes. The hard cap per trade and the daily limits still apply to every step.
  */
 (function (root) {
   'use strict';
@@ -13,15 +16,19 @@
   const PROOF = ['off', 'breakeven', 'proven'];                 // how good a strategy's measured record must be before the bot may trade it
   const MODES = ['confirm', 'auto'];                           // confirm = you press Take trade; auto = the bot presses it
   const STAKE_KINDS = ['fixed', 'percent', 'advice'];          // fixed amount, % of the balance, or what Tradzen's Money management page advises
+  const RECOVERY = ['off', 'mtg', 'fib'];                      // after a loss: same stake / the stake that wins the loss back / the Fibonacci sequence
+  const MTG_WHEN = ['next', 'signal'];                         // the recovery trade: at once, same pair and side (the next candle) / with the next signal
+  const AIMS = ['loss', 'profit'];                             // MTG: a win gives back what was lost / the loss plus the first stake's normal win
+  const FIB = [1, 2, 3, 5];                                    // Fibonacci: times the first stake, for the first trade and steps 1 to 3
 
   const DEFAULT_ACCOUNT = {
     demo: {
-      mode: 'auto', stakeKind: 'fixed', stake: 1, stakePct: 1, maxStake: 10, maxStakePct: 100,
+      mode: 'auto', stakeKind: 'fixed', stake: 1, stakePct: 1, maxStake: 10, maxStakePct: 100, recovery: 'off', mtgSteps: 1, mtgWhen: 'next', mtgAim: 'loss',
       proof: 'off', minSample: 30, minPayout: 70, tiers: 'AB', otc: true, live: true, allow: '', block: '', strategies: [],
       maxTrades: 50, maxLosses: 5, dailyLoss: 0, dailyTarget: 0, cooldown: 0, maxLate: 8, followGuard: true, followChart: true, expiry: 'candle', expirySec: 60,
     },
     live: {
-      mode: 'confirm', stakeKind: 'fixed', stake: 1, stakePct: 1, maxStake: 2, maxStakePct: 2,
+      mode: 'confirm', stakeKind: 'fixed', stake: 1, stakePct: 1, maxStake: 2, maxStakePct: 2, recovery: 'off', mtgSteps: 1, mtgWhen: 'next', mtgAim: 'loss',
       proof: 'proven', minSample: 100, minPayout: 80, tiers: 'A', otc: true, live: true, allow: '', block: '', strategies: [],
       maxTrades: 10, maxLosses: 2, dailyLoss: 5, dailyTarget: 0, cooldown: 60, maxLate: 6, followGuard: true, followChart: true, expiry: 'candle', expirySec: 60,
     },
@@ -42,6 +49,7 @@
     const out = {
       mode: oneOf(r.mode, MODES, d.mode), stakeKind: oneOf(r.stakeKind, STAKE_KINDS, d.stakeKind),
       stake: num(r.stake, d.stake, 0.01, 100000), stakePct: num(r.stakePct, d.stakePct, 0.01, 100), maxStake: num(r.maxStake, d.maxStake, 0.01, 100000), maxStakePct: num(r.maxStakePct, d.maxStakePct, 0.01, 100),
+      recovery: oneOf(r.recovery, RECOVERY, d.recovery), mtgSteps: Math.round(num(r.mtgSteps, d.mtgSteps, 1, 3)), mtgWhen: oneOf(r.mtgWhen, MTG_WHEN, d.mtgWhen), mtgAim: oneOf(r.mtgAim, AIMS, d.mtgAim),
       proof: oneOf(r.proof, PROOF, d.proof), minSample: num(r.minSample, d.minSample, 1, 100000), minPayout: num(r.minPayout, d.minPayout, 0, 100),
       tiers: oneOf(r.tiers, ['A', 'AB'], d.tiers), otc: bool(r.otc, d.otc), live: bool(r.live, d.live), allow: text(r.allow, d.allow), block: text(r.block, d.block), strategies: keyList(r.strategies, d.strategies).slice(0, 1),
       maxTrades: Math.round(num(r.maxTrades, d.maxTrades, 0, 10000)), maxLosses: Math.round(num(r.maxLosses, d.maxLosses, 0, 1000)),
@@ -101,7 +109,7 @@
     const cap = (t, n) => { t = clean(t); if (t.length <= n) return t; const cut = t.slice(0, n), at = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('; ')); return (at > n / 2 ? cut.slice(0, at) : cut.replace(/\s+\S*$/, '')) + '.'; };
     if (kind === 'trade') {
       const ex = o.explain, l = (ex && ex.lines) || [];
-      return cap(['Taking a ' + o.side + ' trade.', l[0], l[1], l[2], ex && ex.proof && ex.proof.text, 'Stake ' + money(o.stake) + ' for ' + o.sec + ' seconds.'].filter(Boolean).join(' '), 700);
+      return cap(['Taking a ' + o.side + ' trade.', l[0], l[1], l[2], ex && ex.proof && ex.proof.text, o.step ? 'Recovery step ' + o.step + '.' : '', 'Stake ' + money(o.stake) + ' for ' + o.sec + ' seconds.'].filter(Boolean).join(' '), 700);
     }
     if (kind === 'result') return o.status === 'win' ? 'Win. Plus ' + money(Math.abs(o.net || 0)) + ' on ' + clean(o.name) + '.' : o.status === 'loss' ? 'Loss. Minus ' + money(Math.abs(o.net || 0)) + ' on ' + clean(o.name) + '.' : 'The trade on ' + clean(o.name) + ' ended level.';
     if (kind === 'skip') return cap('Skipped ' + clean(o.name) + '. ' + o.why, 240);
@@ -156,6 +164,49 @@
       net: Math.round(done.reduce((s, t) => s + (t.net || 0), 0) * 100) / 100, losingStreak: streak, winRate: wins + losses ? wins / (wins + losses) : null,
       lastOpenAt: rows.length ? rows[rows.length - 1].ts : null,
     };
+  }
+
+  // ------------------------------------------------------------------ recovery after a loss
+  const cents = (x) => Math.ceil(x * 100 - 1e-6) / 100;        // rounded UP: a win must really cover what it has to win back
+  const floorCents = (x) => Math.floor(x * 100 + 1e-6) / 100;
+  const NO_LADDER = Object.freeze({ step: 0, owed: 0, base: null });
+  const recoveryName = (a) => (a.recovery === 'fib' ? 'Fibonacci' : 'MTG');
+
+  /**
+   * Where the run of one account stands, read from the bot's own trades (so it survives a reload): { step, owed, base }. step 0 = nothing to recover.
+   * Only today's trades count, and only those placed while recovery was on. `from` = the time of the user's last "Start over". A win ends the run, a draw repeats the step,
+   * a loss moves one step on, and a loss on the last step ends it. A trade whose result is not known ends it too: the bot never stakes more on a guess.
+   */
+  function ladderState(trades, account, a, now, from, tzMin) {
+    if (!a || a.recovery === 'off') return NO_LADDER;
+    const key = dayKey(now, tzMin);
+    let last = null;
+    for (const t of trades || []) if (t.account === account && !t.test && t.status !== 'open' && t.ts >= (from || 0) && dayKey(t.ts, tzMin) === key && (!last || t.ts >= last.ts)) last = t;
+    if (!last || last.step === undefined || !['loss', 'draw'].includes(last.status)) return NO_LADDER;
+    if (last.status === 'draw') return { step: last.step, owed: last.owed || 0, base: last.base || last.stake };
+    if (last.step >= a.mtgSteps) return NO_LADDER;
+    const lost = typeof last.net === 'number' && last.net < 0 ? -last.net : last.stake;
+    return { step: last.step + 1, owed: Math.round(((last.owed || 0) + lost) * 100) / 100, base: last.base || last.stake };
+  }
+
+  /** The stake of one recovery step. MTG: exactly what wins `owed` back at this pair's payout. Fibonacci: the sequence times the first stake. Never under the broker's minimum of 1. */
+  function recoveryStake(a, step, owed, base, payout) {
+    if (a.recovery === 'fib') return Math.max(1, floorCents(base * FIB[Math.min(step, FIB.length - 1)]));
+    const p = payout / 100;
+    return Math.max(1, cents((owed + (a.mtgAim === 'profit' ? base * p : 0)) / p));
+  }
+
+  /** The whole run if every trade loses, at one payout: [{ step, stake, spent (all stakes so far), ifWin (the run's result if this one wins) }]. */
+  function ladderPlan(a, base, payout) {
+    const p = payout / 100, out = [];
+    if (!(base > 0) || !(p > 0)) return out;
+    let spent = 0;
+    for (let step = 0; step <= (a.recovery === 'off' ? 0 : a.mtgSteps); step++) {
+      const stake = step ? recoveryStake(a, step, spent, base, payout) : base, ifWin = Math.round((stake * p - spent) * 100) / 100;
+      spent = Math.round((spent + stake) * 100) / 100;
+      out.push({ step, stake, spent, ifWin });
+    }
+    return out;
   }
 
   // ------------------------------------------------------------------ the decision
@@ -223,7 +274,7 @@
     if (a.maxLosses && t.losingStreak >= a.maxLosses) return SKIP('max-losses', `${t.losingStreak} losses in a row (limit ${a.maxLosses}). The bot stays off for today; stop and review.`, { explain: ex });
     if (a.dailyLoss && -t.net >= a.dailyLoss) return SKIP('daily-loss', `Today's loss ${money(-t.net)} reached your limit of ${money(a.dailyLoss)}.`, { explain: ex });
     if (a.dailyTarget && t.net >= a.dailyTarget) return SKIP('daily-target', `Today's profit ${money(t.net)} reached your target of ${money(a.dailyTarget)}. Keep the win.`, { explain: ex });
-    if (a.cooldown && t.lastOpenAt && now - t.lastOpenAt < a.cooldown) return SKIP('cooldown', `Cooling down: ${Math.ceil(a.cooldown - (now - t.lastOpenAt))} s until the next trade is allowed.`, { explain: ex });
+    if (a.cooldown && !ev.mtg && t.lastOpenAt && now - t.lastOpenAt < a.cooldown) return SKIP('cooldown', `Cooling down: ${Math.ceil(a.cooldown - (now - t.lastOpenAt))} s until the next trade is allowed.`, { explain: ex });
 
     // stake: what you chose, never above either cap, never below the broker's minimum of 1
     const bal = page.balance;
@@ -236,13 +287,22 @@
     } else stake = a.stake;
     let cap = a.maxStake;
     if (bal) cap = Math.min(cap, bal * a.maxStakePct / 100);
-    stake = Math.floor(Math.min(stake, cap) * 100) / 100;
+    stake = floorCents(Math.min(stake, cap));
+    // recovery: a step is staked in full or not at all - a cut stake would not win the loss back, so the run is dropped and the first stake is used again
+    let step = 0, owed = 0, base = stake, note = '';
+    const lad = inp.ladder;
+    if (a.recovery !== 'off' && lad && lad.step > 0 && lad.step <= a.mtgSteps) {
+      const need = recoveryStake(a, lad.step, lad.owed, lad.base || stake, payout), limit = bal ? Math.min(cap, bal) : cap;
+      if (need <= limit + 1e-9) { stake = need; step = lad.step; owed = lad.owed; base = lad.base || base; }
+      else note = `${recoveryName(a)} step ${lad.step} needs ${money(need)}, more than your limit of ${money(limit)}, so this is a first stake again.`;
+    }
     if (stake < 1) return SKIP('stake-small', `The stake would be ${money(stake)}, under the broker's minimum of 1 (cap ${money(cap)}). Raise the cap or the stake.`, { explain: ex });
     if (bal && stake > bal) return SKIP('stake-balance', 'The stake is larger than the balance.', { explain: ex });
     // (a stake may carry the day past the loss limit by itself: the limit stops the NEXT trade, and the stake cap is what bounds a single loss)
 
     const expirySec = a.expiry === 'fixed' ? (a.followChart && chart && SIGNAL_TFS.includes(chart.tf) ? chart.tf : a.expirySec) : Math.max(5, Math.floor((ev.expire_t || now + (ev.tf || 60)) - now));
-    return { action: 'trade', side: ex.side, stake, expirySec, payout, explain: ex, why: [`${ex.short}`, `Stake ${money(stake)} (${a.stakeKind === 'fixed' ? 'fixed' : a.stakeKind === 'percent' ? a.stakePct + '% of balance' : 'Money management advice'}, cap ${money(cap)}), expiry ${expirySec} s, payout ${payout.toFixed(0)}%.`] };
+    const kindText = step ? `${recoveryName(a)} step ${step} of ${a.mtgSteps}, ${money(owed)} lost so far` : a.stakeKind === 'fixed' ? 'fixed' : a.stakeKind === 'percent' ? a.stakePct + '% of balance' : 'Money management advice';
+    return { action: 'trade', side: ex.side, stake, expirySec, payout, step, owed, base, note, explain: ex, why: [`${ex.short}`, `Stake ${money(stake)} (${kindText}, cap ${money(cap)}), expiry ${expirySec} s, payout ${payout.toFixed(0)}%.`, ...(note ? [note] : [])] };
   }
 
   // ------------------------------------------------------------------ orders seen on the page
@@ -307,6 +367,6 @@
     };
   }
 
-  const api = { DEFAULT_ACCOUNT, DEFAULT_GLOBAL, PROOF, MODES, STAKE_KINDS, normalizeAccount, normalizeConfig, breakEven, wilson, recordOf, proofOf, explain, dayKey, todayStats, decide, settle, parseOrders, pct, money, norm, reportDelta, decisionKey, strategyKey, speech };
+  const api = { RECOVERY, FIB, ladderState, recoveryStake, ladderPlan, recoveryName, DEFAULT_ACCOUNT, DEFAULT_GLOBAL, PROOF, MODES, STAKE_KINDS, normalizeAccount, normalizeConfig, breakEven, wilson, recordOf, proofOf, explain, dayKey, todayStats, decide, settle, parseOrders, pct, money, norm, reportDelta, decisionKey, strategyKey, speech };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.TZB_CORE = api;
 })(typeof window !== 'undefined' ? window : globalThis);

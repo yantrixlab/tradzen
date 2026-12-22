@@ -304,6 +304,72 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
   const html = t.w.document.getElementById('tzb-host').shadowRoot.getElementById('c').innerHTML;
   assert(!/REAL MONEY/.test(html) && !/data-a="acct"/.test(html), 'the account is chosen in Settings only, not on the Bot tab'); assert(/Not traded|Skipped/.test(html + t.bot.S.status.text), 'panel shows the reason for a skip');
   t.bot.S.ui.tab = 'set'; t.bot.render(true); assert(/Quotex real money/.test(t.w.document.getElementById('tzb-host').shadowRoot.getElementById('c').innerHTML), 'Settings has the account choice'); t.bot.S.ui.tab = 'bot'; t.bot.render(true);
+  // ---- 9. MTG: after a loss the bot puts the recovery stake into the Investment box and places it on the next candle, at the pair's own payout
+  const rig = async (demo) => {
+    const p = await start({ cfg: { account: 'demo', demo: { mode: 'auto', proof: 'off', maxLate: 8, stake: 100, maxStake: 1000, strategies: ['7'], ...demo } } });
+    const stake = p.d.getElementById('stake'), pay = p.d.querySelector('#pay span');
+    p.payout = 0.89; pay.textContent = (20 * (1 + p.payout)).toFixed(2) + ' $';
+    stake.addEventListener('input', () => { pay.textContent = (parseFloat(stake.value) * (1 + p.payout)).toFixed(2) + ' $'; });
+    let id = 900;
+    p.confirm = async (n) => {                                        // wait for the n-th press, then the broker's "order opened"
+      for (let i = 0; i < 100 && p.log.buy < n; i++) await sleep(5);
+      assert.strictEqual(p.log.buy, n, `press ${n}: ${p.bot.S.status.text}`);
+      const entry = p.bot.S.ledger.at(-1);
+      p.bot.onHook({ kind: 'order', dir: 'in', n: 's_orders/open', d: { id: ++id, asset: entry.symbol, amount: entry.stake, command: 0, isDemo: 1 } });
+      assert(entry.confirmed, 'confirmed'); return entry;
+    };
+    p.close = async (won) => { const e = p.bot.S.ledger.at(-1); p.bot.onHook(closeMsg({ id: Number(e.id), amount: e.stake, profit: won ? e.stake * (1 + p.payout) : 0 })); await sleep(30); };
+    await p.bot.setEnabled(true);
+    return p;
+  };
+  {
+    const p = await rig({ recovery: 'mtg', mtgSteps: 2 });
+    p.bot.handleSignal(signal({ id: 901 }));
+    assert.strictEqual((await p.confirm(1)).stake, 100);
+    await p.close(false);
+    let e = await p.confirm(2);
+    assert.deepStrictEqual([e.stake, e.step, e.owed, e.symbol, e.side], [112.36, 1, 100, 'USDDZD_otc', 'CALL'], 'same pair and side, the stake that wins 100 back at 89%');
+    assert.strictEqual(p.page.stakeNow(), 112.36, 'the Investment box shows it');
+    await p.close(false);
+    e = await p.confirm(3);
+    assert.deepStrictEqual([e.stake, e.step, e.owed], [238.61, 2, 212.36]);
+    await p.close(false); await sleep(60);
+    assert.strictEqual(p.log.buy, 3, '2 steps and no more');
+    assert.strictEqual(p.page.stakeNow(), 100, 'the box goes back to the first stake');
+    assert.strictEqual(p.bot.S.rx.n, 1, 'recovery trades are not counted as signals');
+  }
+  {
+    const p = await rig({ recovery: 'mtg', mtgSteps: 1, mtgWhen: 'signal' });
+    p.bot.handleSignal(signal({ id: 911 })); await p.confirm(1); await p.close(false); await sleep(60);
+    assert.strictEqual(p.log.buy, 1, 'it waits for a signal');
+    assert.strictEqual(p.page.stakeNow(), 112.36, 'and already shows the next stake');
+    const bot = p.d.getElementById('tzb-host').shadowRoot;
+    p.bot.S.ui.tab = 'bot'; p.bot.render(true);
+    assert(/MTG step 1 of 1: 100\.00 lost so far, next stake 112\.36 at 89%/.test(bot.getElementById('c').textContent), bot.getElementById('c').textContent.slice(0, 400));
+    p.payout = 0.77; p.d.querySelector('#pay span').textContent = (112.36 * 1.77).toFixed(2) + ' $';
+    p.bot.handleSignal(signal({ id: 912 }));
+    const e = await p.confirm(2);
+    assert.strictEqual(e.stake, 129.88, 'worked out again for the payout of the moment');
+    await p.close(true); await sleep(40);
+    assert.strictEqual(p.page.stakeNow(), 100);
+    assert(Math.abs(p.bot.S.ledger.reduce((s, t) => s + t.net, 0)) < 0.02, 'the win gave back what was lost');
+    p.bot.S.ui.tab = 'set'; p.bot.render(true);
+    const set = bot.getElementById('c').textContent;
+    assert(/After a loss/.test(set) && /MTG 1/.test(set) && /All 2 lose: -/.test(set), set.slice(0, 600));
+  }
+  {
+    const p = await rig({ recovery: 'fib', mtgSteps: 3, maxStake: 100 });
+    p.bot.S.ui.tab = 'set'; p.bot.render(true);
+    const root = p.d.getElementById('tzb-host').shadowRoot, fit = root.querySelector('[data-a="fitcap"]');
+    assert(fit && /Raise the cap to 500/.test(fit.textContent), root.getElementById('c').textContent.slice(0, 600));
+    fit.click(); await sleep(30);
+    assert.strictEqual(p.bot.S.cfg.demo.maxStake, 500);
+    p.bot.handleSignal(signal({ id: 921 })); await p.confirm(1); await p.close(false);
+    assert.strictEqual((await p.confirm(2)).stake, 200);
+    await p.close(true); await sleep(40);
+    assert.strictEqual(p.page.stakeNow(), 100);
+  }
+
   console.log('flow tests passed');
   process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });

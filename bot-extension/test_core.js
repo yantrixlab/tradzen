@@ -211,4 +211,62 @@ assert.deepStrictEqual(C.parseOrders('balance/update', { liveBalance: 5 }), []);
   assert.strictEqual(on(undefined, 40).code, 'payout', 'no pair name given: the old behaviour');
 }
 
+// ---- recovery after a loss: off unless chosen, 1 to 3 steps
+{
+  const off = C.normalizeAccount(null, 'demo');
+  assert.deepStrictEqual([off.recovery, off.mtgSteps, off.mtgWhen, off.mtgAim], ['off', 1, 'next', 'loss']);
+  assert.strictEqual(C.normalizeAccount({ recovery: 'mtg', mtgSteps: '9' }, 'demo').mtgSteps, 3);
+  assert.strictEqual(C.normalizeAccount({ recovery: 'anything' }, 'live').recovery, 'off');
+  const mtg = C.normalizeAccount({ recovery: 'mtg', mtgSteps: 3 }, 'demo');
+
+  // MTG: every step's win gives back exactly what was lost, at 89% and at 77%
+  for (const pay of [89, 77]) {
+    const plan = C.ladderPlan(mtg, 100, pay);
+    assert.strictEqual(plan.length, 4);
+    for (const r of plan.slice(1)) assert(r.ifWin >= 0 && r.ifWin <= 0.01, `a win at step ${r.step} leaves ${r.ifWin} at ${pay}%`);
+  }
+  assert.deepStrictEqual(C.ladderPlan(mtg, 100, 89).map((r) => r.stake), [100, 112.36, 238.61, 506.71]);
+  assert.strictEqual(C.ladderPlan(mtg, 100, 77)[1].stake, 129.88);
+  const gain = C.ladderPlan({ ...mtg, mtgAim: 'profit' }, 100, 89);
+  assert(gain.slice(1).every((r) => r.ifWin >= 89 && r.ifWin <= 89.02), 'loss + the first stake\'s normal win');
+  // Fibonacci: the sequence, which does not win everything back
+  const fib = C.ladderPlan({ ...mtg, recovery: 'fib' }, 100, 89);
+  assert.deepStrictEqual(fib.map((r) => r.stake), [100, 200, 300, 500]);
+  assert(fib[1].ifWin > 0 && fib[3].ifWin < 0);
+  assert.strictEqual(C.ladderPlan(off, 100, 89).length, 1);
+
+  // where the run stands, from the bot's own trades
+  const tr = (i, status, step, owed, stake, o = {}) => ({ account: 'demo', ts: NOW + i, status, step, owed, stake, base: 100, net: status === 'loss' ? -stake : status === 'win' ? stake * 0.89 : 0, ...o });
+  const at = (trades, a = mtg, from) => C.ladderState(trades, 'demo', a, NOW + 100, from, 0);
+  const l1 = tr(1, 'loss', 0, 0, 100), l2 = tr(2, 'loss', 1, 100, 112.36), l3 = tr(3, 'loss', 2, 212.36, 238.61), l4 = tr(4, 'loss', 3, 450.97, 506.71);
+  assert.deepStrictEqual(at([l1]), { step: 1, owed: 100, base: 100 });
+  assert.deepStrictEqual(at([l1, l2]), { step: 2, owed: 212.36, base: 100 });
+  assert.strictEqual(at([l1, l2, l3]).step, 3);
+  assert.strictEqual(at([l1, l2, l3, l4]).step, 0, 'the last step lost: the run is over');
+  assert.strictEqual(at([l1, l2], C.normalizeAccount({ recovery: 'mtg', mtgSteps: 1 }, 'demo')).step, 0);
+  assert.strictEqual(at([l1, tr(2, 'win', 1, 100, 112.36)]).step, 0);
+  assert.deepStrictEqual(at([l1, tr(2, 'draw', 1, 100, 112.36)]), { step: 1, owed: 100, base: 100 }, 'a draw repeats the step');
+  assert.strictEqual(at([l1, tr(2, 'unknown', 1, 100, 112.36)]).step, 0, 'an unknown result never raises the stake');
+  assert.strictEqual(at([l1, tr(2, 'win', undefined, undefined, 15, { test: true })]).step, 1, 'button tests are not part of a run');
+  assert.strictEqual(at([tr(1, 'loss', undefined, undefined, 100)]).step, 0, 'a trade placed with recovery off starts nothing');
+  assert.strictEqual(at([l1], off).step, 0);
+  assert.strictEqual(at([l1], mtg, NOW + 50).step, 0, 'Start over');
+  assert.strictEqual(C.ladderState([l1], 'demo', mtg, NOW + 2 * 86400, 0, 0).step, 0, 'a new day starts clean');
+  assert.strictEqual(C.ladderState([l1], 'live', mtg, NOW + 100, 0, 0).step, 0, 'each account has its own run');
+
+  // the decision
+  const c = cfgOf('demo', { recovery: 'mtg', mtgSteps: 2, stake: 100, maxStake: 1000, cooldown: 600 }), ladder = { step: 1, owed: 100, base: 100 };
+  const go = (pay, o = {}) => run({ cfg: c, ladder, page: { account: 'demo', payout: pay, balance: 1000 }, ...o });
+  assert.deepStrictEqual([go(89).stake, go(89).step, go(89).owed], [112.36, 1, 100]);
+  assert.strictEqual(go(77).stake, 129.88, 'the pair that pays less needs more');
+  assert.strictEqual(run({ cfg: c }).stake, 100);
+  assert(/MTG step 1 of 2, 100\.00 lost/.test(go(89).why.join(' ')));
+  const capped = run({ cfg: cfgOf('demo', { recovery: 'mtg', stake: 100, maxStake: 100 }), ladder, page: { account: 'demo', payout: 89, balance: 1000 } });
+  assert.deepStrictEqual([capped.stake, capped.step], [100, 0], 'a step over the cap is not cut down: the first stake is used');
+  assert(/needs 112\.36, more than your limit of 100\.00/.test(capped.note), capped.note);
+  const open = [{ account: 'demo', ts: NOW - 30, status: 'loss', net: -100, stake: 100 }];
+  assert.strictEqual(go(89, { today: C.todayStats(open, 'demo', NOW, 0) }).code, 'cooldown');
+  assert.strictEqual(go(89, { today: C.todayStats(open, 'demo', NOW, 0), ev: sig({ mtg: 1 }) }).action, 'trade', 'the next-candle recovery does not wait out the cooldown');
+}
+
 console.log('core tests passed');

@@ -129,9 +129,11 @@
     snapMemo = readSnapshot(); snapAt = Date.now(); return snapMemo;
   }
   function readSnapshot() { const s = page.snapshot(); const b = s.account === 'live' ? S.bal.live : s.account === 'demo' ? S.bal.demo : null; return { ...s, balance: s.balance ?? b }; }
+  /** Where the recovery run of the chosen account stands (core.ladderState: from the bot's own trades, so a reload does not lose it). */
+  const ladderNow = () => C.ladderState(S.ledger, S.cfg.account, acct(), nowS(), S.ui.ladderFrom);
   function decideNow(ev, snap, useSeen = true) {
     const today = C.todayStats(S.ledger.filter((t) => t.status !== 'unknown'), S.cfg.account, nowS());
-    return C.decide({ ev, cfg: S.cfg, page: { account: snap.account, payout: snap.payout, balance: snap.balance, pair: snap.pair }, now: nowS(), seen: useSeen ? S.seen : null, today, armedUntil: S.armedUntil + S.skew, guard: S.ctx.guard, advice: S.ctx.advice, killed: S.killed, chart: chartNow() ? { ...(S.ctx.chart || {}), tf: chartNow() } : S.ctx.chart });
+    return C.decide({ ev, cfg: S.cfg, page: { account: snap.account, payout: snap.payout, balance: snap.balance, pair: snap.pair }, now: nowS(), seen: useSeen ? S.seen : null, today, armedUntil: S.armedUntil + S.skew, guard: S.ctx.guard, advice: S.ctx.advice, killed: S.killed, ladder: ladderNow(), chart: chartNow() ? { ...(S.ctx.chart || {}), tf: chartNow() } : S.ctx.chart });
   }
   function logDecision(ev, d, extra) {
     const ex = d.explain || C.explain(ev, ev.payout);
@@ -141,7 +143,7 @@
 
   async function handleSignal(ev) {
     if (!ev || ev.kind !== 'signal' || S.seen.has(String(ev.id))) return;
-    S.rx.n++; S.rx.last = nowS(); S.rx.lag = Math.max(0, nowS() - (ev.t || nowS())); if (acct().strategies.includes(C.strategyKey(ev))) S.rx.mine++;
+    if (!ev.mtg) { S.rx.n++; S.rx.last = nowS(); S.rx.lag = Math.max(0, nowS() - (ev.t || nowS())); if (acct().strategies.includes(C.strategyKey(ev))) S.rx.mine++; }        // (a recovery trade is the bot's own, not a signal that arrived)
     learn(ev);
     const snap = snapshot();
     if (S.busyExec || S.awaiting) { S.seen.add(String(ev.id)); logDecision(ev, { action: 'skip', code: 'busy', why: 'Still working on the previous signal.' }); return; }
@@ -220,13 +222,14 @@
     const side = plan.d.side, btn = page.button(side);
     if (!btn) return fail(ev, { step: 'button', why: `The ${side === 'CALL' ? 'Buy' : 'Sell'} button was not found.` });
     const entry = { id: 'p' + ev.id, ts: nowS(), account: S.cfg.account, symbol: ev.symbol, name: ev.name, side, stake: plan.stake, payout: plan.d.payout, status: 'open', net: null, sig: ev.id, strategy: ev.strategy,
-                    why: plan.d.explain.short, expireAt: nowS() + plan.sec, confirmed: false };
+                    why: plan.d.explain.short + (plan.d.step ? ` · ${C.recoveryName(acct())} step ${plan.d.step}` : ''), expireAt: nowS() + plan.sec, confirmed: false };
+    if (acct().recovery !== 'off') { Object.assign(entry, { step: plan.d.step, owed: plan.d.owed, base: plan.d.base }); S.ladderEv = { sig: ev.id, ev }; }
     S.ledger.push(entry); saveLedger();
     S.pending = { entry, at: Date.now() };
     page.press(btn);
     placedToast(side, plan.stake, plan.sec, S.cfg.account);
     logDecision(ev, plan.d, { note: `pressed ${side === 'CALL' ? 'Buy' : 'Sell'} at ${plan.stake}` });
-    voice.sayKind('trade', { side, explain: plan.d.explain, stake: plan.stake, sec: plan.sec });
+    voice.sayKind('trade', { side, explain: plan.d.explain, stake: plan.stake, sec: plan.sec, step: plan.d.step });
     setStatus('work', `${side} ${ev.name} placed: waiting for the broker to confirm…`);
     setTimeout(() => {
       if (S.pending && S.pending.entry === entry && !entry.confirmed) {
@@ -310,11 +313,49 @@
           toast(o.status === 'win' ? 'up' : o.status === 'loss' ? 'loss' : 'draw', o.status === 'win' ? 'Win ' + (o.net >= 0 ? '+' : '') + C.money(o.net || 0) : o.status === 'loss' ? 'Loss ' + C.money(o.net || 0) : 'Draw: stake returned', e.name || '', 4200);
           voice.sayKind('result', { status: o.status, net: o.net, name: e.name });
           setStatus(o.status === 'win' ? 'win' : o.status === 'loss' ? 'bad' : 'idle', `${o.status.toUpperCase()} ${o.net >= 0 ? '+' : ''}${C.money(o.net || 0)} on ${e.name}`);
+          afterSettle(e).catch(() => {});
         }
       }
     }
   }
   window.addEventListener('message', (e) => { if (e.source === window && e.data && e.data.__tzb === 1) { try { onHook(e.data); } catch (_) { /* ignore */ } } });
+
+  // ------------------------------------------------------------------ recovery after a loss
+  /** The recovery trade of "next candle": the same signal, pair and side again, for the candle running now (the one after, when this one is nearly over). */
+  function reentry(ev, lad) {
+    const now = nowS(), tf = ev.tf || 60, from = ev.baseId || ev.id;
+    let end = (Math.floor(now / tf) + 1) * tf;
+    if (end - now < Math.max(5, tf / 2)) end += tf;
+    return { ...ev, baseId: from, id: `${from}-m${lad.step}-${Math.floor(now) % 100000}`, t: now, target_t: now, expire_t: end, mtg: lad.step };
+  }
+  /** A trade of the run has its result: place the recovery trade at once ("next candle"), else put the stake the bot would use next into Quotex's Investment box. */
+  async function afterSettle(e) {
+    if (!S.cfg.enabled || S.killed || e.test || e.step === undefined || e.account !== S.cfg.account || acct().recovery === 'off') return;
+    const lad = ladderNow();
+    if (lad.step && acct().mtgWhen === 'next' && S.ladderEv && String(S.ladderEv.sig) === String(e.sig) && nowS() - (e.expireAt || 0) < 30) { await handleSignal(reentry(S.ladderEv.ev, lad)); return; }
+    await showNextStake(lad, e.base || e.stake, e.payout);
+  }
+  /** The Investment box shows what comes next: the recovery stake for the payout of the pair on screen, or the first stake again. The stake is worked out again when a trade is placed. */
+  async function showNextStake(lad, base, fallbackPayout) {
+    if (S.busyExec || S.awaiting || S.pending) return;
+    const a = acct(), s = snapshot();
+    if (s.account !== S.cfg.account) return;
+    const payout = s.payout >= 1 && s.payout <= 100 ? s.payout : fallbackPayout, limit = Math.min(a.maxStake, s.balance ? s.balance * a.maxStakePct / 100 : Infinity);
+    let stake = base;
+    if (lad.step && payout) { const need = C.recoveryStake(a, lad.step, lad.owed, lad.base || base, payout); if (need <= Math.min(limit, s.balance || Infinity) + 1e-9) stake = need; }
+    if (stake >= 1) await page.setStake(stake);
+  }
+  /** The first stake as the settings give it now (null when it cannot be known yet). */
+  function firstStake(a, snap) {
+    const v = a.stakeKind === 'fixed' ? a.stake : a.stakeKind === 'percent' ? (snap.balance ? snap.balance * a.stakePct / 100 : null) : (S.ctx.advice && S.ctx.advice.stake) || null;
+    if (!v) return null;
+    return Math.floor(Math.min(v, a.maxStake, snap.balance ? snap.balance * a.maxStakePct / 100 : Infinity) * 100 + 1e-6) / 100;
+  }
+  /** What the run needs when the payout is the lowest this account accepts: the biggest single stake and everything staked if every trade loses. */
+  function worstRun(a, snap) {
+    const base = firstStake(a, snap), low = a.minPayout >= 1 ? a.minPayout : 70, plan = base ? C.ladderPlan(a, base, low) : [];
+    return plan.length ? { base, low, plan, biggest: Math.max(...plan.map((r) => r.stake)), total: plan[plan.length - 1].spent } : null;
+  }
 
   // ------------------------------------------------------------------ switches
   async function kill(why) {
@@ -344,7 +385,9 @@
     if (snapshot().account !== 'live') return setStatus('bad', 'The page must be on the real account before live trading can be armed.');
     if (bad.length) return setStatus('bad', 'Page check failed (' + bad.map((r) => r.label).join(', ') + '). Fix it before arming live.');
     const a = S.cfg.live, minutes = S.cfg.armMinutes;
-    const typed = window.prompt(`REAL MONEY.\n\nThe bot will place trades on your REAL account for ${minutes} minutes (or until you stop it / restart the browser).\nStake ${a.stakeKind === 'fixed' ? C.money(a.stake) : a.stakeKind}, hard cap ${C.money(a.maxStake)} per trade, stop after ${a.maxLosses} losses in a row or a loss of ${C.money(a.dailyLoss)} today.\nMode: ${a.mode === 'auto' ? 'AUTOMATIC (no confirmation per trade)' : 'you confirm each trade'}.\n\nType LIVE to arm.`);
+    const w = a.recovery === 'off' ? null : worstRun(a, snapshot());
+    const run = a.recovery === 'off' ? '' : `${C.recoveryName(a)} recovery is ON, ${a.mtgSteps} step(s)${w ? `: if every trade of a run loses at ${w.low}% payout you lose ${C.money(w.total)}` : ''}.\n`;
+    const typed = window.prompt(`REAL MONEY.\n\nThe bot will place trades on your REAL account for ${minutes} minutes (or until you stop it / restart the browser).\nStake ${a.stakeKind === 'fixed' ? C.money(a.stake) : a.stakeKind}, hard cap ${C.money(a.maxStake)} per trade, stop after ${a.maxLosses} losses in a row or a loss of ${C.money(a.dailyLoss)} today.\n${run}Mode: ${a.mode === 'auto' ? 'AUTOMATIC (no confirmation per trade)' : 'you confirm each trade'}.\n\nType LIVE to arm.`);
     if (typed !== 'LIVE') return setStatus('idle', 'Live was not armed.');
     const r = await send({ t: 'arm', minutes });
     S.armedUntil = (r && r.armedUntil) || 0;
@@ -488,6 +531,7 @@
   .state.scan{border-color:rgba(139,123,255,.4);background:linear-gradient(100deg,rgba(139,123,255,.06) 30%,rgba(139,123,255,.2) 50%,rgba(139,123,255,.06) 70%);background-size:220% 100%;animation:tzb-sheen 2.8s linear infinite}.state.scan b{color:#c4bbff}
   .state.bad{border-color:rgba(255,92,100,.4)}.state.bad b{color:var(--dn)}.state.ask{border-color:rgba(245,185,66,.4)}.state.ask b{color:var(--am)}.state.open{border-color:rgba(106,168,255,.45)}.state.open b{color:#6aa8ff}.state.work b{color:#b9b0ff}
   .watch{margin-top:6px;font-size:11px;color:var(--mut)}.watch b{color:#cdd3e1;font-weight:650}
+  .lt{display:grid;grid-template-columns:1fr auto auto;gap:2px 14px;margin:4px 0;font-variant-numeric:tabular-nums;text-align:right}.lt span:nth-child(3n+1){text-align:left}
   .grid.g3{grid-template-columns:repeat(3,1fr)}.grid em{display:block;font-style:normal;font-size:9.5px;color:var(--mut);text-transform:none;letter-spacing:0;margin-top:1px}
   .note{margin-top:6px;font-size:11px;color:#e4c46b}
   .foot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px}.foot .dg{flex:none}
@@ -580,6 +624,26 @@
       <div class="note">${n < 100 ? `Too early to judge: ${n} of 100 trades.` : `${n} trades: the win rate must beat ${C.pct(be, 1)} to break even.`} A few trades prove nothing.</div></div>`;
   }
 
+  /** The run in figures, at the payout of the pair on screen: each trade's stake, what the run makes if that one wins, and what stops it from going through. */
+  function recoveryHtml(a) {
+    const snap = snapshot(false), base = firstStake(a, snap);
+    if (!base) return '<div class="card sm mut">The first stake is not known yet, so the recovery stakes cannot be worked out.</div>';
+    const pay = snap.payout >= 1 && snap.payout <= 100 ? snap.payout : (a.minPayout >= 1 ? a.minPayout : 70), plan = C.ladderPlan(a, base, pay), name = C.recoveryName(a);
+    const signed = (v) => (v > 0 ? `<b class="tone-win">+${C.money(v)}</b>` : v < 0 ? `<b class="tone-bad">${C.money(v)}</b>` : '<b class="mut">0.00</b>');
+    let h = `<div class="card sm"><div class="mut">At ${Math.round(pay)}% payout${snap.pair ? ' (' + esc(snap.pair) + ')' : ''}:</div><div class="lt"><span class="mut">Trade</span><span class="mut">Stake</span><span class="mut">If it wins</span>`
+      + plan.map((r) => `<span>${r.step ? name + ' ' + r.step : 'First'}</span><span>${C.money(r.stake)}</span><span>${signed(r.ifWin)}</span>`).join('')
+      + `</div><div class="tone-bad">All ${plan.length} lose: -${C.money(plan[plan.length - 1].spent)}</div></div>`;
+    const w = worstRun(a, snap), warn = [];
+    if (w) {
+      if (w.biggest > a.maxStake || (snap.balance && w.biggest > snap.balance * a.maxStakePct / 100)) warn.push(`At your lowest payout (${w.low}%) a step needs ${C.money(w.biggest)}, above your cap per trade: that step will not be taken.<button class="btn warn" style="margin-top:5px" data-a="fitcap">Raise the cap to ${Math.ceil(w.biggest)}</button>`);
+      if (a.maxLosses && a.maxLosses <= a.mtgSteps) warn.push(`"Pause after losses" is ${a.maxLosses}, so the run stops before step ${a.maxLosses}.`);
+      if (a.dailyLoss && w.total > a.dailyLoss) warn.push(`A full losing run (${C.money(w.total)}) is more than your daily loss limit.`);
+      if (snap.balance && w.total > snap.balance) warn.push(`Your balance (${C.money(snap.balance)}) does not cover a full losing run (${C.money(w.total)}).`);
+      if (a.recovery === 'fib' && plan.some((r) => r.ifWin < 0)) warn.push('Fibonacci does not win everything back: see the red figures.');
+    }
+    return h + warn.map((t) => `<div class="banner warn">${t}</div>`).join('');
+  }
+
   /** The strategy drop-down (only strategies made available to the bot on the Strategies page; live first, then paper). One at a time, or None. */
   function stratSelect(a, cls = 'strat') {
     const order = { live: 0, paper: 1 };
@@ -635,12 +699,17 @@
     const pay = snap.payout >= 1 && snap.payout <= 100 ? Math.round(snap.payout) : null, lowPay = pay !== null && pay < a.minPayout;
     h += `<div class="card pc stg" style="--i:1"><div class="bd ${cur ? (curUp ? 'up' : 'dn') : state[1] === 'scan' ? 'scan' : ''}"><svg viewBox="0 0 50 50" aria-hidden="true"><circle class="tr" cx="25" cy="25" r="21"/><circle class="pg" cx="25" cy="25" r="21" data-live="ring" data-mode="${cur ? 'sig' : 'candle'}" data-v="${cur ? Math.round(+cur.ev.strength || 0) : 0}"/></svg><div class="bt"><b>${cur ? Math.round(+cur.ev.strength || 0) : '–'}</b><small>${cur ? (curUp ? 'call' : 'put') : 'setup'}</small></div></div>
       <div class="pi"><div class="pn ${S.pairFresh ? 'fresh' : ''}" title="The pair open on this page">${snap.pair ? esc(snap.pair) : '<span class="mut">No pair detected</span>'}</div>
-      <div class="chips"><span class="cp">⏱ ${len}</span><span class="cp">${stake}</span><span class="cp ${lowPay ? 'warnc' : ''}" title="${lowPay ? 'Below your lowest payout: signals on this pair are skipped' : 'Payout'}">${pay ? '+' + pay + '%' : 'payout –'}</span><span class="cp">${a.mode === 'auto' ? 'Auto' : 'Ask me'}</span>${snap.balance !== null ? `<span class="cp mut" title="Balance on this page">${C.money(snap.balance)}</span>` : ''}</div></div></div>`;
+      <div class="chips"><span class="cp">⏱ ${len}</span><span class="cp">${stake}${a.recovery === 'off' ? '' : ' · ' + C.recoveryName(a) + ' ' + a.mtgSteps}</span><span class="cp ${lowPay ? 'warnc' : ''}" title="${lowPay ? 'Below your lowest payout: signals on this pair are skipped' : 'Payout'}">${pay ? '+' + pay + '%' : 'payout –'}</span><span class="cp">${a.mode === 'auto' ? 'Auto' : 'Ask me'}</span>${snap.balance !== null ? `<span class="cp mut" title="Balance on this page">${C.money(snap.balance)}</span>` : ''}</div></div></div>`;
     h += `<div class="state ${state[1]} stg" style="--i:2"><b>${state[0]}</b><small>${esc(S.status.text)}</small></div>`;
+    const lad = ladderNow();
+    if (lad.step) {
+      const at = pay || a.minPayout || 70;
+      h += `<div class="banner warn">${C.recoveryName(a)} step ${lad.step} of ${a.mtgSteps}: ${C.money(lad.owed)} lost so far, next stake ${C.money(C.recoveryStake(a, lad.step, lad.owed, lad.base, at))} at ${at}%. <button class="lnk" data-a="ladderreset">Start over</button></div>`;
+    }
     h += stripHtml(a, snap);
     if (S.awaiting) {
       const p = S.awaiting.plan;
-      h += `<button class="btn go" data-a="take">Take trade ${p.d.side} · ${C.money(p.stake)} · ${p.sec}s  (<span data-cd="${S.awaiting.until}"></span>s left)</button><button class="btn stop" style="margin:5px 0 7px" data-a="drop">Skip this one</button>`;
+      h += `<button class="btn go" data-a="take">Take trade ${p.d.side} · ${C.money(p.stake)}${p.d.step ? ' (' + C.recoveryName(a) + ' ' + p.d.step + ')' : ''} · ${p.sec}s  (<span data-cd="${S.awaiting.until}"></span>s left)</button><button class="btn stop" style="margin:5px 0 7px" data-a="drop">Skip this one</button>`;
     }
     if (S.current) {
       const ex = (S.current.d.explain) || C.explain(S.current.ev, S.current.ev.payout), up = ex.side === 'CALL', taken = S.current.d.action === 'trade';
@@ -686,6 +755,13 @@
     h += fr('Trade length', lenOpts);
     h += fr('Stake type', sel('stakeKind', [['fixed', 'Fixed amount'], ['percent', '% of balance'], ['advice', 'Money mgmt advice']], a.stakeKind));
     if (a.stakeKind === 'fixed') h += fr('Stake', num('stake', a.stake)); else if (a.stakeKind === 'percent') h += fr('Stake (% of balance)', num('stakePct', a.stakePct));
+    h += fr('After a loss', sel('recovery', [['off', 'Same stake'], ['mtg', 'MTG: win it back'], ['fib', 'Fibonacci']], a.recovery));
+    if (a.recovery !== 'off') {
+      h += fr('Recovery steps', sel('mtgSteps', [[1, '1 step'], [2, '2 steps'], [3, '3 steps']], a.mtgSteps));
+      h += fr('Recovery trade', sel('mtgWhen', [['next', 'Next candle'], ['signal', 'Next signal']], a.mtgWhen), a.mtgWhen === 'next' ? 'same pair and side, at once' : 'waits for a signal');
+      if (a.recovery === 'mtg') h += fr('A win gives back', sel('mtgAim', [['loss', 'Only the loss'], ['profit', 'Loss + profit']], a.mtgAim));
+      h += recoveryHtml(a);
+    }
     h += fr('Pause after losses', num('maxLosses', a.maxLosses), 'in a row, 0 = off');
     h += fr('Daily loss limit', num('dailyLoss', a.dailyLoss), '0 = off');
     h += fr('Daily profit target', num('dailyTarget', a.dailyTarget), '0 = off');
@@ -832,6 +908,20 @@
     else if (a === 'preview') { const on = !previewOn(); showPreview(on); store.set({ tzbPreview: on }); render(true); }
     else if (a === 'ownfeed') { S.feed = (await send({ t: 'feed-set', on: v === 'on' })) || S.feed; S.settingsDirty = true; render(true); }
     else if (a === 'check') { S.check = page.selfTest(); S.settingsDirty = true; render(true); }
+    else if (a === 'ladderreset') {
+      const lad = ladderNow(); S.ui.ladderFrom = nowS(); S.ladderEv = null; store.set({ ui: S.ui });
+      if (lad.step && S.cfg.enabled) await showNextStake({ step: 0 }, lad.base);
+      setStatus('idle', 'Recovery started over: the next trade uses the first stake.'); render(true);
+    }
+    else if (a === 'fitcap') {
+      const kind = S.cfg.account, s = snapshot(), w = worstRun(S.cfg[kind], s);
+      if (!w) return;
+      const cap = Math.ceil(w.biggest), pc = s.balance ? Math.min(100, Math.ceil((cap / s.balance) * 100)) : 0;
+      if (kind === 'live' && !window.confirm(`REAL account: allow up to ${cap} on ONE trade? A full losing run stakes ${C.money(w.total)}.`)) return;
+      S.cfg[kind] = C.normalizeAccount({ ...S.cfg[kind], maxStake: Math.max(cap, S.cfg[kind].maxStake), maxStakePct: Math.max(pc, S.cfg[kind].maxStakePct) }, kind);
+      if (kind === 'live' && S.cfg.enabled) { S.cfg.enabled = false; setStatus('idle', 'Live settings changed: the bot stopped. Press Start to continue.'); }
+      await saveCfg(); S.settingsDirty = true; render(true);
+    }
     else if (a === 'reset') { S.cfg[S.cfg.account] = C.normalizeAccount(null, S.cfg.account); S.cfg.enabled = false; await saveCfg(); S.settingsDirty = true; render(true); }
   }
   async function onChange(e) {
