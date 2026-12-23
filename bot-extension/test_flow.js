@@ -551,6 +551,30 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     assert.strictEqual(p.log.buy, 1, p.bot.S.status.text);
   }
 
+  // ---- 14. a signal that arrives while the last trade has a second left waits for its result instead of being dropped
+  {
+    const p = await rig({ recovery: 'mtg', mtgSteps: 0, stake: 10, maxStake: 1000, maxLosses: 0 });
+    p.bot.handleSignal(signal({ id: 1401 }));
+    await p.confirm(1); p.bot.S.ledger.at(-1).expireAt = NOW() + 1;
+    const waiting = p.bot.handleSignal(signal({ id: 1402, symbol: 'NZDCHF_otc', name: 'NZD/CHF (OTC)' }));
+    await sleep(150);
+    assert.strictEqual(p.log.buy, 1, 'not while the trade is open'); assert(/waiting for the last trade/.test(p.bot.S.status.text), p.bot.S.status.text);
+    await p.close(true); await waiting;
+    assert.strictEqual(p.log.buy, 2, 'won: the waiting signal is taken: ' + p.bot.S.status.text);
+    assert.strictEqual(p.bot.S.ledger.at(-1).symbol, 'NZDCHF_otc');
+    await p.confirm(2); p.bot.S.ledger.at(-1).expireAt = NOW() + 1;
+    const next = p.bot.handleSignal(signal({ id: 1403 }));
+    await sleep(100); await p.close(false); await next; await sleep(80);
+    assert.strictEqual(p.log.buy, 3, 'lost: one trade, the recovery at once');
+    assert.strictEqual(p.bot.S.ledger.at(-1).symbol, 'NZDCHF_otc', 'the same pair as the lost one');
+    assert(p.bot.S.decisions.some((d) => String(d.sig) === '1403' && d.code === 'busy'), 'and the new signal is in the log');
+    // a trade the broker was never heard about does not block for ever
+    const q = await rig({});
+    q.bot.S.ledger.push({ id: 'x', account: 'demo', ts: NOW() - 300, expireAt: NOW() - 285, status: 'open', stake: 1, confirmed: false });
+    q.bot.tick();
+    assert.strictEqual(q.bot.S.ledger[0].status, 'unknown');
+  }
+
   console.log('flow tests passed');
   process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });

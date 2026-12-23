@@ -40,6 +40,8 @@ The bot presses as soon as the signal candle has closed; the Log says how many s
 ## Switching pairs when there is no setup
 Settings → **Switch pair if no setup** (off by default). After the number of candles you pick with no signal on the pair on screen, the bot selects the next **currency pair tab you have open** on Quotex: pairs under your lowest payout, blocked or switched-off ones are passed over. While price is at a demand or supply zone it waits there (up to 20 candles) for the confirming candle. It never switches while a trade is open. Only one pair is watched at a time, so a setup on another tab can be missed.
 
+A trade on a fast chart can end a second after the next candle has opened. A signal arriving then **waits for that result** (within the latest-entry window) instead of being dropped; if the result calls for a recovery trade at once, that one goes first.
+
 ## Recovery after a loss (MTG and Fibonacci)
 Settings → **After a loss**, per account, off by default. Choose 1, 2 or 3 steps, or for MTG **No limit**.
 * **MTG: win it back** - the next stake is what was lost divided by the payout of the pair being traded, rounded up to a whole number (Quotex's box takes no cents): after losing 100, 113 at 89% or 130 at 77%. **A win gives back** can also add the first stake's normal win.

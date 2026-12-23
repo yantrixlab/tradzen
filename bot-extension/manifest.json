@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Tradzen Bot",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "description": "Takes your Tradzen strategy signals on your own Quotex tab - demo or real account, with the reason for every trade, hard limits and a kill switch. You install it yourself; it is separate from the read-only Tradzen extension.",
   "minimum_chrome_version": "116",
   "permissions": ["storage"],

@@ -152,13 +152,16 @@
     }
     if (!ev.mtg) { S.rx.n++; S.rx.last = nowS(); S.rx.lag = Math.max(0, nowS() - (ev.t || nowS())); if (acct().strategies.includes(C.strategyKey(ev))) S.rx.mine++; }        // (a recovery trade is the bot's own, not a signal that arrived)
     learn(ev);
+    if (!ev.mtg) await lastTradeDone(ev);
     const snap = snapshot();
     if (S.busyExec || S.awaiting) { S.seen.add(String(ev.id)); logDecision(ev, { action: 'skip', code: 'busy', why: 'Still working on the previous signal.' }); return; }
     const d = decideNow(ev, snap);
     if (d.code === 'late' || d.code === 'expired' || d.code === 'duplicate') { S.seen.add(String(ev.id)); if (d.code !== 'duplicate') logDecision(ev, d); return; }
     S.seen.add(String(ev.id));
-    if (d.code !== 'strategy') S.current = { ev, d, at: nowS() };                  // a signal of a strategy this account does not follow goes to the log only
-    if (d.action !== 'trade') { logDecision(ev, d); if (d.code !== 'strategy') setStatus('skip', `Skipped ${ev.name || ev.symbol}: ${d.why}`); if (acct().strategies.includes(C.strategyKey(ev))) voice.sayKind('skip', { name: ev.name || ev.symbol, why: d.why }); render(); return; }
+    // signals that could never be traded here go to the log only: another strategy's, and another timeframe's while this chart is judged on its own
+    const aside = d.code === 'strategy' || (d.code === 'timeframe' && !ev.chart && !!(S.judge && S.judge.ok));
+    if (!aside) S.current = { ev, d, at: nowS() };
+    if (d.action !== 'trade') { logDecision(ev, d); if (!aside) setStatus('skip', `Skipped ${ev.name || ev.symbol}: ${d.why}`); if (acct().strategies.includes(C.strategyKey(ev))) voice.sayKind('skip', { name: ev.name || ev.symbol, why: d.why }); render(); return; }
     setStatus('work', `${d.side} ${ev.name || ev.symbol}: preparing the page…`);
     S.busyExec = true;
     try {
@@ -199,6 +202,16 @@
       await sleep(80);
     }
     return !S.cfg.enabled || S.killed ? null : 'no better price came, taken as it was';
+  }
+
+  /** A trade on a fast chart often ends a moment AFTER the next candle has opened, which is exactly when that candle's signal arrives. Instead of dropping the signal ("a trade is
+   *  still open"), wait for the result, as long as the entry is still in time. A recovery trade placed at once by that result goes first. */
+  async function lastTradeDone(ev) {
+    const ending = () => S.ledger.some((t) => t.account === S.cfg.account && t.status === 'open' && t.expireAt <= nowS() + 5 && t.expireAt > nowS() - 8);
+    if (!ending() || !acct().strategies.includes(C.strategyKey(ev))) return;
+    const until = (ev.target_t || nowS()) + acct().maxLate - 1;
+    setStatus('work', `${ev.direction} ${ev.name || ev.symbol}: waiting for the last trade's result…`);
+    while (ending() && nowS() < until && S.cfg.enabled && !S.killed) await sleep(80);
   }
 
   /** pair -> fresh decision with the page's real payout -> stake -> time, each read back. Nothing is pressed here. */
@@ -332,7 +345,7 @@
       if (!o.closed) {
         const p = S.pending;
         if (p && !p.entry.confirmed && o.asset === p.entry.symbol && o.amount !== null && Math.abs(o.amount - p.entry.stake) < 0.005 && (!o.side || o.side === p.entry.side) && Date.now() - p.at < 20000) {
-          p.entry.confirmed = true; p.entry.id = o.id; S.pending = null;
+          p.entry.confirmed = true; p.entry.id = o.id; S.pending = null; S.failures = 0;
           if (o.demo !== null && o.demo !== (p.entry.account === 'demo')) { saveLedger(); kill(`A trade opened on the ${o.demo ? 'DEMO' : 'REAL'} account while the bot was set to ${p.entry.account.toUpperCase()}. Stopped.`); return; }
           saveLedger();
           setStatus('open', `Trade open: ${p.entry.side} ${p.entry.name}, ${C.money(p.entry.stake)}`);
@@ -394,7 +407,7 @@
   };
 
   // ------------------------------------------------------------------ nothing to trade here: look at another pair
-  const NEAR_MAX = 20;                                        // the most candles spent waiting beside a zone for its confirming candle
+  const NEAR_MAX = 8;                                         // the most candles spent waiting beside a zone for its confirming candle
   /** When "switch pair" is on: after `switchAfter` candles with no setup on the pair on screen, the next open pair tab is selected. A pair where price is at a zone is waited on.
    *  Never while a trade is open or being placed. */
   async function scanPairs() {
@@ -537,7 +550,7 @@
   function tick() {                                                  // once a second: confirm window, lost trades, page drift, result banner
     const t = nowS();
     if (S.awaiting && t > S.awaiting.until) { const ev = S.awaiting.ev; S.awaiting = null; logDecision(ev, { action: 'skip', code: 'unconfirmed-by-user', why: 'You did not press Take trade in time.' }); setStatus('skip', 'Not taken: the entry moment passed.'); }
-    for (const e of S.ledger) if (e.status === 'open' && e.confirmed && t > (e.expireAt || 0) + 120) { e.status = 'unknown'; saveLedger(); }
+    for (const e of S.ledger) if (e.status === 'open' && t > (e.expireAt || 0) + 120) { e.status = 'unknown'; saveLedger(); }
     if (S.cfg.enabled && S.cfg.account === 'live' && !(S.armedUntil + S.skew > t)) { S.cfg.enabled = false; saveCfg(); setStatus('bad', 'Live arming ran out: the bot stopped. Arm again to continue.'); }
     if (S.cfg.enabled && S.cfg.account === 'live' && !S.busyExec) { const a = snapshot(false).account; if (a !== 'live') kill('The page is no longer on the real account.'); }
     if (S.result && Date.now() > S.result.until) { S.result = null; if (S.status.tone === 'win' || S.status.tone === 'bad' && !S.killed) setStatus('idle', S.cfg.enabled ? 'Waiting for a signal…' : 'Stopped.'); }
