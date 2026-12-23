@@ -420,7 +420,7 @@
     if (S.busyExec || S.awaiting || S.pending) return;
     const a = acct(), s = snapshot();
     if (s.account !== S.cfg.account) return;
-    const payout = s.payout >= 1 && s.payout <= 100 ? s.payout : fallbackPayout, limit = Math.min(a.maxStake, s.balance ? s.balance * a.maxStakePct / 100 : Infinity);
+    const payout = s.payout >= 1 && s.payout <= 100 ? s.payout : fallbackPayout, limit = C.noLimit(a) && s.balance ? s.balance : Math.min(a.maxStake, s.balance ? s.balance * a.maxStakePct / 100 : Infinity);
     let stake = base;
     if (lad.step && payout) { const need = C.recoveryStake(a, lad.step, lad.owed, lad.base || base, payout); if (need <= Math.min(limit, s.balance || Infinity) + 1e-9) stake = need; else if (C.noLimit(a)) return; }
     if (stake >= 1) await page.setStake(stake);
@@ -466,7 +466,7 @@
     if (bad.length) return setStatus('bad', 'Page check failed (' + bad.map((r) => r.label).join(', ') + '). Fix it before arming live.');
     const a = S.cfg.live, minutes = S.cfg.armMinutes;
     const w = a.recovery === 'off' ? null : worstRun(a, snapshot());
-    const run = a.recovery === 'off' ? '' : C.noLimit(a) ? 'MTG recovery is ON with NO STEP LIMIT: one losing run can take your whole balance.\n' : `${C.recoveryName(a)} recovery is ON, ${a.mtgSteps} step(s)${w ? `: if every trade of a run loses at ${w.low}% payout you lose ${C.money(w.total)}` : ''}.\n`;
+    const run = a.recovery === 'off' ? '' : C.noLimit(a) ? 'MTG recovery is ON with NO STEP LIMIT: the cap per trade does not hold back recovery stakes, and one losing run can take your whole balance.\n' : `${C.recoveryName(a)} recovery is ON, ${a.mtgSteps} step(s)${w ? `: if every trade of a run loses at ${w.low}% payout you lose ${C.money(w.total)}` : ''}.\n`;
     const typed = window.prompt(`REAL MONEY.\n\nThe bot will place trades on your REAL account for ${minutes} minutes (or until you stop it / restart the browser).\nStake ${a.stakeKind === 'fixed' ? C.money(a.stake) : a.stakeKind}, hard cap ${C.money(a.maxStake)} per trade, stop after ${a.maxLosses} losses in a row or a loss of ${C.money(a.dailyLoss)} today.\n${run}Mode: ${a.mode === 'auto' ? 'AUTOMATIC (no confirmation per trade)' : 'you confirm each trade'}.\n\nType LIVE to arm.`);
     if (typed !== 'LIVE') return setStatus('idle', 'Live was not armed.');
     const r = await send({ t: 'arm', minutes });
@@ -715,11 +715,10 @@
       + `</div><div class="tone-bad">All ${plan.length} lose: -${C.money(plan[plan.length - 1].spent)}${C.noLimit(a) ? ', and it goes on' : ''}</div></div>`;
     const w = worstRun(a, snap), warn = [], endless = C.noLimit(a);
     if (w && endless) {
-      // how many recovery steps the cap and the balance really allow, at the lowest payout this account takes
-      const limit = Math.min(a.maxStake, snap.balance ? snap.balance * a.maxStakePct / 100 : Infinity);
+      // how many recovery steps the balance really covers, at the lowest payout this account takes (the cap per trade does not apply to them)
       let fit = 0;
-      for (const r of w.plan.slice(1)) { if (r.stake > limit || (snap.balance && r.spent > snap.balance)) break; fit = r.step; }
-      warn.push(`<b>No limit can lose your whole balance.</b> At ${w.low}% payout your cap and balance allow ${fit === w.plan.length - 1 ? 'at least ' + fit : fit} recovery step${fit === 1 ? '' : 's'}; then the bot waits and keeps the run. Raise "Hard cap per trade" to go further.`);
+      for (const r of w.plan.slice(1)) { if (snap.balance && r.spent > snap.balance) break; fit = r.step; }
+      warn.push(`<b>No limit can lose your whole balance.</b> "Hard cap per trade" does not hold back recovery stakes here. At ${w.low}% payout your balance covers ${fit === w.plan.length - 1 ? 'at least ' + fit : fit} recovery step${fit === 1 ? '' : 's'}; then the bot waits and keeps the run.`);
       if (a.maxLosses) warn.push(`"Pause after losses" is ${a.maxLosses}: the run pauses there for the day. Set 0 for no pause.`);
       if (a.dailyLoss) warn.push(`Your daily loss limit (${C.money(a.dailyLoss)}) also pauses the run.`);
     } else if (w) {
@@ -1020,7 +1019,7 @@
     if (k) {
       const kind = S.cfg.account, raw = { ...S.cfg[kind] }; raw[k] = el.type === 'checkbox' ? el.checked : el.value; const was = S.cfg[kind], next = C.normalizeAccount(raw, kind);
       if (kind === 'live' && C.noLimit(next) && !C.noLimit(was)) {
-        if (!window.confirm('REAL MONEY: MTG with no step limit keeps raising the stake until the loss is won back. One losing run can take your whole balance, and it cannot be undone.\n\nUse it on the real account?')) { S.settingsDirty = true; render(true); return; }
+        if (!window.confirm('REAL MONEY: MTG with no step limit keeps raising the stake until the loss is won back, past your cap per trade. One losing run can take your whole balance, and it cannot be undone.\n\nUse it on the real account?')) { S.settingsDirty = true; render(true); return; }
         S.armedUntil = 0; await send({ t: 'disarm' });                                  // arming again shows the warning again
       }
       S.cfg[kind] = next; if (kind === 'live' && S.cfg.enabled && JSON.stringify(was) !== JSON.stringify(S.cfg.live)) { S.cfg.enabled = false; setStatus('idle', 'Live settings changed: the bot stopped. Press Start to continue.'); } }

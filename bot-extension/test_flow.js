@@ -390,15 +390,17 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     assert.strictEqual(p.log.buy, 5); assert.strictEqual(p.page.stakeNow(), 10, 'won back: the first stake again');
     const q = await rig({ recovery: 'mtg', mtgSteps: 0, stake: 10, maxStake: 30, maxLosses: 0 });
     q.bot.handleSignal(signal({ id: 951 }));
-    for (let n = 1; n <= 3; n++) { await q.confirm(n); await q.close(false); }
+    const past = [];
+    for (let n = 1; n <= 6; n++) { past.push((await q.confirm(n)).stake); if (n === 4) assert.strictEqual(q.page.stakeNow(), 53, 'the Investment box follows, past the cap of 30'); await q.close(false); }
     await sleep(80);
-    assert.strictEqual(q.log.buy, 3, 'step 3 needs 53, over the cap of 30: not placed');
-    assert(/The run is kept/.test(q.bot.S.status.text), q.bot.S.status.text);
+    assert.deepStrictEqual(past, [10, 12, 25, 53, 113, 240]);
+    assert.strictEqual(q.log.buy, 6, 'the next needs 509, more than the balance of 493.60: not placed');
+    assert(/more than your balance of 493\.60\. The run is kept/.test(q.bot.S.status.text), q.bot.S.status.text);
     q.bot.S.ui.tab = 'bot'; q.bot.render(true);
-    assert(/step 3 \(no limit\): 47\.00 lost/.test(q.d.getElementById('tzb-host').shadowRoot.getElementById('c').textContent));
+    assert(/step 6 \(no limit\): 453\.00 lost/.test(q.d.getElementById('tzb-host').shadowRoot.getElementById('c').textContent));
     q.bot.S.ui.tab = 'set'; q.bot.render(true);
     const set = q.d.getElementById('tzb-host').shadowRoot.getElementById('c').textContent;
-    assert(/No limit can lose your whole balance/.test(set) && /allow 1 recovery step;/.test(set), set.slice(0, 900));
+    assert(/No limit can lose your whole balance/.test(set) && /does not hold back recovery stakes here\. At 70% payout your balance covers 4 recovery steps;/.test(set), set.slice(0, 900));
   }
   {
     // choosing "no limit" for real money has to be accepted

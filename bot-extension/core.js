@@ -321,9 +321,10 @@
     let step = 0, owed = 0, base = stake, note = '';
     const lad = inp.ladder;
     if (a.recovery !== 'off' && lad && lad.step > 0 && (noLimit(a) || lad.step <= a.mtgSteps)) {
-      const need = recoveryStake(a, lad.step, lad.owed, lad.base || stake, payout), limit = bal ? Math.min(cap, bal) : cap;
+      // with no step limit the stake follows what has to be won back: the cap per trade bounds the first stake only, and the balance is the one ceiling
+      const need = recoveryStake(a, lad.step, lad.owed, lad.base || stake, payout), limit = !bal ? cap : noLimit(a) ? bal : Math.min(cap, bal);
       if (need <= limit + 1e-9) { stake = need; step = lad.step; owed = lad.owed; base = lad.base || base; }
-      else if (noLimit(a)) return SKIP('recovery-cap', `MTG step ${lad.step} needs ${money(need)} to win back ${money(lad.owed)}, more than your limit of ${money(limit)}. The run is kept: raise the cap (More limits), or press Start over.`, { explain: ex });
+      else if (noLimit(a)) return SKIP('recovery-cap', `MTG step ${lad.step} needs ${money(need)} to win back ${money(lad.owed)}, more than your ${bal ? 'balance' : 'cap'} of ${money(limit)}. The run is kept: add funds, or press Start over.`, { explain: ex });
       else note = `${recoveryName(a)} step ${lad.step} needs ${money(need)}, more than your limit of ${money(limit)}, so this is a first stake again.`;
     }
     if (stake < 1) return SKIP('stake-small', `The stake would be ${money(stake)}, under the broker's minimum of 1 (cap ${money(cap)}). Raise the cap or the stake.`, { explain: ex });
@@ -332,7 +333,7 @@
 
     const expirySec = a.expiry === 'fixed' ? (a.followChart && chart && SIGNAL_TFS.includes(chart.tf) ? chart.tf : a.expirySec) : Math.max(5, Math.floor((ev.expire_t || now + (ev.tf || 60)) - now));
     const kindText = step ? `${recoveryName(a)} step ${step}${noLimit(a) ? ' (no limit)' : ' of ' + a.mtgSteps}, ${money(owed)} lost so far` : a.stakeKind === 'fixed' ? 'fixed' : a.stakeKind === 'percent' ? a.stakePct + '% of balance' : 'Money management advice';
-    return { action: 'trade', side: ex.side, stake, expirySec, payout, step, owed, base, note, explain: ex, why: [`${ex.short}`, `Stake ${money(stake)} (${kindText}, cap ${money(cap)}), expiry ${expirySec} s, payout ${payout.toFixed(0)}%.`, ...(note ? [note] : [])] };
+    return { action: 'trade', side: ex.side, stake, expirySec, payout, step, owed, base, note, explain: ex, why: [`${ex.short}`, `Stake ${money(stake)} (${kindText}${step && noLimit(a) ? '' : ', cap ' + money(cap)}), expiry ${expirySec} s, payout ${payout.toFixed(0)}%.`, ...(note ? [note] : [])] };
   }
 
   // ------------------------------------------------------------------ orders seen on the page

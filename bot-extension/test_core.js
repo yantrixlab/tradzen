@@ -285,9 +285,12 @@ assert.deepStrictEqual(C.parseOrders('balance/update', { liveBalance: 5 }), []);
   assert.strictEqual(at([...lost, tr(5, 'win', 4, 100, 113, 100.57)]).step, 0, 'won back: the first stake again');
   assert.deepStrictEqual(at([...lost, tr(5, 'win', 4, 100, 50, 44.5)]), { step: 4, owed: 55.5, base: 10 }, 'a win that gives back only part leaves the rest');
   const cfg = cfgOf('demo', { recovery: 'mtg', mtgSteps: 0, stake: 100, maxStake: 300 });
-  const over = run_(cfg, { step: 3, owed: 453, base: 100 });
-  assert.deepStrictEqual([over.action, over.code], ['skip', 'recovery-cap'], 'over the cap: it waits, the stake does not go back to the first');
-  assert(/needs 509\.00 to win back 453\.00/.test(over.why), over.why);
+  const past = run_(cfg, { step: 3, owed: 453, base: 100 });
+  assert.deepStrictEqual([past.action, past.stake, past.step], ['trade', 509, 3], 'the cap per trade does not hold back a no-limit recovery stake');
+  assert(!/cap 300/.test(past.why.join(' ')), past.why.join(' '));
+  const over = run({ cfg, ladder: { step: 3, owed: 453, base: 100 }, page: { account: 'demo', payout: 89, balance: 500 } });
+  assert.deepStrictEqual([over.action, over.code], ['skip', 'recovery-cap'], 'over the balance: it waits, the stake does not go back to the first');
+  assert(/needs 509\.00 to win back 453\.00, more than your balance of 500\.00/.test(over.why), over.why);
   assert(/step 1 \(no limit\), 100\.00 lost/.test(run_(cfg, { step: 1, owed: 100, base: 100 }).why.join(' ')));
   function run_(c, ladder) { return run({ cfg: c, ladder, page: { account: 'demo', payout: 89, balance: 100000 } }); }
 
