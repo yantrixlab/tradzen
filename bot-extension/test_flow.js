@@ -533,6 +533,16 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     assert(/Marginal entry/.test(set) && /Wait at most/.test(set));
   }
 
+  // ---- 13. a used-up day limit is said on the screen, not only in the log
+  {
+    const p = await start({ cfg: { account: 'demo', demo: { mode: 'auto', proof: 'off', maxLosses: 2 } } });
+    await p.bot.setEnabled(true);
+    for (const id of ['a', 'b']) p.bot.S.ledger.push({ id, account: 'demo', ts: NOW() - 10, stake: 1, status: 'loss', net: -1 });
+    p.bot.S.ui.tab = 'bot'; p.bot.render(true);
+    const text = p.d.getElementById('tzb-host').shadowRoot.getElementById('c').textContent;
+    assert(/NOT TRADING: 2 losses in a row/.test(text) && /Paused/.test(text), text.slice(0, 600));
+  }
+
   console.log('flow tests passed');
   process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });

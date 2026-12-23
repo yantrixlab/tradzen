@@ -321,4 +321,20 @@ assert.deepStrictEqual(C.parseOrders('balance/update', { liveBalance: 5 }), []);
   assert.deepStrictEqual([C.normalizeAccount({}, 'demo').waitPrice, C.normalizeAccount({ waitSec: 99 }, 'demo').waitSec, C.normalizeAccount({}, 'live').waitSec], [false, 20, 3]);
 }
 
+// the second way in: a small candle whose wicks cover most of the candle to beat
+{
+  const w = { dir: 'CALL', lo: 9.9, hi: 10.1, level: 10.2, ref: [0, 10.18, 10.2, 10.0, 10.02], left: 2, min_body: 0.4, max_wick: 0.45, cover: 0.75 };
+  const small = C.setupState([w], { o: 10.02, h: 10.17, l: 10.01, c: 10.05 });
+  assert.deepStrictEqual([small.stage, small.score, small.covered, small.solid], ['ready', 100, true, false]);
+  const half = C.setupState([w], { o: 10.02, h: 10.1, l: 10.01, c: 10.05 });
+  assert.deepStrictEqual([half.stage, Math.floor(half.covers * 100), +half.reach.toFixed(3)], ['building', 45, 10.16]);
+  assert(/or wick covers 75%: now 45%/.test(half.checks.at(-1).label), half.checks.at(-1).label);
+  assert.strictEqual(C.setupState([w], { o: 10.1, h: 10.19, l: 10.0, c: 10.02 }).stage, 'waiting', 'covered, but the candle is red');
+  assert.strictEqual(C.setupState([{ ...w, cover: undefined }], { o: 10.02, h: 10.17, l: 10.01, c: 10.05 }).stage, 'building', 'an older server: no second way in');
+  const t = { losingStreak: 5, net: -100, trades: 9 };
+  assert(/5 losses in a row/.test(C.pauseReason({ maxLosses: 5 }, t)));
+  assert.strictEqual(C.pauseReason({ maxLosses: 0, dailyLoss: 0, dailyTarget: 0, maxTrades: 0 }, t), null);
+  assert(/Daily loss limit/.test(C.pauseReason({ maxLosses: 0, dailyLoss: 50 }, t)));
+}
+
 console.log('core tests passed');

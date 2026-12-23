@@ -131,8 +131,10 @@
   function readSnapshot() { const s = page.snapshot(); const b = s.account === 'live' ? S.bal.live : s.account === 'demo' ? S.bal.demo : null; return { ...s, balance: s.balance ?? b }; }
   /** Where the recovery run of the chosen account stands (core.ladderState: from the bot's own trades, so a reload does not lose it). */
   const ladderNow = () => C.ladderState(S.ledger, S.cfg.account, acct(), nowS(), S.ui.ladderFrom);
+  const todayNow = () => C.todayStats(S.ledger.filter((t) => t.status !== 'unknown'), S.cfg.account, nowS());
+  const paused = () => C.pauseReason(acct(), todayNow());
   function decideNow(ev, snap, useSeen = true) {
-    const today = C.todayStats(S.ledger.filter((t) => t.status !== 'unknown'), S.cfg.account, nowS());
+    const today = todayNow();
     return C.decide({ ev, cfg: S.cfg, page: { account: snap.account, payout: snap.payout, balance: snap.balance, pair: snap.pair }, now: nowS(), seen: useSeen ? S.seen : null, today, armedUntil: S.armedUntil + S.skew, guard: S.ctx.guard, advice: S.ctx.advice, killed: S.killed, ladder: ladderNow(), chart: chartNow() ? { ...(S.ctx.chart || {}), tf: chartNow() } : S.ctx.chart });
   }
   function logDecision(ev, d, extra) {
@@ -808,6 +810,7 @@
     const open = S.ledger.some((t) => t.status === 'open' && t.expireAt && t.expireAt > nowS() - 5);
     if (S.killed) return ['Stopped', 'bad']; if (!S.cfg.enabled) return ['Stopped', 'idle'];
     if (S.awaiting) return ['Your move', 'ask']; if (S.busyExec) return ['Placing…', 'work']; if (open) return ['In trade', 'open'];
+    if (paused()) return ['Paused', 'bad'];
     return acct().strategies.length ? ['Scanning', 'scan'] : ['No strategy', 'ask'];
   }
 
@@ -816,6 +819,8 @@
     let h = '';
     if (S.killed) h += `<div class="banner bad">STOPPED: ${esc(S.killed)}<button class="btn warn" style="margin-top:6px" data-a="resume">I have checked it: Resume bot</button></div>`;
     if (!S.conn.ok && S.conn.ok !== null) h += `<div class="banner warn">Cannot reach Tradzen: ${esc(S.conn.err || 'no answer')}. Open the extension popup to set the address and token.</div>`;
+    const why = !S.killed && paused();
+    if (why) h += `<div class="banner bad">NOT TRADING: ${esc(why)}</div>`;
     if (document.hidden) h += '<div class="banner warn">This tab is in the background. The bot may be late; keep Quotex in front.</div>';
     const pa = snap.account;
     if (pa !== kind) {
@@ -931,10 +936,10 @@
     if (!S.cfg.enabled || S.killed || !j || !j.ok || !j.watch || !book || j.symbol !== pageSymbol() || j.tf !== chartNow()) return '';
     const rows = book.candles(j.symbol, j.tf, 6), live = rows.find((r) => r.t === j.t), closed = rows.find((r) => r.t === j.t - j.tf), left = j.t + j.tf - nowS();
     if (book.now(j.symbol) >= j.t + j.tf) return card('', 'wait', 'Checking the candle that just closed…', '', '');
-    const rem = `<span class="mt-c">${left > 0 ? 'next candle in <b>' + mmss(left) + '</b>' : 'closing…'}</span>`;
+    const rem = `<span class="mt-c">${left > 0 ? 'next candle in <b>' + mmss(left) + '</b>' : 'closing…'}</span>`, stop = paused();
     if (j.dir === 'CALL' || j.dir === 'PUT') {                               // the candle before this one was the signal: this one is the trade
       const up = j.dir === 'CALL';
-      return card(up ? 'up' : 'dn', 'trade', `${up ? '▲ CALL' : '▼ PUT'} signal`, 'The signal candle has closed. This is the trade candle.', rem,
+      return card(up ? 'up' : 'dn', 'trade', `${up ? '▲ CALL' : '▼ PUT'} signal`, stop ? 'Not traded: the bot is paused (see above).' : 'The signal candle has closed. This is the trade candle.', rem,
         picture({ dir: j.dir, signal: closed, trade: live }), 100);
     }
     const s = C.setupState(j.watch, live), up = s.dir === 'CALL', w = s.item;
@@ -942,9 +947,11 @@
     if (s.stage === 'zone') return card(up ? 'up' : 'dn', 'zone', `At a ${up ? 'demand' : 'supply'} zone`, `Waiting for a ${up ? 'red' : 'green'} candle to close inside ${price(w.lo)} – ${price(w.hi)}.`, rem);
     const level = price(w.level), word = up ? 'above' : 'below';
     const title = s.stage === 'both' ? 'Both sides at once: no signal' : `${up ? '▲ CALL' : '▼ PUT'} ${s.stage === 'ready' ? 'ready' : s.stage === 'building' ? 'building' : 'waiting'}`;
-    const need = s.stage === 'ready' ? `If it closes like this, the bot ${up ? 'buys' : 'sells'} at the next open.` : s.stage === 'both' ? 'Strength both ways is indecision.'
-      : s.stage === 'waiting' ? `Needs a ${up ? 'green' : 'red'} candle that closes ${word} ${level}.`
-      : s.togo > 0 ? `${price(s.togo)} more to close ${word} ${level}.` : !s.checks[3].ok ? 'Past the level, but the body is still small.' : 'Past the level, but the wick is too long.';
+    const byWick = s.reach !== null && s.reach !== undefined && !s.covered ? ` Or the wick reaches ${price(s.reach)}.` : '';
+    const need = s.stage === 'ready' ? (stop ? 'Ready, but the bot is paused and will not trade it.' : `${s.solid ? 'If it closes like this' : `Its wick covers ${Math.floor(s.covers * 100)}%. If it closes ${up ? 'green' : 'red'}`}, the bot ${up ? 'buys' : 'sells'} at the next open.`)
+      : s.stage === 'both' ? 'Strength both ways is indecision.'
+      : s.stage === 'waiting' ? `Needs a ${up ? 'green' : 'red'} candle that closes ${word} ${level}.${byWick}`
+      : s.togo > 0 ? `${price(s.togo)} more to close ${word} ${level}.${byWick}` : (!s.checks[3].ok ? 'Past the level, but the body is still small.' : 'Past the level, but the wick is too long.') + byWick;
     const chips = `<div class="mt-ch">${s.checks.map((c) => `<span class="${c.ok ? 'ok' : ''}">${c.ok ? '✓' : '○'} ${esc(c.label)}${c.k === 'beyond' ? ' ' + level : ''}</span>`).join('')}</div>`;
     return card(up ? 'up' : 'dn', s.stage, title, need, rem, picture({ dir: s.dir, beat: w.ref && { o: w.ref[1], h: w.ref[2], l: w.ref[3], c: w.ref[4] }, signal: live, zone: w, level: w.level }) + chips +
       `<div class="mt-f">How much of your rule this candle meets now. Not a chance of winning.${w.left ? ` ${w.left} more candle${w.left === 1 ? '' : 's'} after this one may still do it.` : ''}</div>`, s.score);

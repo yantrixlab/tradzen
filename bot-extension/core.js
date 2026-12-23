@@ -411,11 +411,21 @@
       const strong = rng > 0 && body >= w.min_body * rng, clean = rng > 0 && back <= w.max_wick * rng;
       const from = w.ref ? (call ? w.ref[3] : w.ref[2]) : o, span = Math.abs(w.level - from);
       const progress = beyond ? 1 : span > 0 ? Math.min(1, Math.max(0, (call ? c - from : from - c) / span)) : 0;
-      const ready = colour && beyond && strong && clean;
-      const score = ready ? 100 : Math.min(95, Math.round(progress * 55 + (colour ? 15 + (strong ? 15 : 0) + (clean ? 15 : 0) : 0)));
+      // the second way in: a candle of the zone's colour, however small, whose wicks cover `cover` of the candle to beat
+      const size = w.ref ? w.ref[2] - w.ref[3] : 0, covers = w.cover > 0 && size > 0 ? Math.max(0, Math.min(h, w.ref[2]) - Math.max(l, w.ref[3])) / size : null;
+      const covered = covers !== null && covers >= w.cover - 1e-9, solid = beyond && strong && clean;
+      // the price the wick has to reach for that (none when this candle began too far along to cover enough)
+      const edge = covers === null ? null : call ? Math.max(l, w.ref[3]) + w.cover * size : Math.min(h, w.ref[2]) - w.cover * size;
+      const reach = edge !== null && (call ? edge <= w.ref[2] + 1e-9 : edge >= w.ref[3] - 1e-9) ? edge : null;
+      const ready = colour && (solid || covered);
+      const byClose = progress * 55 + (colour ? 15 + (strong ? 15 : 0) + (clean ? 15 : 0) : 0);
+      const byWick = colour && covers !== null ? 15 + 80 * Math.min(1, covers / w.cover) : 0;
+      const score = ready ? 100 : Math.min(95, Math.round(Math.max(byClose, byWick)));
       out.push({ stage: ready ? 'ready' : colour ? 'building' : 'waiting', dir: w.dir, score, item: w, togo: beyond ? 0 : Math.abs(w.level - c),
+        covers, covered, solid, reach,
         checks: [{ k: 'zone', label: (call ? 'Demand' : 'Supply') + ' zone', ok: true }, { k: 'colour', label: call ? 'Green candle' : 'Red candle', ok: colour },
-          { k: 'beyond', label: call ? 'Closes above' : 'Closes below', ok: beyond }, { k: 'body', label: 'Strong body', ok: colour && strong }, { k: 'wick', label: 'Small wick', ok: colour && clean }] });
+          { k: 'beyond', label: call ? 'Closes above' : 'Closes below', ok: beyond }, { k: 'body', label: 'Strong body', ok: colour && strong }, { k: 'wick', label: 'Small wick', ok: colour && clean },
+          ...(covers === null ? [] : [{ k: 'cover', label: `or wick covers ${Math.round(w.cover * 100)}%: now ${Math.floor(covers * 100)}%`, ok: colour && covered }])] });
     }
     out.sort((a, b) => b.score - a.score);
     if (out.length) {
@@ -426,6 +436,16 @@
     return z ? { stage: 'zone', dir: z.dir, score: null, item: z, checks: [] } : { stage: 'none', dir: null, score: null, item: null, checks: [] };
   }
 
-  const api = { setupState, switchCandidates, noLimit, RECOVERY, FIB, ladderState, recoveryStake, ladderPlan, recoveryName, DEFAULT_ACCOUNT, DEFAULT_GLOBAL, PROOF, MODES, STAKE_KINDS, normalizeAccount, normalizeConfig, breakEven, wilson, recordOf, proofOf, explain, dayKey, todayStats, decide, settle, parseOrders, pct, money, norm, reportDelta, decisionKey, strategyKey, speech };
+  /** Why the bot will place no trade for now, whatever the chart does: one of the day's limits is used up. Null when none is. */
+  function pauseReason(a, today) {
+    const t = today || {};
+    if (a.maxLosses && t.losingStreak >= a.maxLosses) return `${t.losingStreak} losses in a row, and "Pause after losses" is ${a.maxLosses}. No trades for the rest of today. Set it to 0 (Settings) to remove the pause.`;
+    if (a.dailyLoss && -t.net >= a.dailyLoss) return `Today's loss ${money(-t.net)} reached your "Daily loss limit" of ${money(a.dailyLoss)}.`;
+    if (a.dailyTarget && t.net >= a.dailyTarget) return `Today's profit ${money(t.net)} reached your "Daily profit target" of ${money(a.dailyTarget)}.`;
+    if (a.maxTrades && t.trades >= a.maxTrades) return `Today's ${a.maxTrades} trades are used ("Max trades a day").`;
+    return null;
+  }
+
+  const api = { pauseReason, setupState, switchCandidates, noLimit, RECOVERY, FIB, ladderState, recoveryStake, ladderPlan, recoveryName, DEFAULT_ACCOUNT, DEFAULT_GLOBAL, PROOF, MODES, STAKE_KINDS, normalizeAccount, normalizeConfig, breakEven, wilson, recordOf, proofOf, explain, dayKey, todayStats, decide, settle, parseOrders, pct, money, norm, reportDelta, decisionKey, strategyKey, speech };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.TZB_CORE = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -83,16 +83,24 @@ def test_supply_is_the_mirror():
 
 
 def test_a_green_candle_that_does_not_clear_the_red_one_is_no_signal():
-    short = (11.2, 11.42, 11.17, 11.4)                                              # green, but it closes under the red candle's high (11.43)
+    short = (11.2, 11.32, 11.17, 11.3)                                              # green, but it takes back little of the red candle (11.17 to 11.43)
     assert signals(SETUP + [short]) == []
-    cs = SETUP + [short, (11.4, 11.75, 11.37, 11.7)]                                # a second green candle finishes the job
+    cs = SETUP + [short, (11.3, 11.75, 11.27, 11.7)]                                # a second green candle closes past it
     assert signals(cs) == [(len(cs) - 1, "CALL")]
     assert signals(mirror(cs)) == [(len(cs) - 1, "PUT")]
 
 
-def test_a_weak_candle_is_no_signal_even_when_it_closes_past():
-    assert signals(SETUP + [(11.2, 12.4, 11.17, 11.5)]) == []                       # buyers pushed to 12.4 and were sold back: a long upper wick
-    assert signals(SETUP + [(11.45, 11.75, 11.0, 11.5)]) == []                      # hardly any body
+def test_a_small_green_candle_whose_wick_covers_the_red_one_is_the_call():
+    small = (11.2, 11.4, 11.18, 11.24)                                              # a small body; the wick reaches most of the way up the red candle
+    cs = SETUP + [small]
+    assert signals(cs) == [(len(cs) - 1, "CALL")]
+    assert signals(mirror(cs)) == [(len(cs) - 1, "PUT")]
+    assert signals(SETUP + [(11.2, 11.34, 11.18, 11.24)]) == []                     # about 60 %: not enough
+    assert signals(SETUP + [(11.3, 11.42, 11.17, 11.2)]) == []                      # covered, but it closed red
+
+
+def test_a_weak_candle_far_from_the_red_one_is_no_signal_even_when_it_closes_past():
+    assert signals(SETUP + [(11.45, 12.4, 11.44, 11.6)]) == []                      # above the red candle, then sold back: a long upper wick
 
 
 def test_a_red_candle_outside_the_zone_is_not_the_one_to_beat():
@@ -209,7 +217,10 @@ def test_the_watch_list_says_what_the_running_candle_has_to_do():
                     continue
                 call = x["dir"] == "CALL"
                 back = h - max(o, c) if call else min(o, c) - l
-                if ((c > o and c > x["level"]) if call else (c < o and c < x["level"])) and abs(c - o) >= x["min_body"] * (h - l) and back <= x["max_wick"] * (h - l):
+                past = (c > x["level"]) if call else (c < x["level"])
+                _, _, rh, rl, _ = x["ref"]
+                covered = min(h, rh) - max(l, rl) >= x["cover"] * (rh - rl)
+                if (c > o if call else c < o) and (covered or (past and abs(c - o) >= x["min_body"] * (h - l) and back <= x["max_wick"] * (h - l))):
                     got.add(x["dir"])
             want = "CALL" if f.call.iloc[i] else "PUT" if f.put.iloc[i] else None
             assert (got.pop() if len(got) == 1 else None) == want, (seed, i)
