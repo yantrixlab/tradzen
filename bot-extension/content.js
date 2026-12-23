@@ -138,6 +138,7 @@
     return C.decide({ ev, cfg: S.cfg, page: { account: snap.account, payout: snap.payout, balance: snap.balance, pair: snap.pair }, now: nowS(), seen: useSeen ? S.seen : null, today, armedUntil: S.armedUntil + S.skew, guard: S.ctx.guard, advice: S.ctx.advice, killed: S.killed, ladder: ladderNow(), chart: chartNow() ? { ...(S.ctx.chart || {}), tf: chartNow() } : S.ctx.chart });
   }
   function logDecision(ev, d, extra) {
+    if (d.action !== 'trade' && d.code !== 'strategy' && ev.target_t) S.skip = { symbol: ev.symbol, t: ev.target_t, why: d.why };
     const ex = d.explain || C.explain(ev, ev.payout);
     S.decisions.push({ ts: nowS(), sig: ev.id, name: ev.name || ev.symbol, strategy: ev.strategy || '', side: ev.direction, action: d.action, code: d.code || 'trade', why: d.why, explain: ex.text, account: S.cfg.account, ...extra });
     saveDecisions();
@@ -466,7 +467,7 @@
     if (s.account !== S.cfg.account) return;
     const payout = s.payout >= 1 && s.payout <= 100 ? s.payout : fallbackPayout, limit = C.noLimit(a) && s.balance ? s.balance : Math.min(a.maxStake, s.balance ? s.balance * a.maxStakePct / 100 : Infinity);
     let stake = base;
-    if (lad.step && payout) { const need = C.recoveryStake(a, lad.step, lad.owed, lad.base || base, payout); if (need <= Math.min(limit, s.balance || Infinity) + 1e-9) stake = need; else if (C.noLimit(a)) return; }
+    if (lad.step && payout) { const need = C.recoveryStake(a, lad.step, lad.owed, lad.base || base, payout); if (need <= Math.min(limit, s.balance || Infinity) + 1e-9) stake = need; else if (C.noLimit(a) && !a.testing) return; }
     if (stake >= 1) await page.setStake(stake);
   }
   /** The first stake as the settings give it now (null when it cannot be known yet). */
@@ -854,7 +855,8 @@
     const lad = ladderNow();
     if (lad.step) {
       const at = pay || a.minPayout || 70;
-      h += `<div class="banner warn">${C.recoveryName(a)} step ${lad.step}${C.noLimit(a) ? ' (no limit)' : ' of ' + a.mtgSteps}: ${C.money(lad.owed)} lost so far, next stake ${C.money(C.recoveryStake(a, lad.step, lad.owed, lad.base, at))} at ${at}%. <button class="lnk" data-a="ladderreset">Start over</button></div>`;
+      const next = C.recoveryStake(a, lad.step, lad.owed, lad.base, at), short = C.noLimit(a) && snap.balance !== null && next > snap.balance;
+      h += `<div class="banner ${short ? 'bad' : 'warn'}">${C.recoveryName(a)} step ${lad.step}${C.noLimit(a) ? ' (no limit)' : ' of ' + a.mtgSteps}: ${C.money(lad.owed)} lost so far, next stake ${C.money(next)} at ${at}%.${short ? (a.testing ? ' That is more than your balance, so the next signal starts again from the first stake.' : ' That is more than your balance: no trade until you press Start over or add funds.') : ''} <button class="lnk" data-a="ladderreset">Start over</button></div>`;
     }
     h += stripHtml(a, snap);
     if (S.awaiting) {
@@ -954,7 +956,8 @@
     const rem = `<span class="mt-c">${left > 0 ? 'next candle in <b>' + mmss(left) + '</b>' : 'closing…'}</span>`, stop = paused();
     if (j.dir === 'CALL' || j.dir === 'PUT') {                               // the candle before this one was the signal: this one is the trade
       const up = j.dir === 'CALL';
-      return card(up ? 'up' : 'dn', 'trade', `${up ? '▲ CALL' : '▼ PUT'} signal`, stop ? 'Not traded: the bot is paused (see above).' : 'The signal candle has closed. This is the trade candle.', rem,
+      const why = stop ? 'the bot is paused (see above).' : S.skip && S.skip.symbol === j.symbol && S.skip.t === j.t ? S.skip.why : '';
+      return card(up ? 'up' : 'dn', 'trade', `${up ? '▲ CALL' : '▼ PUT'} signal${why ? ': not traded' : ''}`, why ? 'Not traded: ' + why : 'The signal candle has closed. This is the trade candle.', rem,
         picture({ dir: j.dir, signal: closed, trade: live }), 100);
     }
     const s = C.setupState(j.watch, live), up = s.dir === 'CALL', w = s.item;

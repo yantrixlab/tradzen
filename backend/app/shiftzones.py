@@ -18,7 +18,8 @@ HOW IT IS TRADED - as often as strength shows:
   CONFIRMATION = within `confirm_within` candles, a strong candle of the zone's colour closes beyond that candle, wick included: demand - a green close above the red
                  candle's HIGH (CALL); supply - a red close below the green candle's LOW (PUT). One candle or a couple of them may get there. The trade is the NEXT candle.
   STRENGTH: a candle that closes past needs a body of at least `min_body` of its range and no more than `max_wick` of it as a wick pointing back.
-  OR BY ITS WICKS: a candle of the zone's colour, however small its body, whose range (wicks included) covers `cover` of the signal candle confirms too.
+  OR BY ITS WICKS: candles of the zone's colour, however small their bodies, whose ranges (wicks included) together cover `cover` of the signal candle confirm too -
+                 one candle may do it, or two or three each taking back a part; the one that reaches `cover` is the confirmation.
   a zone gives a signal EVERY time this happens again; it is finished only by a close beyond its far edge ('broken') or `max_age` candles ('expired')
 There is deliberately NO trend filter: a demand zone is bought and a supply zone sold in an up-trend and in a down-trend alike, as the trader marks them.
 
@@ -39,12 +40,12 @@ import pandas as pd
 from . import indicators as ind
 
 FIELDS = ["call", "put", "dz_lo", "dz_hi", "sz_lo", "sz_hi"]
-DEFAULTS = {"swing": 3, "max_age": 200, "brk_atr": 0.05, "leave_atr": 0.4, "turn_atr": 0.15, "confirm_within": 4, "min_body": 0.4, "max_wick": 0.45, "cover": 0.75, "base_atr": 0.5, "depart_atr": 1.2, "min_zone_atr": 0.8, "max_zone_atr": 2.5, "atr_n": 14}
+DEFAULTS = {"swing": 3, "max_age": 200, "brk_atr": 0.05, "leave_atr": 0.4, "turn_atr": 0.15, "confirm_within": 4, "min_body": 0.4, "max_wick": 0.45, "cover": 0.7, "base_atr": 0.5, "depart_atr": 1.2, "min_zone_atr": 0.8, "max_zone_atr": 2.5, "atr_n": 14}
 
 
 def analyse(df: pd.DataFrame, swing: int = 3, max_age: int = 200, brk_atr: float = 0.05, leave_atr: float = 0.4,
             min_zone_atr: float = 0.8, max_zone_atr: float = 2.5, atr_n: int = 14, turn_atr: float = 0.15, confirm_within: int = 4, min_body: float = 0.4,
-            max_wick: float = 0.45, base_atr: float = 0.5, depart_atr: float = 1.2, cover: float = 0.75) -> dict:
+            max_wick: float = 0.45, base_atr: float = 0.5, depart_atr: float = 1.2, cover: float = 0.7) -> dict:
     """Everything the rule sees on `df`: {"zones": [...], "swings": [...], "breaks": [...], "atr": array}. Candle positions are row numbers."""
     o, h, l, c = (df[k].to_numpy(float) for k in ("open", "high", "low", "close"))
     n, k, max_age = len(c), max(1, int(swing)), int(max_age)
@@ -93,7 +94,7 @@ def analyse(df: pd.DataFrame, swing: int = 3, max_age: int = 200, brk_atr: float
         after = slice(base + 1, born + 1)
         gone = l[after] > top + leave_atr * a[born] if kind == "demand" else h[after] < bot - leave_atr * a[born]
         z = {"kind": kind, "lo": float(bot), "hi": float(top), "base": int(base), "born": int(born), "from": why,
-             "left": bool(gone.any()), "ref": None, "end": None, "why": None, "confirms": []}
+             "left": bool(gone.any()), "ref": None, "got": None, "end": None, "why": None, "confirms": []}
         zones.append(z)
         live.append(z)
 
@@ -143,7 +144,7 @@ def analyse(df: pd.DataFrame, swing: int = 3, max_age: int = 200, brk_atr: float
                 inside = c[i] <= z["hi"] + 0.1 * a[i] if dem else c[i] >= z["lo"] - 0.1 * a[i]        # (a close past the far edge has broken it, above)
                 r = z["ref"]
                 if against and inside:
-                    z["ref"] = i                                    # the other side's candle inside the zone: now it has to be beaten
+                    z["ref"], z["got"] = i, None                    # the other side's candle inside the zone: now it has to be beaten
                 elif r is not None:
                     if i - r > confirm_within:
                         z["ref"] = None
@@ -151,7 +152,8 @@ def analyse(df: pd.DataFrame, swing: int = 3, max_age: int = 200, brk_atr: float
                         past = c[i] > h[r] if dem else c[i] < l[r]
                         back = up_wick[i] if dem else dn_wick[i]
                         strong = past and body[i] >= min_body * rng[i] and back <= max_wick * rng[i]
-                        covered = min(h[i], h[r]) - max(l[i], l[r]) >= cover * rng[r]        # its wicks took back most of the other side's candle
+                        z["got"] = (l[i], h[i]) if z["got"] is None else (min(z["got"][0], l[i]), max(z["got"][1], h[i]))        # ground taken back so far
+                        covered = min(z["got"][1], h[r]) - max(z["got"][0], l[r]) >= cover * rng[r]      # most of the other side's candle, in one go or in several
                         if strong or covered:                                                 # neither: no strength yet, keep waiting
                             z["confirms"].append(i)
                             z["ref"] = None
@@ -205,7 +207,8 @@ def watch(df: pd.DataFrame, within: float = 1.0, **params) -> list[dict]:
     """What the candle running NOW (the one after the last of `df`) could confirm, and which zones price is beside. Nearest to price first.
 
     {dir, lo, hi, level, ref, left, min_body, max_wick, cover}: with a `level`, the running candle gives the signal `dir` if it closes in the zone's colour and either closes
-    past `level` (CALL above, PUT below) with a body of `min_body` of its range and no more than `max_wick` of it pointing back, or covers `cover` of the `ref` candle; `ref` = [t, o, h, l, c] of the candle to be beaten and `left` = how many
+    past `level` (CALL above, PUT below) with a body of `min_body` of its range and no more than `max_wick` of it pointing back, or, together with the candles of the zone's
+    colour since `ref` (`got` = [lowest, highest] they reached, None if none), covers `cover` of the `ref` candle; `ref` = [t, o, h, l, c] of the candle to be beaten and `left` = how many
     more candles may still do it after this one. level None = price is within `within` ATR of the zone and no candle of the other colour has closed inside it yet."""
     if not len(df):
         return []
@@ -218,11 +221,11 @@ def watch(df: pd.DataFrame, within: float = 1.0, **params) -> list[dict]:
         if z["end"] is not None or not z["left"] or i - z["base"] > cfg["max_age"]:
             continue
         dem = z["kind"] == "demand"
-        item = {"dir": "CALL" if dem else "PUT", "lo": z["lo"], "hi": z["hi"], "level": None, "ref": None, "left": 0, "min_body": cfg["min_body"], "max_wick": cfg["max_wick"], "cover": cfg["cover"]}
+        item = {"dir": "CALL" if dem else "PUT", "lo": z["lo"], "hi": z["hi"], "level": None, "ref": None, "left": 0, "min_body": cfg["min_body"], "max_wick": cfg["max_wick"], "cover": cfg["cover"], "got": None}
         r = z["ref"]
         if r is not None and i - r <= cfg["confirm_within"]:
             row = df.iloc[r]
-            item.update(level=float(row["high"] if dem else row["low"]), ref=[int(row["t"])] + [float(row[k]) for k in ("open", "high", "low", "close")], left=int(cfg["confirm_within"] - (i - r)))
+            item.update(level=float(row["high"] if dem else row["low"]), ref=[int(row["t"])] + [float(row[k]) for k in ("open", "high", "low", "close")], left=int(cfg["confirm_within"] - (i - r)), got=None if z["got"] is None else [float(z["got"][0]), float(z["got"][1])])
         else:
             lo, hi = (z["lo"], z["hi"] + within * atr) if dem else (z["lo"] - within * atr, z["hi"])
             if not lo <= close <= hi:

@@ -327,7 +327,8 @@
       // with no step limit the stake follows what has to be won back: the cap per trade bounds the first stake only, and the balance is the one ceiling
       const need = recoveryStake(a, lad.step, lad.owed, lad.base || stake, payout), limit = !bal ? cap : noLimit(a) ? bal : Math.min(cap, bal);
       if (need <= limit + 1e-9) { stake = need; step = lad.step; owed = lad.owed; base = lad.base || base; }
-      else if (noLimit(a)) return SKIP('recovery-cap', `MTG step ${lad.step} needs ${money(need)} to win back ${money(lad.owed)}, more than your ${bal ? 'balance' : 'cap'} of ${money(limit)}. The run is kept: add funds, or press Start over.`, { explain: ex });
+      else if (noLimit(a) && a.testing && !ev.mtg) note = `${recoveryName(a)} step ${lad.step} needs ${money(need)}, more than your balance of ${money(limit)}: the run (${money(lad.owed)} lost) is given up and starts again from the first stake.`;
+      else if (noLimit(a)) return SKIP('recovery-cap', `MTG step ${lad.step} needs ${money(need)} to win back ${money(lad.owed)}, more than your ${bal ? 'balance' : 'cap'} of ${money(limit)}. ${a.testing ? 'The next signal starts again from the first stake.' : 'The run is kept: add funds, or press Start over.'}`, { explain: ex });
       else note = `${recoveryName(a)} step ${lad.step} needs ${money(need)}, more than your limit of ${money(limit)}, so this is a first stake again.`;
     }
     if (stake < 1) return SKIP('stake-small', `The stake would be ${money(stake)}, under the broker's minimum of 1 (cap ${money(cap)}). Raise the cap or the stake.`, { explain: ex });
@@ -414,10 +415,12 @@
       const from = w.ref ? (call ? w.ref[3] : w.ref[2]) : o, span = Math.abs(w.level - from);
       const progress = beyond ? 1 : span > 0 ? Math.min(1, Math.max(0, (call ? c - from : from - c) / span)) : 0;
       // the second way in: a candle of the zone's colour, however small, whose wicks cover `cover` of the candle to beat
-      const size = w.ref ? w.ref[2] - w.ref[3] : 0, covers = w.cover > 0 && size > 0 ? Math.max(0, Math.min(h, w.ref[2]) - Math.max(l, w.ref[3])) / size : null;
+      // (the candles of the zone's colour since the candle to beat count together with this one: `got` is what they reached)
+      const top = w.got ? Math.max(h, w.got[1]) : h, bottom = w.got ? Math.min(l, w.got[0]) : l;
+      const size = w.ref ? w.ref[2] - w.ref[3] : 0, covers = w.cover > 0 && size > 0 ? Math.max(0, Math.min(top, w.ref[2]) - Math.max(bottom, w.ref[3])) / size : null;
       const covered = covers !== null && covers >= w.cover - 1e-9, solid = beyond && strong && clean;
       // the price the wick has to reach for that (none when this candle began too far along to cover enough)
-      const edge = covers === null ? null : call ? Math.max(l, w.ref[3]) + w.cover * size : Math.min(h, w.ref[2]) - w.cover * size;
+      const edge = covers === null ? null : call ? Math.max(bottom, w.ref[3]) + w.cover * size : Math.min(top, w.ref[2]) - w.cover * size;
       const reach = edge !== null && (call ? edge <= w.ref[2] + 1e-9 : edge >= w.ref[3] - 1e-9) ? edge : null;
       const ready = colour && (solid || covered);
       const byClose = progress * 55 + (colour ? 15 + (strong ? 15 : 0) + (clean ? 15 : 0) : 0);

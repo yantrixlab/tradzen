@@ -96,6 +96,9 @@ def test_a_small_green_candle_whose_wick_covers_the_red_one_is_the_call():
     assert signals(cs) == [(len(cs) - 1, "CALL")]
     assert signals(mirror(cs)) == [(len(cs) - 1, "PUT")]
     assert signals(SETUP + [(11.2, 11.34, 11.18, 11.24)]) == []                     # about 60 %: not enough
+    two = SETUP + [(11.2, 11.3, 11.17, 11.25), (11.3, 11.37, 11.28, 11.32)]          # 50 %, then a second green candle takes the rest of the way past 70 %
+    assert signals(two) == [(len(two) - 1, "CALL")]
+    assert signals(mirror(two)) == [(len(two) - 1, "PUT")]
     assert signals(SETUP + [(11.3, 11.42, 11.17, 11.2)]) == []                      # covered, but it closed red
 
 
@@ -219,7 +222,8 @@ def test_the_watch_list_says_what_the_running_candle_has_to_do():
                 back = h - max(o, c) if call else min(o, c) - l
                 past = (c > x["level"]) if call else (c < x["level"])
                 _, _, rh, rl, _ = x["ref"]
-                covered = min(h, rh) - max(l, rl) >= x["cover"] * (rh - rl)
+                top, bottom = (max(h, x["got"][1]), min(l, x["got"][0])) if x["got"] else (h, l)
+                covered = min(top, rh) - max(bottom, rl) >= x["cover"] * (rh - rl)
                 if (c > o if call else c < o) and (covered or (past and abs(c - o) >= x["min_body"] * (h - l) and back <= x["max_wick"] * (h - l))):
                     got.add(x["dir"])
             want = "CALL" if f.call.iloc[i] else "PUT" if f.put.iloc[i] else None

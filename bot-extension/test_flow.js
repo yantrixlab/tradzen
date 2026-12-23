@@ -575,6 +575,21 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     assert.strictEqual(q.bot.S.ledger[0].status, 'unknown');
   }
 
+  // ---- 15. a run the balance cannot pay for: the meter says why the signal was not traded; while testing on demo the next signal starts again
+  for (const testing of [false, true]) {
+    const p = await rig({ recovery: 'mtg', mtgSteps: 0, mtgWhen: 'signal', stake: 100, maxStake: 300, maxLosses: 0, testing });
+    p.bot.S.ledger.push({ id: 'old', sig: 'old', account: 'demo', ts: NOW() - 60, expireAt: NOW() - 45, status: 'loss', stake: 2000, net: -2000000, step: 4, owed: 0, base: 100, noLimit: true });
+    const ev = signal({ id: 1501 });
+    await p.bot.handleSignal(ev);
+    if (!testing) {
+      assert.strictEqual(p.log.buy, 0, p.bot.S.status.text);
+      assert(/more than your balance/.test(p.bot.S.skip.why) && p.bot.S.skip.t === ev.target_t, JSON.stringify(p.bot.S.skip));
+    } else {
+      assert.strictEqual(p.log.buy, 1, 'taken: ' + p.bot.S.status.text);
+      assert.deepStrictEqual([p.bot.S.ledger.at(-1).stake, p.bot.S.ledger.at(-1).step], [100, 0]);
+    }
+  }
+
   console.log('flow tests passed');
   process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });

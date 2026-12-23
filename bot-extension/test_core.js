@@ -323,12 +323,14 @@ assert.deepStrictEqual(C.parseOrders('balance/update', { liveBalance: 5 }), []);
 
 // the second way in: a small candle whose wicks cover most of the candle to beat
 {
-  const w = { dir: 'CALL', lo: 9.9, hi: 10.1, level: 10.2, ref: [0, 10.18, 10.2, 10.0, 10.02], left: 2, min_body: 0.4, max_wick: 0.45, cover: 0.75 };
+  const w = { dir: 'CALL', lo: 9.9, hi: 10.1, level: 10.2, ref: [0, 10.18, 10.2, 10.0, 10.02], left: 2, min_body: 0.4, max_wick: 0.45, cover: 0.7 };
   const small = C.setupState([w], { o: 10.02, h: 10.17, l: 10.01, c: 10.05 });
   assert.deepStrictEqual([small.stage, small.score, small.covered, small.solid], ['ready', 100, true, false]);
   const half = C.setupState([w], { o: 10.02, h: 10.1, l: 10.01, c: 10.05 });
-  assert.deepStrictEqual([half.stage, Math.floor(half.covers * 100), +half.reach.toFixed(3)], ['building', 45, 10.16]);
-  assert(/or wick covers 75%: now 45%/.test(half.checks.at(-1).label), half.checks.at(-1).label);
+  assert.deepStrictEqual([half.stage, Math.floor(half.covers * 100), +half.reach.toFixed(3)], ['building', 45, 10.15]);
+  assert(/or wick covers 70%: now 45%/.test(half.checks.at(-1).label), half.checks.at(-1).label);
+  const second = C.setupState([{ ...w, got: [10.0, 10.12] }], { o: 10.09, h: 10.15, l: 10.08, c: 10.1 });
+  assert.deepStrictEqual([second.stage, Math.floor(second.covers * 100)], ['ready', 75], 'the candle before it counts too');
   assert.strictEqual(C.setupState([w], { o: 10.1, h: 10.19, l: 10.0, c: 10.02 }).stage, 'waiting', 'covered, but the candle is red');
   assert.strictEqual(C.setupState([{ ...w, cover: undefined }], { o: 10.02, h: 10.17, l: 10.01, c: 10.05 }).stage, 'building', 'an older server: no second way in');
   const t = { losingStreak: 5, net: -100, trades: 9 };
@@ -342,6 +344,18 @@ assert.deepStrictEqual(C.parseOrders('balance/update', { liveBalance: 5 }), []);
   assert.strictEqual(C.normalizeAccount({ testing: true }, 'demo').testing, true);
   assert.strictEqual(C.normalizeAccount({ testing: true }, 'live').testing, false);
   assert.strictEqual(C.pauseReason({ testing: true, maxLosses: 5, dailyLoss: 1, maxTrades: 1 }, { losingStreak: 9, net: -500, trades: 80 }), null);
+}
+
+// a no-limit run the balance cannot pay for: waits, or while testing on demo starts again
+{
+  const run = (testing, mtg) => C.decide({ ev: { kind: 'signal', id: 1, symbol: 'CADCHF_otc', name: 'CAD/CHF (OTC)', market: 'OTC', direction: 'PUT', tf: 15, target_t: 1000, expire_t: 1015, strategy_id: 7, bot: true, factors: [], tier: 'A', payout: 92, mtg },
+    cfg: C.normalizeConfig({ enabled: true, demo: { mode: 'auto', recovery: 'mtg', mtgSteps: 0, mtgAim: 'profit', stake: 100, maxStake: 300, strategies: ['7'], testing } }),
+    page: { account: 'demo', payout: 92, balance: 3922.74 }, now: 1000, seen: new Set(), today: C.todayStats([], 'demo', 1000, 0), ladder: { step: 5, owed: 3563, base: 100 } });
+  assert.deepStrictEqual([run(false).action, run(false).code], ['skip', 'recovery-cap']);
+  const again = run(true);
+  assert.deepStrictEqual([again.action, again.stake, again.step, again.owed], ['trade', 100, 0, 0]);
+  assert(/given up and starts again/.test(again.why.join(' ')), again.why.join(' '));
+  assert.strictEqual(run(true, 5).action, 'skip', 'not as the trade at once: the fresh start waits for a signal');
 }
 
 console.log('core tests passed');

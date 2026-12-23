@@ -169,7 +169,7 @@
       title.textContent = `${symbol ? symbol.replace(/_otc$/i, ' OTC') : 'pair unknown'} · ${tf ? tfText(tf) : 'timeframe unknown'} · Structure Shift Zones`;
       note.textContent = !symbol || !tf ? 'the pair or the chart timeframe cannot be read from the page yet'
         : !closed.length && !forming ? 'no candles from this chart yet - press F5 on this tab'
-          : why || (missing ? `${missing} candle${missing === 1 ? '' : 's'} missing from what Quotex sent - press F5 on this tab` : closed.length < 60 ? `only ${closed.length} candles known - zones need more history` : '');
+          : why || (missing ? `${missing} candle${missing === 1 ? '' : 's'} missing from what Quotex sent - press F5 on this tab` : closed.length < 30 ? `only ${closed.length} candles known - signals need 30` : '');
       const ctx = canvas.getContext && canvas.getContext('2d');
       if (!ctx) return;
       const cw = Math.round(r.w * ratio), ch = Math.round(r.h * ratio);
