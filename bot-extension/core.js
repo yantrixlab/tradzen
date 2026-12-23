@@ -24,12 +24,12 @@
   const DEFAULT_ACCOUNT = {
     demo: {
       mode: 'auto', stakeKind: 'fixed', stake: 1, stakePct: 1, maxStake: 10, maxStakePct: 100, recovery: 'off', mtgSteps: 1, mtgWhen: 'next', mtgAim: 'loss',
-      autoSwitch: false, switchAfter: 3, waitPrice: false, waitSec: 3, proof: 'off', minSample: 30, minPayout: 70, tiers: 'AB', otc: true, live: true, allow: '', block: '', strategies: [],
+      autoSwitch: false, switchAfter: 3, waitPrice: false, waitSec: 3, testing: false, proof: 'off', minSample: 30, minPayout: 70, tiers: 'AB', otc: true, live: true, allow: '', block: '', strategies: [],
       maxTrades: 50, maxLosses: 5, dailyLoss: 0, dailyTarget: 0, cooldown: 0, maxLate: 8, followGuard: true, followChart: true, expiry: 'candle', expirySec: 60,
     },
     live: {
       mode: 'confirm', stakeKind: 'fixed', stake: 1, stakePct: 1, maxStake: 2, maxStakePct: 2, recovery: 'off', mtgSteps: 1, mtgWhen: 'next', mtgAim: 'loss',
-      autoSwitch: false, switchAfter: 3, waitPrice: false, waitSec: 3, proof: 'proven', minSample: 100, minPayout: 80, tiers: 'A', otc: true, live: true, allow: '', block: '', strategies: [],
+      autoSwitch: false, switchAfter: 3, waitPrice: false, waitSec: 3, testing: false, proof: 'proven', minSample: 100, minPayout: 80, tiers: 'A', otc: true, live: true, allow: '', block: '', strategies: [],
       maxTrades: 10, maxLosses: 2, dailyLoss: 5, dailyTarget: 0, cooldown: 60, maxLate: 6, followGuard: true, followChart: true, expiry: 'candle', expirySec: 60,
     },
   };
@@ -53,6 +53,7 @@
       mtgWhen: oneOf(r.mtgWhen, MTG_WHEN, d.mtgWhen), mtgAim: oneOf(r.mtgAim, AIMS, d.mtgAim),
       autoSwitch: bool(r.autoSwitch, d.autoSwitch), switchAfter: Math.round(num(r.switchAfter, d.switchAfter, 1, 20)),
       waitPrice: bool(r.waitPrice, d.waitPrice), waitSec: Math.round(num(r.waitSec, d.waitSec, 1, 20)),
+      testing: kind !== 'live' && bool(r.testing, d.testing),                                   // "keep trading past the day limits": demo only, never real money
       proof: oneOf(r.proof, PROOF, d.proof), minSample: num(r.minSample, d.minSample, 1, 100000), minPayout: num(r.minPayout, d.minPayout, 0, 100),
       tiers: oneOf(r.tiers, ['A', 'AB'], d.tiers), otc: bool(r.otc, d.otc), live: bool(r.live, d.live), allow: text(r.allow, d.allow), block: text(r.block, d.block), strategies: keyList(r.strategies, d.strategies).slice(0, 1),
       maxTrades: Math.round(num(r.maxTrades, d.maxTrades, 0, 10000)), maxLosses: Math.round(num(r.maxLosses, d.maxLosses, 0, 1000)),
@@ -297,13 +298,14 @@
       if (strictest === 'breakeven' && lvl !== 'proven' && lvl !== 'breakeven') return SKIP('proof', `Below break-even: ${ex.proof.text}`, { explain: ex });
     }
 
-    if (a.followGuard && guard && ['stop', 'target', 'cooldown', 'overtrading'].includes(guard.state)) return SKIP('guard', `Trading guard says ${guard.state}: ${guard.headline || ''}`.trim(), { explain: ex });
+    // the day limits and the Trading guard: all passed over while testing on demo
+    if (!a.testing && a.followGuard && guard && ['stop', 'target', 'cooldown', 'overtrading'].includes(guard.state)) return SKIP('guard', `Trading guard says ${guard.state}: ${guard.headline || ''}`.trim(), { explain: ex });
     const t = today || { trades: 0, open: 0, losses: 0, wins: 0, net: 0, losingStreak: 0, lastOpenAt: null };
     if (t.open > 0) return SKIP('busy', 'A trade of the bot is still open; it takes one at a time.', { explain: ex });
-    if (a.maxTrades && t.trades >= a.maxTrades) return SKIP('max-trades', `Daily limit of ${a.maxTrades} trades reached.`, { explain: ex });
-    if (a.maxLosses && t.losingStreak >= a.maxLosses) return SKIP('max-losses', `${t.losingStreak} losses in a row (limit ${a.maxLosses}). The bot stays off for today; stop and review.`, { explain: ex });
-    if (a.dailyLoss && -t.net >= a.dailyLoss) return SKIP('daily-loss', `Today's loss ${money(-t.net)} reached your limit of ${money(a.dailyLoss)}.`, { explain: ex });
-    if (a.dailyTarget && t.net >= a.dailyTarget) return SKIP('daily-target', `Today's profit ${money(t.net)} reached your target of ${money(a.dailyTarget)}. Keep the win.`, { explain: ex });
+    if (!a.testing && a.maxTrades && t.trades >= a.maxTrades) return SKIP('max-trades', `Daily limit of ${a.maxTrades} trades reached.`, { explain: ex });
+    if (!a.testing && a.maxLosses && t.losingStreak >= a.maxLosses) return SKIP('max-losses', `${t.losingStreak} losses in a row (limit ${a.maxLosses}). The bot stays off for today; stop and review.`, { explain: ex });
+    if (!a.testing && a.dailyLoss && -t.net >= a.dailyLoss) return SKIP('daily-loss', `Today's loss ${money(-t.net)} reached your limit of ${money(a.dailyLoss)}.`, { explain: ex });
+    if (!a.testing && a.dailyTarget && t.net >= a.dailyTarget) return SKIP('daily-target', `Today's profit ${money(t.net)} reached your target of ${money(a.dailyTarget)}. Keep the win.`, { explain: ex });
     if (a.cooldown && !ev.mtg && t.lastOpenAt && now - t.lastOpenAt < a.cooldown) return SKIP('cooldown', `Cooling down: ${Math.ceil(a.cooldown - (now - t.lastOpenAt))} s until the next trade is allowed.`, { explain: ex });
 
     // stake: what you chose, never above either cap, never below the broker's minimum of 1
@@ -439,6 +441,7 @@
   /** Why the bot will place no trade for now, whatever the chart does: one of the day's limits is used up. Null when none is. */
   function pauseReason(a, today) {
     const t = today || {};
+    if (a.testing) return null;
     if (a.maxLosses && t.losingStreak >= a.maxLosses) return `${t.losingStreak} losses in a row, and "Pause after losses" is ${a.maxLosses}. No trades for the rest of today. Set it to 0 (Settings) to remove the pause.`;
     if (a.dailyLoss && -t.net >= a.dailyLoss) return `Today's loss ${money(-t.net)} reached your "Daily loss limit" of ${money(a.dailyLoss)}.`;
     if (a.dailyTarget && t.net >= a.dailyTarget) return `Today's profit ${money(t.net)} reached your "Daily profit target" of ${money(a.dailyTarget)}.`;

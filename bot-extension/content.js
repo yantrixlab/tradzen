@@ -820,7 +820,8 @@
     if (S.killed) h += `<div class="banner bad">STOPPED: ${esc(S.killed)}<button class="btn warn" style="margin-top:6px" data-a="resume">I have checked it: Resume bot</button></div>`;
     if (!S.conn.ok && S.conn.ok !== null) h += `<div class="banner warn">Cannot reach Tradzen: ${esc(S.conn.err || 'no answer')}. Open the extension popup to set the address and token.</div>`;
     const why = !S.killed && paused();
-    if (why) h += `<div class="banner bad">NOT TRADING: ${esc(why)}</div>`;
+    if (why) h += `<div class="banner bad">NOT TRADING: ${esc(why)}${live ? '' : '<button class="btn warn" style="margin-top:6px" data-a="testing">Keep trading (demo testing)</button>'}</div>`;
+    else if (a.testing) h += '<div class="banner warn">Demo testing: day limits are off, the bot does not pause.</div>';
     if (document.hidden) h += '<div class="banner warn">This tab is in the background. The bot may be late; keep Quotex in front.</div>';
     const pa = snap.account;
     if (pa !== kind) {
@@ -907,6 +908,7 @@
     h += fr('Pause after losses', num('maxLosses', a.maxLosses), 'in a row, 0 = off');
     h += fr('Daily loss limit', num('dailyLoss', a.dailyLoss), '0 = off');
     h += fr('Daily profit target', num('dailyTarget', a.dailyTarget), '0 = off');
+    if (kind === 'demo') h += fr('Keep trading past limits', chk('testing', a.testing), a.testing ? 'on: losses, daily limits, trade count and Trading guard do not pause the bot' : 'for testing on demo');
     h += '</div>';
     h += det('s:more', 'More limits and timing', fr('Max trades a day', num('maxTrades', a.maxTrades), '0 = off') + fr('Seconds between trades', num('cooldown', a.cooldown)) + fr('Latest entry (s)', num('maxLate', a.maxLate), 'after the signal') + fr('Hard cap per trade', num('maxStake', a.maxStake)) + fr('Cap % of balance', num('maxStakePct', a.maxStakePct)) + fr('Obey the Trading guard', chk('followGuard', a.followGuard)), false, 'sec');
     h += det('s:pairs', 'Proof and pairs', fr('Proof needed', sel('proof', [['off', 'None (testing)'], ['breakeven', 'Above break-even'], ['proven', 'Proven']], a.proof)) + fr('Min settled trades', num('minSample', a.minSample)) + fr('OTC pairs', chk('otc', a.otc)) + fr('Real-market pairs', chk('live', a.live)) + fr('Only these pairs', txt('allow', a.allow), 'comma list') + fr('Never these pairs', txt('block', a.block)), false, 'sec');
@@ -1104,6 +1106,11 @@
     else if (a === 'resume') { S.killed = null; await send({ t: 'resume' }); setStatus('idle', 'Resumed. Press Start when you are ready.'); }
     else if (a === 'arm') await arm();
     else if (a === 'disarm') { await send({ t: 'disarm' }); S.armedUntil = 0; S.cfg.enabled = false; await saveCfg(); setStatus('idle', 'Live disarmed.'); }
+    else if (a === 'testing') {
+      if (S.cfg.account !== 'demo') return;
+      S.cfg.demo = C.normalizeAccount({ ...S.cfg.demo, testing: true }, 'demo'); await saveCfg(); S.current = null;
+      setStatus('idle', S.cfg.enabled ? 'Day limits are off for demo testing. Waiting for a signal…' : 'Day limits are off for demo testing. Press Start.'); render(true);
+    }
     else if (a === 'take') { const aw = S.awaiting; if (!aw) return; S.awaiting = null; S.busyExec = true; setStatus('work', 'Placing…'); try { await fire(aw.ev, aw.plan, true); } finally { S.busyExec = false; render(); } }
     else if (a === 'drop') { if (S.awaiting) logDecision(S.awaiting.ev, { action: 'skip', code: 'user-skip', why: 'You skipped it.' }); S.awaiting = null; setStatus('skip', 'Skipped.'); }
     else if (a === 'voice') { const ok = voice.say('Voice is on. The bot will explain every trade it takes, and its result.', true); if (!ok) setStatus('bad', 'This browser did not start the voice. Click on the Quotex page once and try again.'); }

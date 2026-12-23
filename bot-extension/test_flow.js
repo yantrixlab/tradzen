@@ -541,6 +541,14 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     p.bot.S.ui.tab = 'bot'; p.bot.render(true);
     const text = p.d.getElementById('tzb-host').shadowRoot.getElementById('c').textContent;
     assert(/NOT TRADING: 2 losses in a row/.test(text) && /Paused/.test(text), text.slice(0, 600));
+    const shadow = () => p.d.getElementById('tzb-host').shadowRoot;
+    await p.bot.handleSignal(signal());
+    assert.strictEqual(p.log.buy, 0, 'paused: nothing is placed');
+    shadow().querySelector('[data-a="testing"]').click(); await sleep(40);
+    assert.strictEqual(p.bot.S.cfg.demo.testing, true);
+    assert(/Demo testing: day limits are off/.test(shadow().getElementById('c').textContent));
+    await p.bot.handleSignal(signal());
+    assert.strictEqual(p.log.buy, 1, p.bot.S.status.text);
   }
 
   console.log('flow tests passed');

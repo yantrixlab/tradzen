@@ -337,4 +337,11 @@ assert.deepStrictEqual(C.parseOrders('balance/update', { liveBalance: 5 }), []);
   assert(/Daily loss limit/.test(C.pauseReason({ maxLosses: 0, dailyLoss: 50 }, t)));
 }
 
+// demo testing: the day limits do not pause the bot; the real account has no such switch
+{
+  assert.strictEqual(C.normalizeAccount({ testing: true }, 'demo').testing, true);
+  assert.strictEqual(C.normalizeAccount({ testing: true }, 'live').testing, false);
+  assert.strictEqual(C.pauseReason({ testing: true, maxLosses: 5, dailyLoss: 1, maxTrades: 1 }, { losingStreak: 9, net: -500, trades: 80 }), null);
+}
+
 console.log('core tests passed');
