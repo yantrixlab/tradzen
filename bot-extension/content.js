@@ -430,14 +430,18 @@
     if (end - now < Math.max(5, tf / 2)) end += tf;
     return { ...ev, baseId: from, id: `${from}-m${lad.step}-${Math.floor(now) % 100000}`, t: now, target_t: now, expire_t: end, mtg: lad.step };
   }
-  /** A trade of the run has its result: place the recovery trade at once ("next candle"), else put the stake the bot would use next into Quotex's Investment box. */
+  /** A trade of the run has its result: place the recovery trade at once ("next candle"), else put the stake the bot would use next into Quotex's Investment box.
+   *  With no step limit "next candle" means ONCE: a lost signal trade is followed by one trade at once; when that one is lost too, the bigger stake waits for a new signal (which may
+   *  point the other way, or be on another pair). So the bot never chases one side candle after candle. */
   async function afterSettle(e) {
     if (!S.cfg.enabled || S.killed || e.test || e.step === undefined || e.account !== S.cfg.account || acct().recovery === 'off') return;
     const lad = ladderNow();
-    if (lad.step && acct().mtgWhen === 'next' && S.ladderEv && String(S.ladderEv.sig) === String(e.sig) && nowS() - (e.expireAt || 0) < 30) {
+    const last = S.ladderEv && String(S.ladderEv.sig) === String(e.sig) ? S.ladderEv.ev : null;
+    const again = last && (!C.noLimit(acct()) || (last.mtg ? e.status === 'draw' : e.status === 'loss'));      // (a draw of the one trade at once lost nothing: it is taken again)
+    if (lad.step && acct().mtgWhen === 'next' && again && nowS() - (e.expireAt || 0) < 30) {
       await handleSignal(reentry(S.ladderEv.ev, lad));
       if (S.ledger.some((t) => t.status === 'open')) return;                        // placed. If a limit or the page stopped it, the box still has to show what comes next
-    }
+    } else if (lad.step && C.noLimit(acct())) setStatus('idle', `${C.recoveryName(acct())} step ${lad.step}: ${C.money(lad.owed)} to win back. Waiting for a new signal before the next trade.`);
     await showNextStake(lad, e.base || e.stake, e.payout);
   }
   /** The Investment box shows what comes next: the recovery stake for the payout of the pair on screen, or the first stake again. The stake is worked out again when a trade is placed. */
@@ -889,7 +893,9 @@
     h += fr('After a loss', sel('recovery', [['off', 'Same stake'], ['mtg', 'MTG: win it back'], ['fib', 'Fibonacci']], a.recovery));
     if (a.recovery !== 'off') {
       h += fr('Recovery steps', sel('mtgSteps', [[1, '1 step'], [2, '2 steps'], [3, '3 steps'], ...(a.recovery === 'mtg' ? [[0, 'No limit']] : [])], a.mtgSteps), a.mtgSteps === 0 ? 'until the loss is won back' : '');
-      h += fr('Recovery trade', sel('mtgWhen', [['next', 'Next candle'], ['signal', 'Next signal']], a.mtgWhen), a.mtgWhen === 'next' ? 'same pair and side, at once' : 'waits for a signal');
+      const once = C.noLimit(a);
+      h += fr('Recovery trade', sel('mtgWhen', [['next', once ? 'Once at once, then signal' : 'Next candle'], ['signal', 'Next signal']], a.mtgWhen),
+        a.mtgWhen !== 'next' ? 'waits for a signal' : once ? 'one more at once; if that loses, waits for a new signal' : 'same pair and side, at once');
       if (a.recovery === 'mtg') h += fr('A win gives back', sel('mtgAim', [['loss', 'Only the loss'], ['profit', 'Loss + profit']], a.mtgAim));
       h += recoveryHtml(a);
     }

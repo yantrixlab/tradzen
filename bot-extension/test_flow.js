@@ -314,10 +314,10 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     stake.addEventListener('input', () => { pay.textContent = (parseFloat(stake.value) * (1 + p.payout)).toFixed(2) + ' $'; });
     let id = 900;
     p.confirm = async (n) => {                                        // wait for the n-th press, then the broker's "order opened"
-      for (let i = 0; i < 100 && p.log.buy < n; i++) await sleep(5);
-      assert.strictEqual(p.log.buy, n, `press ${n}: ${p.bot.S.status.text}`);
+      for (let i = 0; i < 100 && p.log.buy + p.log.sell < n; i++) await sleep(5);
+      assert.strictEqual(p.log.buy + p.log.sell, n, `press ${n}: ${p.bot.S.status.text}`);
       const entry = p.bot.S.ledger.at(-1);
-      p.bot.onHook({ kind: 'order', dir: 'in', n: 's_orders/open', d: { id: ++id, asset: entry.symbol, amount: entry.stake, command: 0, isDemo: 1 } });
+      p.bot.onHook({ kind: 'order', dir: 'in', n: 's_orders/open', d: { id: ++id, asset: entry.symbol, amount: entry.stake, command: entry.side === 'PUT' ? 1 : 0, isDemo: 1 } });
       assert(entry.confirmed, 'confirmed'); return entry;
     };
     p.close = async (won) => { const e = p.bot.S.ledger.at(-1); p.bot.onHook(closeMsg({ id: Number(e.id), amount: e.stake, profit: won ? e.stake * (1 + p.payout) : 0 })); await sleep(30); };
@@ -382,16 +382,27 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     // no step limit: past step 3, and the first stake comes back only when everything has been won back; at the cap it waits and keeps the run
     const p = await rig({ recovery: 'mtg', mtgSteps: 0, stake: 10, maxStake: 1000, maxLosses: 0 });
     p.bot.handleSignal(signal({ id: 941 }));
-    const stakes = [];
-    for (let n = 1; n <= 4; n++) { stakes.push((await p.confirm(n)).stake); await p.close(false); }
+    const stakes = [(await p.confirm(1)).stake]; await p.close(false);
+    stakes.push((await p.confirm(2)).stake); await p.close(false); await sleep(80);           // one more at once, and it is lost too
+    assert.strictEqual(p.log.buy, 2, 'no third trade by itself: the bigger stake waits for a signal');
+    assert(/Waiting for a new signal/.test(p.bot.S.status.text), p.bot.S.status.text);
+    assert.strictEqual(p.page.stakeNow(), 25, 'the Investment box already shows it');
+    p.bot.handleSignal(signal({ id: 942, direction: 'PUT' }));                               // the new signal may point the other way
+    stakes.push((await p.confirm(3)).stake); assert.strictEqual(p.log.sell, 1); await p.close(false);
+    stakes.push((await p.confirm(4)).stake); await p.close(false); await sleep(80);
+    assert.strictEqual(p.log.buy + p.log.sell, 4, 'and it waits again');
+    p.bot.handleSignal(signal({ id: 943 }));
     stakes.push((await p.confirm(5)).stake);
     assert.deepStrictEqual(stakes, [10, 12, 25, 53, 113]);
     await p.close(true); await sleep(60);
-    assert.strictEqual(p.log.buy, 5); assert.strictEqual(p.page.stakeNow(), 10, 'won back: the first stake again');
+    assert.strictEqual(p.log.buy + p.log.sell, 5); assert.strictEqual(p.page.stakeNow(), 10, 'won back: the first stake again');
     const q = await rig({ recovery: 'mtg', mtgSteps: 0, stake: 10, maxStake: 30, maxLosses: 0 });
     q.bot.handleSignal(signal({ id: 951 }));
     const past = [];
-    for (let n = 1; n <= 6; n++) { past.push((await q.confirm(n)).stake); if (n === 4) assert.strictEqual(q.page.stakeNow(), 53, 'the Investment box follows, past the cap of 30'); await q.close(false); }
+    for (let n = 1; n <= 6; n++) {
+      past.push((await q.confirm(n)).stake); if (n === 4) assert.strictEqual(q.page.stakeNow(), 53, 'the Investment box follows, past the cap of 30'); await q.close(false);
+      if (n % 2 === 0) { await sleep(80); q.bot.handleSignal(signal({ id: 951 + n })); }          // after the one trade at once, a new signal is needed
+    }
     await sleep(80);
     assert.deepStrictEqual(past, [10, 12, 25, 53, 113, 240]);
     assert.strictEqual(q.log.buy, 6, 'the next needs 509, more than the balance of 493.60: not placed');
