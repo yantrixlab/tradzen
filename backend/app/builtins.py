@@ -249,7 +249,7 @@ BUILTINS: list[dict] = [
      "spec": _zone_pullback_confirm()},
 
     {"key": "structure-shift-zones", "name": "Structure Shift Zones (Demand/Supply)", "status": "paper", "tags": ["price action", "support resistance"],
-     "description": "Demand and supply zones are marked where a move that broke the structure started (the old swing high or low, or the big breaking candle). Price has to leave the zone and "
+     "description": "Demand and supply zones are marked where a move that broke the structure started (the old swing high or low, down to a single-candle pullback). Price has to leave the zone and "
                     "come back; the first green candle (or hammer) at a demand zone = CALL, the first red candle (or shooting star) at a supply zone = PUT, and the bot trades the candle after it. "
                     "Each zone is used once. It trades demand and supply in up-trends and down-trends alike. Ships in paper mode to be measured, not assumed to work.",
      "spec": _structure_shift_zones()},

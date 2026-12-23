@@ -94,6 +94,40 @@ def test_a_close_through_the_zone_ends_it():
     assert not any(d == "CALL" for _, d in signals(cs))
 
 
+def candle(o, c, wick=0.03):
+    return (o, max(o, c) + wick, min(o, c) - wick, c)
+
+
+# the trader's picture: a rally with one big candle in it, then ONE red candle, then the rally goes on
+PULLBACK = chart(12, 10, per=8) + chart(10, 10.8, per=4) + [candle(10.8, 11.6)] + chart(11.6, 12.0, per=2) + [candle(12.0, 11.75)] + [candle(11.75, 12.5)]
+
+
+def test_a_single_red_candle_in_a_rally_is_a_higher_low_and_the_demand_zone():
+    an = shiftzones.analyse(frame(PULLBACK))
+    red = len(PULLBACK) - 2
+    z = next(z for z in an["zones"] if z["from"] == "single")
+    assert z["kind"] == "demand" and z["base"] == red and z["born"] == red + 1, an["zones"]
+    assert abs(z["lo"] - 11.72) < 1e-6 and 11.9 < z["hi"] <= 12.1, z                 # from the pullback's low up to the high that broke
+    big = chart(12, 10, per=8) + chart(10, 10.8, per=4)
+    assert not any(z["base"] == len(big) for z in an["zones"]), "the big candle in the middle of the move is not a zone"
+    assert any(s["single"] and s["i"] == red for s in an["swings"] if s["kind"] == "low")
+    # price leaves, comes back to it, and the first green candle there is the CALL
+    back = PULLBACK + chart(12.5, 13.2, per=3) + chart(13.2, 11.9, per=6) + [candle(11.9, 12.2)]
+    assert (len(back) - 1, "CALL") in signals(back)
+    sup = shiftzones.analyse(frame(mirror(PULLBACK)))
+    assert any(z["kind"] == "supply" and z["from"] == "single" and z["base"] == red for z in sup["zones"])
+
+
+def test_a_pullback_that_makes_no_higher_low_draws_no_single_candle_zone():
+    cs = chart(12, 10, per=8) + [candle(10.0, 10.4), candle(10.4, 9.7), candle(9.7, 10.8)]     # the red candle goes BELOW the low before it
+    assert not any(z["from"] == "single" and z["base"] >= 8 for z in shiftzones.analyse(frame(cs))["zones"])
+
+
+def test_a_doji_turns_nothing():
+    cs = chart(10, 11, per=6) + [(11.0, 11.05, 10.9, 10.999)] + chart(11, 12, per=6)
+    assert not any(s["single"] and 5 <= s["i"] <= 7 for s in shiftzones.analyse(frame(cs))["swings"])
+
+
 def walk(n, seed):
     rnd = random.Random(seed)
     p, out = 100.0, []
