@@ -147,12 +147,14 @@
       if (!i) return { ok: false, why: 'The time box was not found (is it set to a duration and not a clock time?).' };
       const three = (i.value.match(/:/g) || []).length === 2, h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60, p = (v) => String(v).padStart(2, '0');
       setValue(i, three ? `${p(h)}:${p(m)}:${p(s)}` : `${p(h * 60 + m)}:${p(s)}`);
-      const ok = await waitFor(() => timeNow() === sec, 1500);
+      const near = (v) => v !== null && Math.abs(v - sec) <= Math.max(5, sec * 0.12);
+      let ok = await waitFor(() => timeNow() === sec, 250, 50);
+      if (!ok && !near(timeNow())) ok = await waitFor(() => timeNow() === sec, 1250);       // (a box already on a close duration of its own will not move: no time to lose)
       if (ok) return { ok: true, sec };
       // Quotex only offers certain durations (5, 10, 15, 30 s, 1 min ...) and snaps the box to one of them: 57 s becomes 1:00. Take what the box shows when it is close to what was asked for
       // (the trade then ends a few seconds after the signal's candle instead of exactly at it); a box that ends up far from it is still a failure.
       const got = timeNow();
-      if (got !== null && Math.abs(got - sec) <= Math.max(5, sec * 0.12)) return { ok: true, sec: got, snapped: true };
+      if (near(got)) return { ok: true, sec: got, snapped: true };
       return { ok: false, why: `The time box shows ${got} s instead of ${sec} s.` };
     }
 

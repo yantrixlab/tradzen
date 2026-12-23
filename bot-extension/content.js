@@ -155,12 +155,13 @@
     const d = decideNow(ev, snap);
     if (d.code === 'late' || d.code === 'expired' || d.code === 'duplicate') { S.seen.add(String(ev.id)); if (d.code !== 'duplicate') logDecision(ev, d); return; }
     S.seen.add(String(ev.id));
-    S.current = { ev, d, at: nowS() };
-    if (d.action !== 'trade') { logDecision(ev, d); setStatus('skip', `Skipped ${ev.name || ev.symbol}: ${d.why}`); if (acct().strategies.includes(C.strategyKey(ev))) voice.sayKind('skip', { name: ev.name || ev.symbol, why: d.why }); return; }
+    if (d.code !== 'strategy') S.current = { ev, d, at: nowS() };                  // a signal of a strategy this account does not follow goes to the log only
+    if (d.action !== 'trade') { logDecision(ev, d); if (d.code !== 'strategy') setStatus('skip', `Skipped ${ev.name || ev.symbol}: ${d.why}`); if (acct().strategies.includes(C.strategyKey(ev))) voice.sayKind('skip', { name: ev.name || ev.symbol, why: d.why }); render(); return; }
     setStatus('work', `${d.side} ${ev.name || ev.symbol}: preparing the page…`);
     S.busyExec = true;
     try {
-      const plan = await prepare(ev);
+      let plan = await prepare(ev);
+      if (!plan.ok && ['pair', 'stake', 'time'].includes(plan.step) && nowS() - (ev.target_t || nowS()) < acct().maxLate - 1) { await sleep(150); plan = await prepare(ev); }     // not to miss the trade over one slow control
       if (!plan.ok) { fail(ev, plan); return; }
       if (acct().mode === 'confirm') {
         const until = (ev.target_t || nowS()) + acct().maxLate;
@@ -170,9 +171,32 @@
         setStatus('ask', `${plan.d.side} ${ev.name || ev.symbol} is ready. Press Take trade.`);
         return;
       }
-      await fire(ev, plan, false);
+      let how = '';
+      if (acct().waitPrice && !ev.mtg) {
+        how = await betterPrice(ev, plan);
+        if (how === null) { logDecision(ev, plan.d, { note: 'not placed: the bot was stopped while it waited for a better price' }); return; }
+      }
+      await fire(ev, plan, false, how);
     } catch (e) { fail(ev, { why: 'Unexpected error: ' + (e && e.message || e), step: 'error' }); }
     finally { S.busyExec = false; render(); }
+  }
+
+  /** "Marginal entry": the trade waits, at most `waitSec` seconds, for a price a tenth of the signal candle better than the open of the trade candle (lower for a CALL, higher for a
+   *  PUT). When that does not come the trade is taken anyway: the position is not missed. Returns what happened (for the log), or null when the bot was stopped meanwhile. */
+  async function betterPrice(ev, plan) {
+    const a = acct(), book = window.TZB_BOOK, tf = ev.tf || 60, t0 = ev.target_t || nowS();
+    const rows = book ? book.candles(ev.symbol, tf, 4) : [], sig = rows.find((r) => r.t === t0 - tf), trade = rows.find((r) => r.t === t0);
+    if (!sig && !trade) return '';
+    const up = plan.d.side === 'CALL', open = trade ? trade.o : sig.c, margin = sig ? (sig.h - sig.l) * 0.1 : 0, want = up ? open - margin : open + margin;
+    const until = Math.min(nowS() + a.waitSec, t0 + a.maxLate - 1, (ev.expire_t || t0 + tf) - 5);
+    setStatus('work', `${plan.d.side} ${ev.name || ev.symbol}: waiting up to ${Math.max(0, Math.round(until - nowS()))} s for a better price (${up ? 'at or below' : 'at or above'} ${+want.toFixed(5)})…`);
+    while (nowS() < until) {
+      if (!S.cfg.enabled || S.killed) return null;
+      const now = book.candles(ev.symbol, tf, 1)[0];
+      if (now && now.t >= t0 && (up ? now.c <= want : now.c >= want)) return 'at a better price';
+      await sleep(80);
+    }
+    return !S.cfg.enabled || S.killed ? null : 'no better price came, taken as it was';
   }
 
   /** pair -> fresh decision with the page's real payout -> stake -> time, each read back. Nothing is pressed here. */
@@ -213,7 +237,7 @@
     sayKind(kind, o) { if (kind === 'skip' && S.cfg.voice !== 'all') return; this.say(C.speech(kind, o)); },
   };
 
-  async function fire(ev, plan, refresh) {
+  async function fire(ev, plan, refresh, how) {
     if (refresh) {                                                   // after a confirm click: the clock moved, so re-decide and re-set the time
       const d = decideNow(ev, snapshot(), false);
       if (d.action !== 'trade') return fail(ev, { step: 'decision', why: d.why, d });
@@ -234,7 +258,8 @@
     S.pending = { entry, at: Date.now() };
     page.press(btn);
     placedToast(side, plan.stake, plan.sec, S.cfg.account);
-    logDecision(ev, plan.d, { note: `pressed ${side === 'CALL' ? 'Buy' : 'Sell'} at ${plan.stake}` });
+    const after = ev.target_t ? Math.max(0, nowS() - ev.target_t) : null;          // how long after the trade candle opened: the figure to watch for late entries
+    logDecision(ev, plan.d, { note: `pressed ${side === 'CALL' ? 'Buy' : 'Sell'} at ${plan.stake}${after === null || after > 120 ? '' : `, ${after.toFixed(1)} s after the candle opened`}${how ? ', ' + how : ''}` });
     voice.sayKind('trade', { side, explain: plan.d.explain, stake: plan.stake, sec: plan.sec, step: plan.d.step });
     setStatus('work', `${side} ${ev.name} placed: waiting for the broker to confirm…`);
     setTimeout(() => {
@@ -344,11 +369,11 @@
       const j = res && res.ok ? res.judged : null;
       if (!j) {
         S.judge = { ok: false, why: !res ? 'the extension did not answer' : res.ok ? 'your Tradzen server cannot check your chart yet - deploy the latest version' : res.why || res.err || 'no answer' };
-        S.judgeRetry = Date.now() + 3000; return;
+        S.judgeRetry = Date.now() + 700; return;
       }
       S.judgedStamp = stamp;
       if (!j.supported) { S.judge = { ok: false, why: 'this strategy or timeframe cannot be checked on the chart: only the server\'s own signals are used' }; return; }
-      S.judge = { ok: true, key: `${symbol}|${tf}|${key}`, at: Date.now(), t: last.t + tf, dir: j.dir, near: !!j.near };
+      S.judge = { ok: true, key: `${symbol}|${tf}|${key}`, at: Date.now(), t: last.t + tf, tf, symbol, dir: j.dir, near: !!j.near, watch: Array.isArray(j.watch) ? j.watch : null };
       if (j.signal) await handleSignal(j.signal);
     } finally { S.judging = false; render(); }
   }
@@ -614,6 +639,20 @@
   .lt{display:grid;grid-template-columns:1fr auto auto;gap:2px 14px;margin:4px 0;font-variant-numeric:tabular-nums;text-align:right}.lt span:nth-child(3n+1){text-align:left}
   .grid.g3{grid-template-columns:repeat(3,1fr)}.grid em{display:block;font-style:normal;font-size:9.5px;color:var(--mut);text-transform:none;letter-spacing:0;margin-top:1px}
   .note{margin-top:6px;font-size:11px;color:#e4c46b}
+  .meter:empty{display:none}
+  .mt{--k:#8b7bff;position:relative;overflow:hidden;border-color:color-mix(in srgb,var(--k) 35%,transparent);background:linear-gradient(160deg,color-mix(in srgb,var(--k) 10%,transparent),rgba(255,255,255,.02) 55%)}
+  .mt.up{--k:#2ecc8f}.mt.dn{--k:#ff5c64}.mt.none,.mt.wait{--k:#5c667c}
+  .mt.ready,.mt.trade{box-shadow:0 0 0 1px color-mix(in srgb,var(--k) 55%,transparent),0 0 22px color-mix(in srgb,var(--k) 28%,transparent)}
+  .mt-h{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:5px}.mt-t{font-size:9.5px;font-weight:800;letter-spacing:.09em;text-transform:uppercase;color:var(--mut)}
+  .mt-c{font-size:10.5px;color:var(--mut);font-variant-numeric:tabular-nums}.mt-c b{color:var(--tx);font-size:12px}
+  .mt-top{display:flex;gap:10px;align-items:center}.mt-n{min-width:58px;font-variant-numeric:tabular-nums;color:var(--k);letter-spacing:-.04em}.mt-n b{font-size:30px;font-weight:850;line-height:1}.mt-n small{font-size:12px;font-weight:700}
+  .mt-s{flex:1;min-width:0}.mt-s b{display:block;font-size:13.5px;font-weight:800;letter-spacing:-.01em}.mt-s span{display:block;font-size:11px;color:#b3bccd;line-height:1.35}
+  .mt-bar{height:6px;margin:7px 0 2px;border-radius:99px;background:rgba(255,255,255,.07);overflow:hidden}.mt-bar i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,color-mix(in srgb,var(--k) 55%,transparent),var(--k));transition:width .2s linear}
+  .mt-pic{display:block;width:100%;height:auto;margin:6px 0 4px}.mt-pic text{fill:#8a94a8;font-size:9px;text-anchor:middle}.mt-pic text.sg{fill:#ffd23f;font-weight:700}.mt-pic text.ar{font-size:15px}
+  .mt.ready .mt-sig,.mt.trade .mt-sig{animation:tzb-beat .9s ease-in-out infinite}
+  .mt-ch{display:flex;flex-wrap:wrap;gap:4px}.mt-ch span{padding:2px 7px;border-radius:999px;font-size:10px;font-weight:650;color:var(--mut);background:var(--s1);border:1px solid var(--line);font-variant-numeric:tabular-nums}
+  .mt-ch span.ok{color:var(--tx);border-color:color-mix(in srgb,var(--k) 55%,transparent);background:color-mix(in srgb,var(--k) 16%,transparent)}
+  .mt-f{margin-top:5px;font-size:10px;color:var(--mut);line-height:1.35}
   .foot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px}.foot .dg{flex:none}
   .lnk{all:unset;cursor:pointer;color:var(--mut);font-size:11px;text-decoration:underline;text-underline-offset:2px;transition:color .2s}.lnk:hover{color:#fff}
   .dg{position:relative}.dg>summary{margin:0}.dg[open]{flex-basis:100%}.foot:has(.dg[open]){flex-wrap:wrap}.dg .diag{margin-top:4px}
@@ -787,6 +826,7 @@
     h += `<div class="card pc stg" style="--i:1"><div class="bd ${cur ? (curUp ? 'up' : 'dn') : state[1] === 'scan' ? 'scan' : ''}"><svg viewBox="0 0 50 50" aria-hidden="true"><circle class="tr" cx="25" cy="25" r="21"/><circle class="pg" cx="25" cy="25" r="21" data-live="ring" data-mode="${cur ? 'sig' : 'candle'}" data-v="${cur ? Math.round(+cur.ev.strength || 0) : 0}"/></svg><div class="bt"><b>${cur ? Math.round(+cur.ev.strength || 0) : '–'}</b><small>${cur ? (curUp ? 'call' : 'put') : 'setup'}</small></div></div>
       <div class="pi"><div class="pn ${S.pairFresh ? 'fresh' : ''}" title="The pair open on this page">${snap.pair ? esc(snap.pair) : '<span class="mut">No pair detected</span>'}</div>
       <div class="chips"><span class="cp">⏱ ${len}</span><span class="cp">${stake}${a.recovery === 'off' ? '' : ' · ' + C.recoveryName(a) + ' ' + (C.noLimit(a) ? '∞' : a.mtgSteps)}</span><span class="cp ${lowPay ? 'warnc' : ''}" title="${lowPay ? 'Below your lowest payout: signals on this pair are skipped' : 'Payout'}">${pay ? '+' + pay + '%' : 'payout –'}</span><span class="cp">${a.mode === 'auto' ? 'Auto' : 'Ask me'}</span>${snap.balance !== null ? `<span class="cp mut" title="Balance on this page">${C.money(snap.balance)}</span>` : ''}</div></div></div>`;
+    h += '<div class="meter" data-meter></div>';
     h += `<div class="state ${state[1]} stg" style="--i:2"><b>${state[0]}</b><small>${esc(S.status.text)}</small></div>`;
     const lad = ladderNow();
     if (lad.step) {
@@ -842,6 +882,8 @@
     h += fr('Switch pair if no setup', chk('autoSwitch', a.autoSwitch), 'goes through your open pair tabs');
     if (a.autoSwitch) h += fr('Switch after', sel('switchAfter', [[1, '1 candle'], [2, '2 candles'], [3, '3 candles'], [5, '5 candles'], [10, '10 candles']], a.switchAfter), 'without a setup');
     h += fr('Trade length', lenOpts);
+    h += fr('Marginal entry', chk('waitPrice', a.waitPrice), a.waitPrice ? 'waits for a better price, then takes it anyway' : 'off: enters as the candle opens');
+    if (a.waitPrice) h += fr('Wait at most', sel('waitSec', [[2, '2 seconds'], [3, '3 seconds'], [5, '5 seconds'], [8, '8 seconds']], a.waitSec), 'for a price better than the open');
     h += fr('Stake type', sel('stakeKind', [['fixed', 'Fixed amount'], ['percent', '% of balance'], ['advice', 'Money mgmt advice']], a.stakeKind));
     if (a.stakeKind === 'fixed') h += fr('Stake', num('stake', a.stake)); else if (a.stakeKind === 'percent') h += fr('Stake (% of balance)', num('stakePct', a.stakePct));
     h += fr('After a loss', sel('recovery', [['off', 'Same stake'], ['mtg', 'MTG: win it back'], ['fib', 'Fibonacci']], a.recovery));
@@ -867,6 +909,66 @@
     h += det('s:sel', 'Page selectors', `<div class="mut sm">Only if a control is not found: a CSS selector per control; leave empty to find it by its text.</div>${['buy', 'sell', 'stake', 'time', 'pair'].map((k) => fr(k, `<input data-s="${k}" value="${esc(S.cfg.selectors[k] || '')}">`)).join('')}`, false, 'sec');
     h += det('s:reset', 'Reset', `<button class="btn stop" data-a="reset">Reset this account's settings to defaults</button>`, false, 'sec');
     return h;
+  }
+
+  // ------------------------------------------------------------------ the setup meter: the running candle against the rule
+  let meterHtml = '';
+  /** Written into its own box five times a second, so the panel is not rebuilt under your mouse. Only for a strategy the server sends a watch list for (Structure Shift Zones). */
+  function paintMeter() {
+    if (!root || S.ui.min) return;
+    const el = root.querySelector('[data-meter]'); if (!el) return;
+    const h = meterNow();
+    if (h !== meterHtml) { meterHtml = h; el.innerHTML = h; }
+  }
+  function meterNow() {
+    const j = S.judge, book = window.TZB_BOOK;
+    if (!S.cfg.enabled || S.killed || !j || !j.ok || !j.watch || !book || j.symbol !== pageSymbol() || j.tf !== chartNow()) return '';
+    const rows = book.candles(j.symbol, j.tf, 6), live = rows.find((r) => r.t === j.t), closed = rows.find((r) => r.t === j.t - j.tf), left = j.t + j.tf - nowS();
+    if (book.now(j.symbol) >= j.t + j.tf) return card('', 'wait', 'Checking the candle that just closed…', '', '');
+    const rem = `<span class="mt-c">${left > 0 ? 'next candle in <b>' + mmss(left) + '</b>' : 'closing…'}</span>`;
+    if (j.dir === 'CALL' || j.dir === 'PUT') {                               // the candle before this one was the signal: this one is the trade
+      const up = j.dir === 'CALL';
+      return card(up ? 'up' : 'dn', 'trade', `${up ? '▲ CALL' : '▼ PUT'} signal`, 'The signal candle has closed. This is the trade candle.', rem,
+        picture({ dir: j.dir, signal: closed, trade: live }), 100);
+    }
+    const s = C.setupState(j.watch, live), up = s.dir === 'CALL', w = s.item;
+    if (s.stage === 'none') return card('', 'none', 'No zone near price', 'Watching: nothing can signal on this candle.', rem);
+    if (s.stage === 'zone') return card(up ? 'up' : 'dn', 'zone', `At a ${up ? 'demand' : 'supply'} zone`, `Waiting for a ${up ? 'red' : 'green'} candle to close inside ${price(w.lo)} – ${price(w.hi)}.`, rem);
+    const level = price(w.level), word = up ? 'above' : 'below';
+    const title = s.stage === 'both' ? 'Both sides at once: no signal' : `${up ? '▲ CALL' : '▼ PUT'} ${s.stage === 'ready' ? 'ready' : s.stage === 'building' ? 'building' : 'waiting'}`;
+    const need = s.stage === 'ready' ? `If it closes like this, the bot ${up ? 'buys' : 'sells'} at the next open.` : s.stage === 'both' ? 'Strength both ways is indecision.'
+      : s.stage === 'waiting' ? `Needs a ${up ? 'green' : 'red'} candle that closes ${word} ${level}.`
+      : s.togo > 0 ? `${price(s.togo)} more to close ${word} ${level}.` : !s.checks[3].ok ? 'Past the level, but the body is still small.' : 'Past the level, but the wick is too long.';
+    const chips = `<div class="mt-ch">${s.checks.map((c) => `<span class="${c.ok ? 'ok' : ''}">${c.ok ? '✓' : '○'} ${esc(c.label)}${c.k === 'beyond' ? ' ' + level : ''}</span>`).join('')}</div>`;
+    return card(up ? 'up' : 'dn', s.stage, title, need, rem, picture({ dir: s.dir, beat: w.ref && { o: w.ref[1], h: w.ref[2], l: w.ref[3], c: w.ref[4] }, signal: live, zone: w, level: w.level }) + chips +
+      `<div class="mt-f">How much of your rule this candle meets now. Not a chance of winning.${w.left ? ` ${w.left} more candle${w.left === 1 ? '' : 's'} after this one may still do it.` : ''}</div>`, s.score);
+  }
+  const price = (v) => +(+v).toFixed(v >= 100 ? 3 : 5);
+  function card(side, stage, title, line, rem, extra = '', score = null) {
+    return `<div class="card mt ${side} ${stage}"><div class="mt-h"><span class="mt-t">Setup meter</span>${rem}</div>
+      <div class="mt-top">${score === null ? '' : `<div class="mt-n"><b>${score}</b><small>%</small></div>`}<div class="mt-s"><b>${esc(title)}</b>${line ? `<span>${esc(line)}</span>` : ''}</div></div>
+      ${score === null ? '' : `<div class="mt-bar"><i style="width:${score}%"></i></div>`}${extra}</div>`;
+  }
+  /** Three places, left to right: the candle to beat, the SIGNAL candle (boxed in yellow, as on the chart preview) and the candle the trade is taken on. */
+  function picture({ dir, beat, signal, trade, zone, level }) {
+    const all = [beat, signal, trade].filter(Boolean);
+    if (!all.length) return '';
+    let lo = Math.min(...all.map((c) => c.l), ...(zone ? [zone.lo] : []), ...(level ? [level] : [])), hi = Math.max(...all.map((c) => c.h), ...(zone ? [zone.hi] : []), ...(level ? [level] : []));
+    const pad = (hi - lo) * 0.08 || 1e-6; lo -= pad; hi += pad;
+    const y = (v) => (6 + (hi - v) / (hi - lo) * 70).toFixed(1), up = dir === 'CALL';
+    const candle = (c, x) => { const col = c.c >= c.o ? '#2ecc8f' : '#ff5c64'; return `<line x1="${x}" x2="${x}" y1="${y(c.h)}" y2="${y(c.l)}" stroke="${col}" stroke-width="1.5"/><rect x="${x - 9}" width="18" y="${y(Math.max(c.o, c.c))}" height="${Math.max(1, y(Math.min(c.o, c.c)) - y(Math.max(c.o, c.c))).toFixed(1)}" rx="1.5" fill="${col}"/>`; };
+    let s = '<svg class="mt-pic" viewBox="0 0 260 96" role="img" aria-label="The candle to beat, the signal candle and the trade candle">';
+    if (zone) s += `<rect x="4" width="252" y="${y(zone.hi)}" height="${Math.max(1, y(zone.lo) - y(zone.hi)).toFixed(1)}" fill="${up ? 'rgba(46,204,143,.13)' : 'rgba(255,92,100,.13)'}" stroke="${up ? 'rgba(46,204,143,.45)' : 'rgba(255,92,100,.45)'}" stroke-width=".75"/>`;
+    if (level) s += `<line x1="28" x2="256" y1="${y(level)}" y2="${y(level)}" stroke="#f5b942" stroke-width="1" stroke-dasharray="4 3"/>`;
+    if (beat) s += candle(beat, 46) + '<text x="46" y="92">to beat</text>';
+    if (signal) {
+      const x = beat ? 120 : 70;
+      s += `<rect class="mt-sig" x="${x - 14}" width="28" y="${(+y(signal.h) - 4).toFixed(1)}" height="${(y(signal.l) - y(signal.h) + 8).toFixed(1)}" rx="3" fill="none" stroke="#ffd23f" stroke-width="1.5"/>` + candle(signal, x) + `<text x="${x}" y="92" class="sg">signal candle</text>`;
+    }
+    const tx = beat ? 200 : 170;
+    if (trade) s += candle(trade, tx) + `<text x="${tx}" y="92">trade candle</text>`;
+    else s += `<rect x="${tx - 11}" width="22" y="22" height="40" rx="3" fill="none" stroke="#8a94a8" stroke-dasharray="3 3"/><text x="${tx}" y="47" class="ar" fill="${up ? '#2ecc8f' : '#ff5c64'}">${up ? '▲' : '▼'}</text><text x="${tx}" y="92">trade</text>`;
+    return s + '</svg>';
   }
 
   /** A pill that slides in at the top of the page ("Call placed on Quotex demo"), replaces any earlier one and dismisses itself. */
@@ -974,6 +1076,7 @@
     if (swap) { bodyEl.classList.remove('swap'); void bodyEl.offsetWidth; bodyEl.classList.add('swap'); setTimeout(() => bodyEl.classList.remove('swap'), 900); }
     S.settingsDirty = false; lastTab = tab;
     if (S.pairPop) { S.pairPop = false; const bd = bodyEl.querySelector('.bd'); if (bd) { bd.classList.remove('pop'); void bd.offsetWidth; bd.classList.add('pop'); } }
+    meterHtml = ''; paintMeter();
     paintLive();
   }
 
@@ -1055,9 +1158,10 @@
     const frame = () => { try { paintBars(); } catch (_) { /* a frame must never stop the next one */ } requestAnimationFrame(frame); }; requestAnimationFrame(frame);
     (async () => { for (;;) { const t0 = Date.now(); try { await poll(); } catch (_) { /* keep going */ } await new Promise((r) => setTimeout(r, S.cfg.enabled ? Math.max(40, 400 - (Date.now() - t0)) : 1500)); } })();      // one poll after another: while the bot runs the server holds each one until a signal exists
     setInterval(tick, 1000);
-    setInterval(() => { judgeChart().catch(() => {}).then(scanPairs).catch(() => {}); }, 300);
+    setInterval(() => { judgeChart().catch(() => {}).then(scanPairs).catch(() => {}); }, 100);      // often: the trade has to go in as the candle opens
+    setInterval(() => { try { paintMeter(); } catch (_) { /* the next one */ } }, 200);
     setInterval(() => { report().catch(() => {}); }, 4000);
-    window.__tzb = { scanPairs, judgeChart, playBeam, toast, testTap, paintLive, voice, S, decideNow, handleSignal, onHook, poll, tick, report, render, loadStrategies, kill, setEnabled, chooseAccount, fire, prepare };      // for the tests and for debugging in the console
+    window.__tzb = { scanPairs, paintMeter, betterPrice, judgeChart, playBeam, toast, testTap, paintLive, voice, S, decideNow, handleSignal, onHook, poll, tick, report, render, loadStrategies, kill, setEnabled, chooseAccount, fire, prepare };      // for the tests and for debugging in the console
     render(true);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();

@@ -1,6 +1,6 @@
 """Structure Shift Zones (app/shiftzones.py, built-in `structure-shift-zones`) on hand-drawn charts that follow the trader's marked chart:
-a move breaks the last swing high (the structure shifts) -> the place it started is a DEMAND zone -> price leaves, comes back -> the first green candle there is the
-confirmation (CALL; the bot trades the next one). Supply is the mirror. Each zone is used once; no trend filter.
+a move breaks the last swing high (the structure shifts) -> the place it started is a DEMAND zone -> price leaves, comes back -> a strong green candle closes above the last red candle that closed
+inside the zone (CALL; the bot trades the next one). Supply is the mirror. A zone signals every time this happens until a close goes through it; no trend filter.
 
 Run from backend/:  .venv\\Scripts\\python -m pytest tests/test_shiftzones.py -q
 """
@@ -68,11 +68,11 @@ def test_the_break_of_the_last_high_draws_demand_where_that_move_started():
     assert z["born"] > z["base"] and z["lo"] < z["hi"] < 12
 
 
-def test_the_first_green_candle_back_in_the_zone_is_the_call():
+def test_a_green_candle_that_engulfs_the_red_one_in_the_zone_is_the_call():
     assert signals(SETUP) == []                                                     # red candles inside the zone only wait
     cs = SETUP + [GREEN]
     assert signals(cs) == [(len(cs) - 1, "CALL")]
-    assert demand_zone(cs)["confirm"] == len(cs) - 1
+    assert demand_zone(cs)["confirms"] == [len(cs) - 1]
     res = evaluator.evaluate({**SPEC, "gates": {**SPEC["gates"], "min_candles": 20}}, rows_of(cs), {}, {})
     assert res.direction == "CALL"
 
@@ -82,10 +82,41 @@ def test_supply_is_the_mirror():
     assert signals(cs) == [(len(cs) - 1, "PUT")]
 
 
-def test_a_zone_is_used_once():
-    cs = SETUP + [GREEN] + chart(11.7, 13, per=6) + chart(13, 11.3, per=8) + [(11.3, 11.85, 11.27, 11.8)]
-    assert [d for d in signals(cs) if d[0] >= len(SETUP)] == [(len(SETUP), "CALL")]
-    assert demand_zone(cs)["why"] == "used"
+def test_a_green_candle_that_does_not_clear_the_red_one_is_no_signal():
+    short = (11.2, 11.42, 11.17, 11.4)                                              # green, but it closes under the red candle's high (11.43)
+    assert signals(SETUP + [short]) == []
+    cs = SETUP + [short, (11.4, 11.75, 11.37, 11.7)]                                # a second green candle finishes the job
+    assert signals(cs) == [(len(cs) - 1, "CALL")]
+    assert signals(mirror(cs)) == [(len(cs) - 1, "PUT")]
+
+
+def test_a_weak_candle_is_no_signal_even_when_it_closes_past():
+    assert signals(SETUP + [(11.2, 12.4, 11.17, 11.5)]) == []                       # buyers pushed to 12.4 and were sold back: a long upper wick
+    assert signals(SETUP + [(11.45, 11.75, 11.0, 11.5)]) == []                      # hardly any body
+
+
+def test_a_red_candle_outside_the_zone_is_not_the_one_to_beat():
+    cs = BASE + chart(14, 12.4, per=8) + [(12.4, 12.9, 12.37, 12.85)]               # it never came back to the zone
+    assert not any(i >= len(BASE) for i, d in signals(cs) if d == "CALL" and i == len(cs) - 1)
+
+
+def test_a_zone_signals_every_time_strength_shows_again():
+    again = SETUP + [GREEN] + chart(11.7, 13, per=6) + chart(13, 11.2, per=8) + [GREEN]
+    assert [d for d in signals(again) if d[0] >= len(SETUP)] == [(len(SETUP), "CALL"), (len(again) - 1, "CALL")]
+    z = demand_zone(again)
+    assert z["confirms"] == [len(SETUP), len(again) - 1] and z["why"] is None
+
+
+def test_too_long_after_the_red_candle_it_is_forgotten():
+    flat = [(11.2, 11.3, 11.15, 11.25)] * 6                                         # six small candles go by before the push
+    assert signals(SETUP + flat + [(11.25, 11.75, 11.22, 11.7)]) == []
+
+
+def test_a_base_and_a_strong_departure_draw_a_zone_too():
+    cs = chart(10, 10.4, per=20) + [candle(10.4, 10.42), candle(10.42, 10.41), candle(10.41, 11.4)]
+    z = next(z for z in shiftzones.analyse(frame(cs))["zones"] if z["from"] == "base")
+    assert z["kind"] == "demand" and z["born"] == len(cs) - 1 and z["base"] >= len(cs) - 4 and z["lo"] < 10.4 < z["hi"], z
+    assert any(z["kind"] == "supply" and z["from"] == "base" for z in shiftzones.analyse(frame(mirror(cs)))["zones"])
 
 
 def test_a_close_through_the_zone_ends_it():
@@ -111,8 +142,8 @@ def test_a_single_red_candle_in_a_rally_is_a_higher_low_and_the_demand_zone():
     big = chart(12, 10, per=8) + chart(10, 10.8, per=4)
     assert not any(z["base"] == len(big) for z in an["zones"]), "the big candle in the middle of the move is not a zone"
     assert any(s["single"] and s["i"] == red for s in an["swings"] if s["kind"] == "low")
-    # price leaves, comes back to it, and the first green candle there is the CALL
-    back = PULLBACK + chart(12.5, 13.2, per=3) + chart(13.2, 11.9, per=6) + [candle(11.9, 12.2)]
+    # price leaves, comes back to it, and a green candle that engulfs the red one there is the CALL
+    back = PULLBACK + chart(12.5, 13.2, per=3) + chart(13.2, 11.9, per=6) + [candle(11.9, 12.4)]
     assert (len(back) - 1, "CALL") in signals(back)
     sup = shiftzones.analyse(frame(mirror(PULLBACK)))
     assert any(z["kind"] == "supply" and z["from"] == "single" and z["base"] == red for z in sup["zones"])
@@ -158,9 +189,30 @@ def test_the_built_in_is_a_valid_paper_strategy():
 
 def test_near_a_zone_is_said_only_when_price_is_back_at_it():
     assert not shiftzones.near_zone(frame(BASE))                                    # price has just left the zone and is far above it
-    assert shiftzones.near_zone(frame(SETUP))                                       # it is back, waiting for its green candle
+    assert shiftzones.near_zone(frame(SETUP))                                       # it is back, waiting for the green candle that beats the red one
     assert shiftzones.near_zone(frame(mirror(SETUP)))                               # (supply: the same)
-    assert not shiftzones.near_zone(frame(SETUP + [GREEN] + chart(11.7, 13, per=6)))   # used, and price is gone
+    assert not shiftzones.near_zone(frame(SETUP + [GREEN] + chart(11.7, 13, per=6)))   # it has signalled and price is gone
+
+
+def test_the_watch_list_says_what_the_running_candle_has_to_do():
+    w = shiftzones.watch(frame(SETUP))[0]
+    assert w["dir"] == "CALL" and abs(w["level"] - 11.43) < 1e-6 and w["ref"][0] == rows_of(SETUP)[-1]["t"] and w["left"] == 3, w     # the last red candle's high
+    assert shiftzones.watch(frame(mirror(SETUP)))[0]["dir"] == "PUT"
+    for seed in range(3):                                     # what it says before a candle closes is exactly what that candle then does
+        cs = walk(260, seed)
+        f = shiftzones.compute(frame(cs))
+        for i in range(60, len(cs)):
+            o, h, l, c = cs[i]
+            got = set()
+            for x in shiftzones.watch(frame(cs[:i])):
+                if x["level"] is None:
+                    continue
+                call = x["dir"] == "CALL"
+                back = h - max(o, c) if call else min(o, c) - l
+                if ((c > o and c > x["level"]) if call else (c < o and c < x["level"])) and abs(c - o) >= x["min_body"] * (h - l) and back <= x["max_wick"] * (h - l):
+                    got.add(x["dir"])
+            want = "CALL" if f.call.iloc[i] else "PUT" if f.put.iloc[i] else None
+            assert (got.pop() if len(got) == 1 else None) == want, (seed, i)
 
 
 def test_a_strategy_judged_on_the_chart_gives_the_signal_the_preview_marks(tmp_path):
@@ -171,6 +223,8 @@ def test_a_strategy_judged_on_the_chart_gives_the_signal_the_preview_marks(tmp_p
     pad = [[given[0][0] - 60 * (i + 1), given[0][1], given[0][2], given[0][3], given[0][4]] for i in range(80)][::-1]          # a strategy needs some history to warm up on
     got = eng.judge_chart(d, "EURUSD_otc", 60, pad + given)
     assert got["supported"] and got["dir"] == "CALL" and got["t"] == given[-1][0], got
+    before = eng.judge_chart(d, "EURUSD_otc", 60, pad + given[:-1])
+    assert before["near"] and before["watch"][0]["dir"] == "CALL" and before["watch"][0]["level"], before["watch"]
     ev = got["signal"]
     assert ev["chart"] and ev["direction"] == "CALL" and ev["strategy_id"] == d["id"] and ev["target_t"] == given[-1][0] + 60 and ev["mode"] == "paper"
     assert ev["id"] == eng.judge_chart(d, "EURUSD_otc", 60, pad + given)["signal"]["id"], "asked twice, the same signal"
@@ -190,7 +244,7 @@ def test_the_preview_marks_the_candles_it_is_given(tmp_path):
     got = eng.shift_marks(given, 60)
     assert got["have"] == len(cs)
     assert got["signals"] == [{"t": rows_of(cs)[-1]["t"], "dir": "CALL"}]
-    assert any(z["kind"] == "demand" and z["why"] == "used" for z in got["zones"])
+    assert any(z["kind"] == "demand" and z["why"] is None for z in got["zones"])
     assert got["swings"] and got["breaks"]
     assert not eng.series, "nothing is stored"
     assert eng.shift_marks([], 60)["have"] == 0 and eng.shift_marks(given[:1], 60)["signals"] == []

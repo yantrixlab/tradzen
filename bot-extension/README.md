@@ -30,6 +30,11 @@ The bot needs **no other extension**: it reads the prices and the chart history 
 ## Signals from your own chart
 While the bot runs, each time a candle of the chart on screen closes it asks your server to judge the strategy you picked on **those** candles (the ones the preview draws). So a signal the preview marks is a signal the bot acts on. For that pair and timeframe this replaces the server's own signal stream, which is built from candles the server collects itself and can differ. Nothing from this check is stored or counted in the strategy's record. It works on 15 s, 30 s, 1, 5 and 15 minute charts, not for the AI or consensus strategies.
 
+## The setup meter and the entry
+With **Structure Shift Zones**, the Bot tab shows a **Setup meter** while a candle is running: the candle to beat, the running (signal) candle and the trade candle, the price to close past, and how much of the rule is met (colour, close past the level, body, wick). The percentage is **not a chance of winning**. It needs the server of the same version (it sends the watch list with each chart check).
+
+The bot presses as soon as the signal candle has closed; the Log says how many seconds after the open it pressed. **Marginal entry** (Settings, off by default) waits up to the seconds you pick for a price a tenth of the signal candle better than the open (lower for CALL, higher for PUT) and takes the trade as it is when that does not come. A later entry ends a few seconds after the signal's candle.
+
 ## Switching pairs when there is no setup
 Settings → **Switch pair if no setup** (off by default). After the number of candles you pick with no signal on the pair on screen, the bot selects the next **currency pair tab you have open** on Quotex: pairs under your lowest payout, blocked or switched-off ones are passed over. While price is at a demand or supply zone it waits there (up to 20 candles) for the confirming candle. It never switches while a trade is open. Only one pair is watched at a time, so a setup on another tab can be missed.
 

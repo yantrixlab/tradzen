@@ -299,4 +299,26 @@ assert.deepStrictEqual(C.parseOrders('balance/update', { liveBalance: 5 }), []);
   assert.deepStrictEqual(C.switchCandidates({ ...a, live: false }, tabs, 'AUD/JPY (OTC)').map((t) => t.name), ['USD/DZD (OTC)']);
 }
 
+// the running candle against the rule
+{
+  const zone = (o = {}) => ({ dir: 'CALL', lo: 9.9, hi: 10.1, level: 10.2, ref: [0, 10.15, 10.2, 10.0, 10.02], left: 2, min_body: 0.4, max_wick: 0.45, ...o });
+  const st = (w, o, h, l, c) => C.setupState(w, { o, h, l, c });
+  const ready = st([zone()], 10.02, 10.26, 10.0, 10.25);
+  assert.deepStrictEqual([ready.stage, ready.dir, ready.score, ready.togo], ['ready', 'CALL', 100, 0]);
+  const building = st([zone()], 10.02, 10.13, 10.0, 10.12);
+  assert.deepStrictEqual([building.stage, +building.togo.toFixed(2)], ['building', 0.08]);
+  assert(building.score > 50 && building.score < 96, String(building.score));
+  assert.strictEqual(st([zone()], 10.1, 10.11, 10.0, 10.02).stage, 'waiting', 'a red candle');
+  const wick = st([zone()], 10.02, 10.6, 10.0, 10.25);
+  assert.deepStrictEqual([wick.stage, wick.checks.find((c) => c.k === 'wick').ok], ['building', false], 'a long wick back is no signal');
+  assert(wick.score <= 95);
+  const put = st([zone({ dir: 'PUT', level: 9.8, ref: [0, 9.85, 10.0, 9.8, 9.98] })], 9.98, 10.0, 9.74, 9.75);
+  assert.deepStrictEqual([put.stage, put.dir], ['ready', 'PUT']);
+  assert.strictEqual(st([zone(), zone({ dir: 'PUT', level: 10.3, ref: [0, 10.3, 10.4, 10.3, 10.35] })], 10.02, 10.26, 10.0, 10.25).stage, 'building' === 'x' ? '' : 'ready', 'only one way holds');
+  assert.strictEqual(st([zone({ level: null, ref: null })], 10, 10.1, 9.9, 10).stage, 'zone');
+  assert.strictEqual(st([], 10, 10.1, 9.9, 10).stage, 'none');
+  assert.strictEqual(C.setupState([zone()], null).stage, 'none', 'no running candle yet');
+  assert.deepStrictEqual([C.normalizeAccount({}, 'demo').waitPrice, C.normalizeAccount({ waitSec: 99 }, 'demo').waitSec, C.normalizeAccount({}, 'live').waitSec], [false, 20, 3]);
+}
+
 console.log('core tests passed');

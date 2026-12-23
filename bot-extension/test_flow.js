@@ -474,6 +474,54 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     assert.strictEqual(q.log.buy, 1, q.bot.S.status.text);
   }
 
+  // ---- 12. the setup meter follows the running candle; "marginal entry" waits for a better price, then takes the trade anyway
+  {
+    const p = await start({ cfg: { account: 'demo', demo: { mode: 'auto', proof: 'off', waitPrice: true, waitSec: 1 } }, pageOpts: { chartLabels: ['15s'] } });
+    await p.bot.setEnabled(true);
+    const book = p.w.TZB_BOOK, sym = 'NZDCHF_otc', tf = 15, open = Math.floor(NOW() / tf) * tf;
+    book.history(sym, tf, [[open - tf, 1.10, 1.02, 1.11, 1.00, 20, open - 1]], [[open + 0.01, 1.02], [open + 0.02, 1.08]]);
+    const meter = () => { p.bot.render(true); p.bot.paintMeter(); return p.d.getElementById('tzb-host').shadowRoot.querySelector('[data-meter]').textContent; };
+    const watch = [{ dir: 'CALL', lo: 1.0, hi: 1.03, level: 1.11, ref: [open - tf, 1.10, 1.11, 1.00, 1.02], left: 3, min_body: 0.4, max_wick: 0.45 }];
+    p.bot.S.judge = { ok: true, key: `${sym}|15|7`, at: Date.now(), t: open, tf, symbol: sym, dir: 'SKIP', near: true, watch };
+    let text = meter();
+    assert(/Setup meter/.test(text) && /CALL building/.test(text) && /more to close above 1\.11/.test(text) && /signal candle/.test(text) && /Not a chance of winning/.test(text), text);
+    book.tick(sym, open + 0.5, 1.13); text = meter();
+    assert(/CALL ready/.test(text) && /100%/.test(text) && /buys at the next open/.test(text), text);
+    p.bot.S.judge = { ...p.bot.S.judge, dir: 'CALL' }; text = meter();
+    assert(/CALL signal/.test(text) && /trade candle/.test(text), text);
+    p.bot.S.judge = { ...p.bot.S.judge, dir: 'SKIP', watch: null }; assert.strictEqual(meter(), '', 'a strategy without zones has no meter');
+    assert.strictEqual(p.log.buy, 0, 'the meter never trades');
+
+    // the wait: a tenth of the signal candle's range better than the open, else it is taken anyway
+    const t0 = Math.floor(NOW()) - 1;
+    const ask = (asset, side, later) => {
+      book.tick(asset, t0 - 0.9, 1.0); book.tick(asset, t0 - 0.1, 1.1); book.tick(asset, t0 + 0.05, 1.1);
+      if (later) later();
+      return p.bot.betterPrice({ symbol: asset, name: asset, tf: 1, target_t: t0, expire_t: NOW() + 60 }, { d: { side } });
+    };
+    assert.strictEqual(await ask('AAA_otc', 'CALL', () => setTimeout(() => book.tick('AAA_otc', NOW(), 1.08), 200)), 'at a better price');
+    assert.strictEqual(await ask('BBB_otc', 'PUT', () => setTimeout(() => book.tick('BBB_otc', NOW(), 1.12), 200)), 'at a better price');
+    const began = Date.now();
+    assert.strictEqual(await ask('CCC_otc', 'CALL', () => setTimeout(() => book.tick('CCC_otc', NOW(), 1.095), 200)), 'no better price came, taken as it was');
+    assert(Date.now() - began < 2500, 'it does not wait past waitSec');
+    assert.strictEqual(await ask('DDD_otc', 'CALL', () => setTimeout(() => p.bot.setEnabled(false), 200)), null, 'stopped while waiting: nothing to place');
+    await sleep(50); await p.bot.setEnabled(true);
+
+    const ev = signal({ tf: 15, target_t: NOW() - 1, expire_t: NOW() + 14 });
+    await p.bot.handleSignal(ev);
+    assert.strictEqual(p.log.buy, 1, p.bot.S.status.text);
+    assert(/after the candle opened/.test(p.bot.S.decisions.at(-1).note), p.bot.S.decisions.at(-1).note);
+
+    // another strategy's signal is logged, and leaves the main screen alone
+    const before = p.bot.S.status.text, current = p.bot.S.current;
+    await p.bot.handleSignal(signal({ strategy_id: 99, strategy: 'Other', symbol: 'EURUSD_otc', name: 'EUR/USD (OTC)' }));
+    assert.strictEqual(p.bot.S.status.text, before); assert.strictEqual(p.bot.S.current, current);
+    assert.strictEqual(p.bot.S.decisions.at(-1).code, 'strategy');
+    p.bot.S.ui.tab = 'set'; p.bot.render(true);
+    const set = p.d.getElementById('tzb-host').shadowRoot.getElementById('c').textContent;
+    assert(/Marginal entry/.test(set) && /Wait at most/.test(set));
+  }
+
   console.log('flow tests passed');
   process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });

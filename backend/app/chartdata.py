@@ -205,10 +205,10 @@ def _zone_and_swing_marks(inds: list[dict], df: pd.DataFrame, tail: int, limit: 
                     away = closes[r["born"]] - r["hi"] if r["kind"] == "demand" else r["lo"] - closes[r["born"]]
                     zones_out.append({
                         "id": it["id"], "kind": r["kind"], "lo": r["lo"], "hi": r["hi"], "t0": at(max(r["base"], first)), "t1": at(end), "alive": r["end"] is None,
-                        "broken": r["why"] == "broken", "flip": False, "move": max(0.0, float(away / an["atr"][r["born"]])), "tests": 1 if r["confirm"] is not None else 0,
+                        "broken": r["why"] == "broken", "flip": False, "move": max(0.0, float(away / an["atr"][r["born"]])), "tests": len(r["confirms"]),
                         "src": "swing", "tag": "SHIFT", "why": r["why"],
                         "base": [at(r["base"]), at(r["base"])] if r["base"] >= first else None, "dep": None,
-                        "touches": [at(r["confirm"])] if r["confirm"] is not None and r["confirm"] >= first else []})
+                        "touches": [at(i) for i in r["confirms"] if i >= first][:12]})
             elif it["type"] == "structure":
                 for p in structure_mod.pivots(df, params.get("swing", 3)):
                     if p["i"] >= first:

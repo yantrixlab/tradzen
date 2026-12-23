@@ -121,10 +121,10 @@ def _zone_pullback_confirm() -> dict:
 
 
 def _structure_shift_zones() -> dict:
-    """The trader's own drawing rule (shiftzones.py). A zone is drawn when the structure SHIFTS (a close beyond the last swing high / low): where that move started. It is traded
-    once: price leaves, comes back, and the first candle that closes in the zone's direction (green / hammer at demand, red / shooting star at supply) is the CONFIRMATION; the
-    bot trades the NEXT candle. No trend filter: a demand zone is bought in a down-trend too."""
-    return _single([{"id": "zn", "type": "shift"}], "zn.call == 1", "zn.put == 1", "A candle confirms the return to a structure-shift zone")
+    """The trader's own drawing rule (shiftzones.py). A zone is drawn where a move that shifted the structure started, or where a strong candle left a small base. Price leaves and
+    comes back; CONFIRMATION = a strong candle closes beyond the last opposite candle that closed inside the zone (engulfing it), and the bot trades the NEXT candle. A zone
+    signals every time that happens until a close goes through it. No trend filter: a demand zone is bought in a down-trend too."""
+    return _single([{"id": "zn", "type": "shift"}], "zn.call == 1", "zn.put == 1", "A strong engulfing candle confirms the return to a structure-shift zone")
 
 
 BUILTINS: list[dict] = [
@@ -250,8 +250,8 @@ BUILTINS: list[dict] = [
 
     {"key": "structure-shift-zones", "name": "Structure Shift Zones (Demand/Supply)", "status": "paper", "tags": ["price action", "support resistance"],
      "description": "Demand and supply zones are marked where a move that broke the structure started (the old swing high or low, down to a single-candle pullback). Price has to leave the zone and "
-                    "come back; the first green candle (or hammer) at a demand zone = CALL, the first red candle (or shooting star) at a supply zone = PUT, and the bot trades the candle after it. "
-                    "Each zone is used once. It trades demand and supply in up-trends and down-trends alike. Ships in paper mode to be measured, not assumed to work.",
+                    "come back. CALL: a strong green candle closes above the high of the last red candle that closed inside a demand zone. PUT: a strong red candle closes below the low of the last "
+                    "green candle that closed inside a supply zone. The bot trades the candle after it, and a zone signals again each time this repeats until price closes through it. It trades demand and supply in up-trends and down-trends alike. Ships in paper mode to be measured, not assumed to work.",
      "spec": _structure_shift_zones()},
 
     {"key": "macd-sma8", "name": "MACD Cross + SMA 8", "status": "paper", "tags": ["trend", "momentum"],

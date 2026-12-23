@@ -24,12 +24,12 @@
   const DEFAULT_ACCOUNT = {
     demo: {
       mode: 'auto', stakeKind: 'fixed', stake: 1, stakePct: 1, maxStake: 10, maxStakePct: 100, recovery: 'off', mtgSteps: 1, mtgWhen: 'next', mtgAim: 'loss',
-      autoSwitch: false, switchAfter: 3, proof: 'off', minSample: 30, minPayout: 70, tiers: 'AB', otc: true, live: true, allow: '', block: '', strategies: [],
+      autoSwitch: false, switchAfter: 3, waitPrice: false, waitSec: 3, proof: 'off', minSample: 30, minPayout: 70, tiers: 'AB', otc: true, live: true, allow: '', block: '', strategies: [],
       maxTrades: 50, maxLosses: 5, dailyLoss: 0, dailyTarget: 0, cooldown: 0, maxLate: 8, followGuard: true, followChart: true, expiry: 'candle', expirySec: 60,
     },
     live: {
       mode: 'confirm', stakeKind: 'fixed', stake: 1, stakePct: 1, maxStake: 2, maxStakePct: 2, recovery: 'off', mtgSteps: 1, mtgWhen: 'next', mtgAim: 'loss',
-      autoSwitch: false, switchAfter: 3, proof: 'proven', minSample: 100, minPayout: 80, tiers: 'A', otc: true, live: true, allow: '', block: '', strategies: [],
+      autoSwitch: false, switchAfter: 3, waitPrice: false, waitSec: 3, proof: 'proven', minSample: 100, minPayout: 80, tiers: 'A', otc: true, live: true, allow: '', block: '', strategies: [],
       maxTrades: 10, maxLosses: 2, dailyLoss: 5, dailyTarget: 0, cooldown: 60, maxLate: 6, followGuard: true, followChart: true, expiry: 'candle', expirySec: 60,
     },
   };
@@ -52,6 +52,7 @@
       recovery: oneOf(r.recovery, RECOVERY, d.recovery), mtgSteps: Math.round(num(r.mtgSteps, d.mtgSteps, 0, 3)),          // 0 = no limit (MTG only)
       mtgWhen: oneOf(r.mtgWhen, MTG_WHEN, d.mtgWhen), mtgAim: oneOf(r.mtgAim, AIMS, d.mtgAim),
       autoSwitch: bool(r.autoSwitch, d.autoSwitch), switchAfter: Math.round(num(r.switchAfter, d.switchAfter, 1, 20)),
+      waitPrice: bool(r.waitPrice, d.waitPrice), waitSec: Math.round(num(r.waitSec, d.waitSec, 1, 20)),
       proof: oneOf(r.proof, PROOF, d.proof), minSample: num(r.minSample, d.minSample, 1, 100000), minPayout: num(r.minPayout, d.minPayout, 0, 100),
       tiers: oneOf(r.tiers, ['A', 'AB'], d.tiers), otc: bool(r.otc, d.otc), live: bool(r.live, d.live), allow: text(r.allow, d.allow), block: text(r.block, d.block), strategies: keyList(r.strategies, d.strategies).slice(0, 1),
       maxTrades: Math.round(num(r.maxTrades, d.maxTrades, 0, 10000)), maxLosses: Math.round(num(r.maxLosses, d.maxLosses, 0, 1000)),
@@ -398,6 +399,33 @@
     };
   }
 
-  const api = { switchCandidates, noLimit, RECOVERY, FIB, ladderState, recoveryStake, ladderPlan, recoveryName, DEFAULT_ACCOUNT, DEFAULT_GLOBAL, PROOF, MODES, STAKE_KINDS, normalizeAccount, normalizeConfig, breakEven, wilson, recordOf, proofOf, explain, dayKey, todayStats, decide, settle, parseOrders, pct, money, norm, reportDelta, decisionKey, strategyKey, speech };
+  // ------------------------------------------------------------------ the candle that is running: how much of the rule it meets
+  /** watch: the server's list for this candle (shiftzones.watch); candle: { o, h, l, c } as it stands. The score says how much of the RULE is met, not how likely a win is.
+   *  stage: 'ready' (closing like this gives the signal), 'building' (right colour), 'waiting', 'zone' (at a zone, nothing to beat yet), 'both' (ready both ways: none), 'none'. */
+  function setupState(watch, candle) {
+    const list = Array.isArray(watch) ? watch : [], out = [];
+    for (const w of candle ? list : []) {
+      if (w.level === null || w.level === undefined) continue;
+      const call = w.dir === 'CALL', { o, h, l, c } = candle, rng = h - l, body = Math.abs(c - o), back = call ? h - Math.max(o, c) : Math.min(o, c) - l;
+      const colour = call ? c > o : c < o, beyond = call ? c > w.level : c < w.level;
+      const strong = rng > 0 && body >= w.min_body * rng, clean = rng > 0 && back <= w.max_wick * rng;
+      const from = w.ref ? (call ? w.ref[3] : w.ref[2]) : o, span = Math.abs(w.level - from);
+      const progress = beyond ? 1 : span > 0 ? Math.min(1, Math.max(0, (call ? c - from : from - c) / span)) : 0;
+      const ready = colour && beyond && strong && clean;
+      const score = ready ? 100 : Math.min(95, Math.round(progress * 55 + (colour ? 15 + (strong ? 15 : 0) + (clean ? 15 : 0) : 0)));
+      out.push({ stage: ready ? 'ready' : colour ? 'building' : 'waiting', dir: w.dir, score, item: w, togo: beyond ? 0 : Math.abs(w.level - c),
+        checks: [{ k: 'zone', label: (call ? 'Demand' : 'Supply') + ' zone', ok: true }, { k: 'colour', label: call ? 'Green candle' : 'Red candle', ok: colour },
+          { k: 'beyond', label: call ? 'Closes above' : 'Closes below', ok: beyond }, { k: 'body', label: 'Strong body', ok: colour && strong }, { k: 'wick', label: 'Small wick', ok: colour && clean }] });
+    }
+    out.sort((a, b) => b.score - a.score);
+    if (out.length) {
+      const ready = new Set(out.filter((x) => x.stage === 'ready').map((x) => x.dir));
+      return ready.size > 1 ? { ...out[0], stage: 'both' } : out[0];
+    }
+    const z = list.find((w) => w.level === null || w.level === undefined);
+    return z ? { stage: 'zone', dir: z.dir, score: null, item: z, checks: [] } : { stage: 'none', dir: null, score: null, item: null, checks: [] };
+  }
+
+  const api = { setupState, switchCandidates, noLimit, RECOVERY, FIB, ladderState, recoveryStake, ladderPlan, recoveryName, DEFAULT_ACCOUNT, DEFAULT_GLOBAL, PROOF, MODES, STAKE_KINDS, normalizeAccount, normalizeConfig, breakEven, wilson, recordOf, proofOf, explain, dayKey, todayStats, decide, settle, parseOrders, pct, money, norm, reportDelta, decisionKey, strategyKey, speech };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.TZB_CORE = api;
 })(typeof window !== 'undefined' ? window : globalThis);
