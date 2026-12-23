@@ -177,6 +177,7 @@
 
   /** pair -> fresh decision with the page's real payout -> stake -> time, each read back. Nothing is pressed here. */
   async function prepare(ev) {
+    if (S.switching) await S.switching;                                          // a pair change under way finishes first
     const sel = await page.selectPair(ev.name || ev.symbol);
     if (!sel.ok) return { ok: false, step: 'pair', why: sel.why };
     const d = decideNow(ev, snapshot(), false);
@@ -228,7 +229,7 @@
     if (!btn) return fail(ev, { step: 'button', why: `The ${side === 'CALL' ? 'Buy' : 'Sell'} button was not found.` });
     const entry = { id: 'p' + ev.id, ts: nowS(), account: S.cfg.account, symbol: ev.symbol, name: ev.name, side, stake: plan.stake, payout: plan.d.payout, status: 'open', net: null, sig: ev.id, strategy: ev.strategy,
                     why: plan.d.explain.short + (plan.d.step ? ` · ${C.recoveryName(acct())} step ${plan.d.step}` : ''), expireAt: nowS() + plan.sec, confirmed: false };
-    if (acct().recovery !== 'off') { Object.assign(entry, { step: plan.d.step, owed: plan.d.owed, base: plan.d.base }); S.ladderEv = { sig: ev.id, ev }; }
+    if (acct().recovery !== 'off') { Object.assign(entry, { step: plan.d.step, owed: plan.d.owed, base: plan.d.base, noLimit: C.noLimit(acct()) }); S.ladderEv = { sig: ev.id, ev }; }
     S.ledger.push(entry); saveLedger();
     S.pending = { entry, at: Date.now() };
     page.press(btn);
@@ -347,7 +348,7 @@
       }
       S.judgedStamp = stamp;
       if (!j.supported) { S.judge = { ok: false, why: 'this strategy or timeframe cannot be checked on the chart: only the server\'s own signals are used' }; return; }
-      S.judge = { ok: true, key: `${symbol}|${tf}|${key}`, at: Date.now(), t: last.t + tf, dir: j.dir };
+      S.judge = { ok: true, key: `${symbol}|${tf}|${key}`, at: Date.now(), t: last.t + tf, dir: j.dir, near: !!j.near };
       if (j.signal) await handleSignal(j.signal);
     } finally { S.judging = false; render(); }
   }
@@ -356,8 +357,45 @@
     const j = S.judge;
     if (!S.cfg.enabled || !j) return '';
     if (!j.ok) return `<div class="tone-ask">Your chart: ${esc(j.why)}</div>`;
-    return `<div>Your chart, last candle checked ${agoSpan(j.t)}: <b>${j.dir === 'CALL' || j.dir === 'PUT' ? j.dir + ' signal' : 'no setup'}</b></div>`;
+    return `<div>Your chart, last candle checked ${agoSpan(j.t)}: <b>${j.dir === 'CALL' || j.dir === 'PUT' ? j.dir + ' signal' : 'no setup'}</b></div>${switchText()}`;
   };
+  const switchText = () => {
+    const a = acct(), sc = S.scan;
+    if (!a.autoSwitch || !sc) return '';
+    if (sc.alone) return '<div class="tone-ask">Pair switching: open more currency pair tabs on Quotex (with a payout of your lowest or more).</div>';
+    return `<div class="mut">Pair switching: ${S.judge.near ? 'price is at a zone, so it waits here' : `${sc.quiet} of ${a.switchAfter} candles without a setup`}.</div>`;
+  };
+
+  // ------------------------------------------------------------------ nothing to trade here: look at another pair
+  const NEAR_MAX = 20;                                        // the most candles spent waiting beside a zone for its confirming candle
+  /** When "switch pair" is on: after `switchAfter` candles with no setup on the pair on screen, the next open pair tab is selected. A pair where price is at a zone is waited on.
+   *  Never while a trade is open or being placed. */
+  async function scanPairs() {
+    const a = acct();
+    if (!a.autoSwitch || !S.cfg.enabled || S.killed) { S.scan = null; return; }
+    if (S.busyExec || S.awaiting || S.pending || S.judging || S.switching || S.ledger.some((t) => t.status === 'open' && t.expireAt > nowS() - 5)) return;
+    const symbol = pageSymbol(), tf = chartNow();
+    if (!symbol || !tf) return;
+    if (!S.scan || S.scan.symbol !== symbol || S.scan.tf !== tf) { S.scan = { symbol, tf, since: Date.now(), from: nowS(), quiet: 0, near: 0, last: null, alone: false }; return; }
+    const sc = S.scan, j = S.judge;
+    if (j && j.ok && j.key.startsWith(`${symbol}|${tf}|`) && j.t >= sc.from && j.t !== sc.last) {          // only candles that closed while on this pair
+      sc.last = j.t;
+      if (j.dir === 'CALL' || j.dir === 'PUT') { sc.quiet = 0; sc.near = 0; }
+      else if (j.near && sc.near < NEAR_MAX) sc.near++;
+      else sc.quiet++;
+    }
+    const silent = sc.last === null && Date.now() - sc.since > (a.switchAfter + 4) * tf * 1000;          // this pair could not be checked at all (no candles for it)
+    if (sc.quiet < a.switchAfter && !silent) return;
+    const from = snapshot(false).pair, bad = S.badTabs || (S.badTabs = {});
+    const next = C.switchCandidates(a, page.tabs(), from).find((t) => !(Date.now() - bad[t.name] < 600000));
+    if (!next) { sc.alone = true; return; }
+    setStatus('idle', silent ? `${from} cannot be checked: looking at ${next.name}…` : `No setup on ${from}: looking at ${next.name}…`);
+    S.switching = page.selectPair(next.name);
+    try {
+      const r = await S.switching;
+      if (!r.ok) { bad[next.name] = Date.now(); setStatus('skip', 'Could not switch pair: ' + r.why); }
+    } finally { S.switching = null; S.scan = null; render(true); }
+  }
 
   // ------------------------------------------------------------------ recovery after a loss
   /** The recovery trade of "next candle": the same signal, pair and side again, for the candle running now (the one after, when this one is nearly over). */
@@ -384,7 +422,7 @@
     if (s.account !== S.cfg.account) return;
     const payout = s.payout >= 1 && s.payout <= 100 ? s.payout : fallbackPayout, limit = Math.min(a.maxStake, s.balance ? s.balance * a.maxStakePct / 100 : Infinity);
     let stake = base;
-    if (lad.step && payout) { const need = C.recoveryStake(a, lad.step, lad.owed, lad.base || base, payout); if (need <= Math.min(limit, s.balance || Infinity) + 1e-9) stake = need; }
+    if (lad.step && payout) { const need = C.recoveryStake(a, lad.step, lad.owed, lad.base || base, payout); if (need <= Math.min(limit, s.balance || Infinity) + 1e-9) stake = need; else if (C.noLimit(a)) return; }
     if (stake >= 1) await page.setStake(stake);
   }
   /** The first stake as the settings give it now (null when it cannot be known yet). */
@@ -428,7 +466,7 @@
     if (bad.length) return setStatus('bad', 'Page check failed (' + bad.map((r) => r.label).join(', ') + '). Fix it before arming live.');
     const a = S.cfg.live, minutes = S.cfg.armMinutes;
     const w = a.recovery === 'off' ? null : worstRun(a, snapshot());
-    const run = a.recovery === 'off' ? '' : `${C.recoveryName(a)} recovery is ON, ${a.mtgSteps} step(s)${w ? `: if every trade of a run loses at ${w.low}% payout you lose ${C.money(w.total)}` : ''}.\n`;
+    const run = a.recovery === 'off' ? '' : C.noLimit(a) ? 'MTG recovery is ON with NO STEP LIMIT: one losing run can take your whole balance.\n' : `${C.recoveryName(a)} recovery is ON, ${a.mtgSteps} step(s)${w ? `: if every trade of a run loses at ${w.low}% payout you lose ${C.money(w.total)}` : ''}.\n`;
     const typed = window.prompt(`REAL MONEY.\n\nThe bot will place trades on your REAL account for ${minutes} minutes (or until you stop it / restart the browser).\nStake ${a.stakeKind === 'fixed' ? C.money(a.stake) : a.stakeKind}, hard cap ${C.money(a.maxStake)} per trade, stop after ${a.maxLosses} losses in a row or a loss of ${C.money(a.dailyLoss)} today.\n${run}Mode: ${a.mode === 'auto' ? 'AUTOMATIC (no confirmation per trade)' : 'you confirm each trade'}.\n\nType LIVE to arm.`);
     if (typed !== 'LIVE') return setStatus('idle', 'Live was not armed.');
     const r = await send({ t: 'arm', minutes });
@@ -674,9 +712,17 @@
     const signed = (v) => (v > 0 ? `<b class="tone-win">+${C.money(v)}</b>` : v < 0 ? `<b class="tone-bad">${C.money(v)}</b>` : '<b class="mut">0.00</b>');
     let h = `<div class="card sm"><div class="mut">At ${Math.round(pay)}% payout${snap.pair ? ' (' + esc(snap.pair) + ')' : ''}:</div><div class="lt"><span class="mut">Trade</span><span class="mut">Stake</span><span class="mut">If it wins</span>`
       + plan.map((r) => `<span>${r.step ? name + ' ' + r.step : 'First'}</span><span>${C.money(r.stake)}</span><span>${signed(r.ifWin)}</span>`).join('')
-      + `</div><div class="tone-bad">All ${plan.length} lose: -${C.money(plan[plan.length - 1].spent)}</div></div>`;
-    const w = worstRun(a, snap), warn = [];
-    if (w) {
+      + `</div><div class="tone-bad">All ${plan.length} lose: -${C.money(plan[plan.length - 1].spent)}${C.noLimit(a) ? ', and it goes on' : ''}</div></div>`;
+    const w = worstRun(a, snap), warn = [], endless = C.noLimit(a);
+    if (w && endless) {
+      // how many recovery steps the cap and the balance really allow, at the lowest payout this account takes
+      const limit = Math.min(a.maxStake, snap.balance ? snap.balance * a.maxStakePct / 100 : Infinity);
+      let fit = 0;
+      for (const r of w.plan.slice(1)) { if (r.stake > limit || (snap.balance && r.spent > snap.balance)) break; fit = r.step; }
+      warn.push(`<b>No limit can lose your whole balance.</b> At ${w.low}% payout your cap and balance allow ${fit === w.plan.length - 1 ? 'at least ' + fit : fit} recovery step${fit === 1 ? '' : 's'}; then the bot waits and keeps the run. Raise "Hard cap per trade" to go further.`);
+      if (a.maxLosses) warn.push(`"Pause after losses" is ${a.maxLosses}: the run pauses there for the day. Set 0 for no pause.`);
+      if (a.dailyLoss) warn.push(`Your daily loss limit (${C.money(a.dailyLoss)}) also pauses the run.`);
+    } else if (w) {
       if (w.biggest > a.maxStake || (snap.balance && w.biggest > snap.balance * a.maxStakePct / 100)) warn.push(`At your lowest payout (${w.low}%) a step needs ${C.money(w.biggest)}, above your cap per trade: that step will not be taken.<button class="btn warn" style="margin-top:5px" data-a="fitcap">Raise the cap to ${Math.ceil(w.biggest)}</button>`);
       if (a.maxLosses && a.maxLosses <= a.mtgSteps) warn.push(`"Pause after losses" is ${a.maxLosses}, so the run stops before step ${a.maxLosses}.`);
       if (a.dailyLoss && w.total > a.dailyLoss) warn.push(`A full losing run (${C.money(w.total)}) is more than your daily loss limit.`);
@@ -741,12 +787,12 @@
     const pay = snap.payout >= 1 && snap.payout <= 100 ? Math.round(snap.payout) : null, lowPay = pay !== null && pay < a.minPayout;
     h += `<div class="card pc stg" style="--i:1"><div class="bd ${cur ? (curUp ? 'up' : 'dn') : state[1] === 'scan' ? 'scan' : ''}"><svg viewBox="0 0 50 50" aria-hidden="true"><circle class="tr" cx="25" cy="25" r="21"/><circle class="pg" cx="25" cy="25" r="21" data-live="ring" data-mode="${cur ? 'sig' : 'candle'}" data-v="${cur ? Math.round(+cur.ev.strength || 0) : 0}"/></svg><div class="bt"><b>${cur ? Math.round(+cur.ev.strength || 0) : '–'}</b><small>${cur ? (curUp ? 'call' : 'put') : 'setup'}</small></div></div>
       <div class="pi"><div class="pn ${S.pairFresh ? 'fresh' : ''}" title="The pair open on this page">${snap.pair ? esc(snap.pair) : '<span class="mut">No pair detected</span>'}</div>
-      <div class="chips"><span class="cp">⏱ ${len}</span><span class="cp">${stake}${a.recovery === 'off' ? '' : ' · ' + C.recoveryName(a) + ' ' + a.mtgSteps}</span><span class="cp ${lowPay ? 'warnc' : ''}" title="${lowPay ? 'Below your lowest payout: signals on this pair are skipped' : 'Payout'}">${pay ? '+' + pay + '%' : 'payout –'}</span><span class="cp">${a.mode === 'auto' ? 'Auto' : 'Ask me'}</span>${snap.balance !== null ? `<span class="cp mut" title="Balance on this page">${C.money(snap.balance)}</span>` : ''}</div></div></div>`;
+      <div class="chips"><span class="cp">⏱ ${len}</span><span class="cp">${stake}${a.recovery === 'off' ? '' : ' · ' + C.recoveryName(a) + ' ' + (C.noLimit(a) ? '∞' : a.mtgSteps)}</span><span class="cp ${lowPay ? 'warnc' : ''}" title="${lowPay ? 'Below your lowest payout: signals on this pair are skipped' : 'Payout'}">${pay ? '+' + pay + '%' : 'payout –'}</span><span class="cp">${a.mode === 'auto' ? 'Auto' : 'Ask me'}</span>${snap.balance !== null ? `<span class="cp mut" title="Balance on this page">${C.money(snap.balance)}</span>` : ''}</div></div></div>`;
     h += `<div class="state ${state[1]} stg" style="--i:2"><b>${state[0]}</b><small>${esc(S.status.text)}</small></div>`;
     const lad = ladderNow();
     if (lad.step) {
       const at = pay || a.minPayout || 70;
-      h += `<div class="banner warn">${C.recoveryName(a)} step ${lad.step} of ${a.mtgSteps}: ${C.money(lad.owed)} lost so far, next stake ${C.money(C.recoveryStake(a, lad.step, lad.owed, lad.base, at))} at ${at}%. <button class="lnk" data-a="ladderreset">Start over</button></div>`;
+      h += `<div class="banner warn">${C.recoveryName(a)} step ${lad.step}${C.noLimit(a) ? ' (no limit)' : ' of ' + a.mtgSteps}: ${C.money(lad.owed)} lost so far, next stake ${C.money(C.recoveryStake(a, lad.step, lad.owed, lad.base, at))} at ${at}%. <button class="lnk" data-a="ladderreset">Start over</button></div>`;
     }
     h += stripHtml(a, snap);
     if (S.awaiting) {
@@ -794,12 +840,14 @@
     h += fr('Mode', sel('mode', [['confirm', 'Ask me each trade'], ['auto', 'Fully automatic']], a.mode));
     h += fr('Signals', sel('tiers', [['A', 'Best only (A)'], ['AB', 'A and B: more']], a.tiers));
     h += fr('Lowest payout (%)', num('minPayout', a.minPayout));
+    h += fr('Switch pair if no setup', chk('autoSwitch', a.autoSwitch), 'goes through your open pair tabs');
+    if (a.autoSwitch) h += fr('Switch after', sel('switchAfter', [[1, '1 candle'], [2, '2 candles'], [3, '3 candles'], [5, '5 candles'], [10, '10 candles']], a.switchAfter), 'without a setup');
     h += fr('Trade length', lenOpts);
     h += fr('Stake type', sel('stakeKind', [['fixed', 'Fixed amount'], ['percent', '% of balance'], ['advice', 'Money mgmt advice']], a.stakeKind));
     if (a.stakeKind === 'fixed') h += fr('Stake', num('stake', a.stake)); else if (a.stakeKind === 'percent') h += fr('Stake (% of balance)', num('stakePct', a.stakePct));
     h += fr('After a loss', sel('recovery', [['off', 'Same stake'], ['mtg', 'MTG: win it back'], ['fib', 'Fibonacci']], a.recovery));
     if (a.recovery !== 'off') {
-      h += fr('Recovery steps', sel('mtgSteps', [[1, '1 step'], [2, '2 steps'], [3, '3 steps']], a.mtgSteps));
+      h += fr('Recovery steps', sel('mtgSteps', [[1, '1 step'], [2, '2 steps'], [3, '3 steps'], ...(a.recovery === 'mtg' ? [[0, 'No limit']] : [])], a.mtgSteps), a.mtgSteps === 0 ? 'until the loss is won back' : '');
       h += fr('Recovery trade', sel('mtgWhen', [['next', 'Next candle'], ['signal', 'Next signal']], a.mtgWhen), a.mtgWhen === 'next' ? 'same pair and side, at once' : 'waits for a signal');
       if (a.recovery === 'mtg') h += fr('A win gives back', sel('mtgAim', [['loss', 'Only the loss'], ['profit', 'Loss + profit']], a.mtgAim));
       h += recoveryHtml(a);
@@ -969,7 +1017,13 @@
   async function onChange(e) {
     const el = e.target, k = el.dataset.k, g = el.dataset.g, s = el.dataset.s;
     if (el.dataset.ui) { S.ui[el.dataset.ui] = el.value; store.set({ ui: S.ui }); render(true); return; }
-    if (k) { const kind = S.cfg.account, raw = { ...S.cfg[kind] }; raw[k] = el.type === 'checkbox' ? el.checked : el.value; const was = S.cfg[kind]; S.cfg[kind] = C.normalizeAccount(raw, kind); if (kind === 'live' && S.cfg.enabled && JSON.stringify(was) !== JSON.stringify(S.cfg.live)) { S.cfg.enabled = false; setStatus('idle', 'Live settings changed: the bot stopped. Press Start to continue.'); } }
+    if (k) {
+      const kind = S.cfg.account, raw = { ...S.cfg[kind] }; raw[k] = el.type === 'checkbox' ? el.checked : el.value; const was = S.cfg[kind], next = C.normalizeAccount(raw, kind);
+      if (kind === 'live' && C.noLimit(next) && !C.noLimit(was)) {
+        if (!window.confirm('REAL MONEY: MTG with no step limit keeps raising the stake until the loss is won back. One losing run can take your whole balance, and it cannot be undone.\n\nUse it on the real account?')) { S.settingsDirty = true; render(true); return; }
+        S.armedUntil = 0; await send({ t: 'disarm' });                                  // arming again shows the warning again
+      }
+      S.cfg[kind] = next; if (kind === 'live' && S.cfg.enabled && JSON.stringify(was) !== JSON.stringify(S.cfg.live)) { S.cfg.enabled = false; setStatus('idle', 'Live settings changed: the bot stopped. Press Start to continue.'); } }
     else if (el.dataset.acct !== undefined) { await chooseAccount(el.value); }
     else if (el.dataset.len !== undefined) {
       const kind = S.cfg.account, was = S.cfg[kind], raw = { ...was };
@@ -1002,9 +1056,9 @@
     const frame = () => { try { paintBars(); } catch (_) { /* a frame must never stop the next one */ } requestAnimationFrame(frame); }; requestAnimationFrame(frame);
     (async () => { for (;;) { const t0 = Date.now(); try { await poll(); } catch (_) { /* keep going */ } await new Promise((r) => setTimeout(r, S.cfg.enabled ? Math.max(40, 400 - (Date.now() - t0)) : 1500)); } })();      // one poll after another: while the bot runs the server holds each one until a signal exists
     setInterval(tick, 1000);
-    setInterval(() => { judgeChart().catch(() => {}); }, 300);
+    setInterval(() => { judgeChart().catch(() => {}).then(scanPairs).catch(() => {}); }, 300);
     setInterval(() => { report().catch(() => {}); }, 4000);
-    window.__tzb = { judgeChart, playBeam, toast, testTap, paintLive, voice, S, decideNow, handleSignal, onHook, poll, tick, report, render, loadStrategies, kill, setEnabled, chooseAccount, fire, prepare };      // for the tests and for debugging in the console
+    window.__tzb = { scanPairs, judgeChart, playBeam, toast, testTap, paintLive, voice, S, decideNow, handleSignal, onHook, poll, tick, report, render, loadStrategies, kill, setEnabled, chooseAccount, fire, prepare };      // for the tests and for debugging in the console
     render(true);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();

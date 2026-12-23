@@ -269,4 +269,31 @@ assert.deepStrictEqual(C.parseOrders('balance/update', { liveBalance: 5 }), []);
   assert.strictEqual(go(89, { today: C.todayStats(open, 'demo', NOW, 0), ev: sig({ mtg: 1 }) }).action, 'trade', 'the next-candle recovery does not wait out the cooldown');
 }
 
+// ---- MTG with no step limit, and which pair to look at next
+{
+  const no = C.normalizeAccount({ recovery: 'mtg', mtgSteps: '0', stake: 10, maxStake: 1000 }, 'demo');
+  assert.strictEqual(no.mtgSteps, 0); assert(C.noLimit(no));
+  assert.strictEqual(C.normalizeAccount({ recovery: 'fib', mtgSteps: 0 }, 'demo').mtgSteps, 3, 'Fibonacci keeps a last step');
+  assert.strictEqual(C.ladderPlan(no, 100, 89).length, 7, 'the table shows six steps');
+  const tr = (i, status, step, owed, stake, net, o = {}) => ({ account: 'demo', ts: NOW + i, status, step, owed, stake, base: 10, net, noLimit: true, ...o });
+  const at = (trades, when = NOW + 100, a = no) => C.ladderState(trades, 'demo', a, when, 0, 0);
+  const lost = [tr(1, 'loss', 0, 0, 10, -10), tr(2, 'loss', 1, 10, 12, -12), tr(3, 'loss', 2, 22, 25, -25), tr(4, 'loss', 3, 47, 53, -53)];
+  assert.deepStrictEqual(at(lost), { step: 4, owed: 100, base: 10 }, 'past step 3');
+  assert.strictEqual(at(lost, NOW + 3 * 86400).step, 4, 'not forgotten the next day');
+  assert.strictEqual(at([tr(1, 'loss', 0, 0, 10, -10, { noLimit: false })], NOW + 86400).step, 0, "a limited run's loss is not carried over");
+  assert.strictEqual(at([...lost, tr(5, 'unknown', 4, 100, 113, 0)]).step, 4, 'an unknown result changes nothing');
+  assert.strictEqual(at([...lost, tr(5, 'win', 4, 100, 113, 100.57)]).step, 0, 'won back: the first stake again');
+  assert.deepStrictEqual(at([...lost, tr(5, 'win', 4, 100, 50, 44.5)]), { step: 4, owed: 55.5, base: 10 }, 'a win that gives back only part leaves the rest');
+  const cfg = cfgOf('demo', { recovery: 'mtg', mtgSteps: 0, stake: 100, maxStake: 300 });
+  const over = run_(cfg, { step: 3, owed: 453, base: 100 });
+  assert.deepStrictEqual([over.action, over.code], ['skip', 'recovery-cap'], 'over the cap: it waits, the stake does not go back to the first');
+  assert(/needs 509\.00 to win back 453\.00/.test(over.why), over.why);
+  assert(/step 1 \(no limit\), 100\.00 lost/.test(run_(cfg, { step: 1, owed: 100, base: 100 }).why.join(' ')));
+  function run_(c, ladder) { return run({ cfg: c, ladder, page: { account: 'demo', payout: 89, balance: 100000 } }); }
+
+  const a = C.normalizeAccount({ minPayout: 70, block: 'gbp' }, 'demo'), tabs = [{ name: 'AUD/JPY (OTC)', payout: 93 }, { name: 'USD/DZD (OTC)', payout: 77 }, { name: 'NZD/CHF (OTC)', payout: 40 }, { name: 'GBP/JPY (OTC)', payout: 93 }, { name: 'EUR/USD', payout: null }];
+  assert.deepStrictEqual(C.switchCandidates(a, tabs, 'USD/DZD (OTC)').map((t) => t.name), ['EUR/USD', 'AUD/JPY (OTC)'], 'the one after the current first; low payout and blocked passed over');
+  assert.deepStrictEqual(C.switchCandidates({ ...a, live: false }, tabs, 'AUD/JPY (OTC)').map((t) => t.name), ['USD/DZD (OTC)']);
+}
+
 console.log('core tests passed');

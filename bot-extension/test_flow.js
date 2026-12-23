@@ -378,6 +378,67 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     assert.strictEqual(p.log.buy, 1); assert.strictEqual(p.page.stakeNow(), 113, p.bot.S.status.text);
   }
 
+  {
+    // no step limit: past step 3, and the first stake comes back only when everything has been won back; at the cap it waits and keeps the run
+    const p = await rig({ recovery: 'mtg', mtgSteps: 0, stake: 10, maxStake: 1000, maxLosses: 0 });
+    p.bot.handleSignal(signal({ id: 941 }));
+    const stakes = [];
+    for (let n = 1; n <= 4; n++) { stakes.push((await p.confirm(n)).stake); await p.close(false); }
+    stakes.push((await p.confirm(5)).stake);
+    assert.deepStrictEqual(stakes, [10, 12, 25, 53, 113]);
+    await p.close(true); await sleep(60);
+    assert.strictEqual(p.log.buy, 5); assert.strictEqual(p.page.stakeNow(), 10, 'won back: the first stake again');
+    const q = await rig({ recovery: 'mtg', mtgSteps: 0, stake: 10, maxStake: 30, maxLosses: 0 });
+    q.bot.handleSignal(signal({ id: 951 }));
+    for (let n = 1; n <= 3; n++) { await q.confirm(n); await q.close(false); }
+    await sleep(80);
+    assert.strictEqual(q.log.buy, 3, 'step 3 needs 53, over the cap of 30: not placed');
+    assert(/The run is kept/.test(q.bot.S.status.text), q.bot.S.status.text);
+    q.bot.S.ui.tab = 'bot'; q.bot.render(true);
+    assert(/step 3 \(no limit\): 47\.00 lost/.test(q.d.getElementById('tzb-host').shadowRoot.getElementById('c').textContent));
+    q.bot.S.ui.tab = 'set'; q.bot.render(true);
+    const set = q.d.getElementById('tzb-host').shadowRoot.getElementById('c').textContent;
+    assert(/No limit can lose your whole balance/.test(set) && /allow 1 recovery step;/.test(set), set.slice(0, 900));
+  }
+  {
+    // choosing "no limit" for real money has to be accepted
+    const p = await start({ cfg: { account: 'live', live: { recovery: 'mtg', mtgSteps: 1 } }, pageOpts: { path: '/en/trade', label: 'LIVE ACCOUNT' } });
+    let asked = '', answer = false; p.w.confirm = (m) => { asked = m; return answer; };
+    const choose = async () => { p.bot.S.ui.tab = 'set'; p.bot.render(true); const el = p.d.getElementById('tzb-host').shadowRoot.querySelector('[data-k="mtgSteps"]'); el.value = '0'; el.dispatchEvent(new p.w.Event('change', { bubbles: true })); await sleep(30); };
+    await choose();
+    assert(/whole balance/.test(asked)); assert.strictEqual(p.bot.S.cfg.live.mtgSteps, 1, 'refused: unchanged');
+    answer = true; await choose();
+    assert.strictEqual(p.bot.S.cfg.live.mtgSteps, 0);
+  }
+
+  // ---- 11. no setup on this pair: the next open pair tab is looked at; not while price waits at a zone, not while a trade is open
+  {
+    const p = await start({ cfg: { account: 'demo', demo: { mode: 'auto', proof: 'off', autoSwitch: true, switchAfter: 2 } }, pageOpts: { chartLabels: ['15s'], openTabs: ['USD/DZD (OTC)', 'NZD/CHF (OTC)', 'GBP/JPY (OTC)'] } });
+    p.d.getElementById('wide').remove();
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(p.page.tabs())).map((t) => t.name), ['USD/DZD (OTC)', 'NZD/CHF (OTC)', 'GBP/JPY (OTC)']);
+    await p.bot.setEnabled(true); await p.bot.scanPairs();
+    const now = () => p.page.pair().name;
+    let t = NOW() + 1;
+    const candleClosed = async (o = {}) => { t += 15; p.bot.S.judge = { ok: true, key: `${now().slice(0, 7).replace('/', '')}_otc|15|7`, at: Date.now(), t, dir: 'SKIP', near: false, ...o }; await p.bot.scanPairs(); await sleep(150); await p.bot.scanPairs(); };         // (the page's own timer looks too: give a switch under way time to finish)
+    assert.strictEqual(now(), 'NZD/CHF (OTC)');
+    await candleClosed(); assert.strictEqual(now(), 'NZD/CHF (OTC)', 'one quiet candle of two');
+    await candleClosed({ near: true }); await candleClosed({ near: true }); await candleClosed({ near: true });
+    assert.strictEqual(now(), 'NZD/CHF (OTC)', 'price is at a zone: it waits');
+    p.bot.S.ledger.push({ account: 'demo', status: 'open', expireAt: NOW() + 30, ts: NOW(), stake: 1 });
+    await candleClosed(); assert.strictEqual(now(), 'NZD/CHF (OTC)', 'never while a trade is open');
+    p.bot.S.ledger.pop();
+    await candleClosed(); await sleep(30);
+    assert.strictEqual(now(), 'GBP/JPY (OTC)', 'the next tab: ' + p.bot.S.status.text);
+    assert(/No setup on NZD\/CHF/.test(p.bot.S.status.text));
+    await candleClosed(); await candleClosed(); await sleep(30);
+    assert.strictEqual(now(), 'USD/DZD (OTC)', 'and round again');
+    p.bot.S.cfg.demo.autoSwitch = false; await candleClosed(); await candleClosed(); await candleClosed();
+    assert.strictEqual(now(), 'USD/DZD (OTC)', 'off: it stays');
+    assert.strictEqual(p.log.buy + p.log.sell, 0, 'looking never trades');
+    p.bot.S.ui.tab = 'set'; p.bot.render(true);
+    assert(/Switch pair if no setup/.test(p.d.getElementById('tzb-host').shadowRoot.getElementById('c').textContent));
+  }
+
   // ---- 10. the chosen strategy is judged on this tab's own candles: what it finds there is traded, once, and the server's stream does not trade the same candle again
   {
     while (NOW() % 15 < 0.3 || NOW() % 15 > 4) await sleep(200);             // a 15 s candle that has only just closed

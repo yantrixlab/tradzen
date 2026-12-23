@@ -172,6 +172,21 @@ def analyse(df: pd.DataFrame, swing: int = 3, max_age: int = 200, brk_atr: float
     return {"zones": zones, "swings": swings, "breaks": breaks, "atr": a}
 
 
+def near_zone(df: pd.DataFrame, within: float = 1.0) -> bool:
+    """Is price at a zone on the last candle: a live zone it had left and is now back at (or within `within` ATR of), so a confirmation could come soon?"""
+    if len(df) < 2:
+        return False
+    an = analyse(df)
+    close, atr = float(df["close"].iloc[-1]), float(an["atr"][-1])
+    for z in an["zones"]:
+        if z["end"] is not None or not z["left"]:
+            continue
+        lo, hi = (z["lo"], z["hi"] + within * atr) if z["kind"] == "demand" else (z["lo"] - within * atr, z["hi"])
+        if lo <= close <= hi:
+            return True
+    return False
+
+
 def compute(df: pd.DataFrame, **params) -> SimpleNamespace:
     an = analyse(df, **params)
     n = len(df)

@@ -156,6 +156,13 @@ def test_the_built_in_is_a_valid_paper_strategy():
     assert spec_mod.validate_spec(B["spec"])["errors"] == [] and B["status"] == "paper"
 
 
+def test_near_a_zone_is_said_only_when_price_is_back_at_it():
+    assert not shiftzones.near_zone(frame(BASE))                                    # price has just left the zone and is far above it
+    assert shiftzones.near_zone(frame(SETUP))                                       # it is back, waiting for its green candle
+    assert shiftzones.near_zone(frame(mirror(SETUP)))                               # (supply: the same)
+    assert not shiftzones.near_zone(frame(SETUP + [GREEN] + chart(11.7, 13, per=6)))   # used, and price is gone
+
+
 def test_a_strategy_judged_on_the_chart_gives_the_signal_the_preview_marks(tmp_path):
     from app.engine import Engine
     eng = Engine(tmp_path / "j.db")

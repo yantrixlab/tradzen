@@ -178,6 +178,20 @@
     }
 
     // ---------------------------------------------------------------- choosing the pair
+    /** The currency pairs open as tabs above the chart, left to right: [{ name, payout }]. */
+    function tabs() {
+      const out = [];
+      for (const el of leaves((t) => /[A-Za-z]{3}\s?\/\s?[A-Za-z]{3}/.test(t), 40)) {
+        if (!visible(el) || inPanel(el) || rect(el).top >= 220) continue;
+        const m = /([A-Za-z]{3}\s?\/\s?[A-Za-z]{3})(\s*\(OTC\))?/.exec(around(el, PAIR_FULL, 40) || txt(el));
+        if (!m) continue;
+        const name = m[1].replace(/\s/g, '') + (m[2] ? ' (OTC)' : '');
+        if (out.some((x) => x.name === name)) continue;
+        const pay = /\b(\d{2,3})\s?%/.exec(around(el, /\d\s?%/, 40) || '');
+        out.push({ name, payout: pay ? +pay[1] : null });
+      }
+      return out;
+    }
     const sameName = (a, b) => { const x = norm(a), y = norm(b); return !!x && !!y && (x === y || x.replace('otc', '') === y.replace('otc', '') && (x.includes('otc') === y.includes('otc'))); };
     /** make `name` (e.g. 'EUR/USD (OTC)') the pair on the chart: an open pair tab first, else the asset search. */
     async function selectPair(name) {
@@ -252,7 +266,7 @@
       return to === path ? null : l.origin + to + l.search;
     }
 
-    return { chartSeconds, chartLabels, account, balance, pair, payout, inputs, stakeNow, timeNow, setStake, setSeconds, button, press, selectPair, snapshot, selfTest, otherAccountUrl, sameName };
+    return { chartSeconds, chartLabels, account, balance, pair, payout, inputs, stakeNow, timeNow, setStake, setSeconds, button, press, selectPair, tabs, snapshot, selfTest, otherAccountUrl, sameName };
   }
 
   const api = { create, norm };

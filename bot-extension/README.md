@@ -30,12 +30,16 @@ The bot needs **no other extension**: it reads the prices and the chart history 
 ## Signals from your own chart
 While the bot runs, each time a candle of the chart on screen closes it asks your server to judge the strategy you picked on **those** candles (the ones the preview draws). So a signal the preview marks is a signal the bot acts on. For that pair and timeframe this replaces the server's own signal stream, which is built from candles the server collects itself and can differ. Nothing from this check is stored or counted in the strategy's record. It works on 15 s, 30 s, 1, 5 and 15 minute charts, not for the AI or consensus strategies.
 
+## Switching pairs when there is no setup
+Settings → **Switch pair if no setup** (off by default). After the number of candles you pick with no signal on the pair on screen, the bot selects the next **currency pair tab you have open** on Quotex: pairs under your lowest payout, blocked or switched-off ones are passed over. While price is at a demand or supply zone it waits there (up to 20 candles) for the confirming candle. It never switches while a trade is open. Only one pair is watched at a time, so a setup on another tab can be missed.
+
 ## Recovery after a loss (MTG and Fibonacci)
-Settings → **After a loss**, per account, off by default. Choose 1, 2 or 3 steps.
+Settings → **After a loss**, per account, off by default. Choose 1, 2 or 3 steps, or for MTG **No limit**.
 * **MTG: win it back** - the next stake is what was lost divided by the payout of the pair being traded, rounded up to a whole number (Quotex's box takes no cents): after losing 100, 113 at 89% or 130 at 77%. **A win gives back** can also add the first stake's normal win.
 * **Fibonacci** - 2x, 3x, 5x the first stake. It does **not** always win everything back; the panel shows the figures.
 * **Recovery trade** - *Next candle*: at once, same pair and side. *Next signal*: waits for your strategy. Either way the bot puts the next stake into Quotex's Investment box.
-* A step that needs more than your cap per trade or your balance is **not** cut down: the run is dropped and the first stake is used. The settings show what each step needs and offer to raise the cap.
+* **No limit** keeps raising the stake until everything lost in the run is won back, also over to the next day; only then is the first stake used again (or press **Start over**). The cap per trade, your balance, **Pause after losses** and the daily loss limit still apply: at the cap the bot waits and keeps the run. **This can lose the whole balance**: at a 77% payout the stakes after losing 100 are 130, 299, 688, 1,581, 3,634.
+* With 1 to 3 steps, a step that needs more than your cap per trade or your balance is **not** cut down: the run is dropped and the first stake is used. The settings show what each step needs and offer to raise the cap.
 * A win ends the run, a draw repeats the step, an unknown result ends it. **Start over** forgets the run; a new day does too.
 * It changes the size of the bets, not the odds. One run that loses every step costs all its stakes: 100 / 113 / 240 / 509 is 962 at 89%, and 1,217 at 77%. Try it on demo first.
 

@@ -1653,7 +1653,7 @@ class Engine:
     def judge_chart(self, d: dict, sym: str, tf: int, candles: list[list[float]]) -> dict:
         """One strategy on the newest of the candles the caller supplies ([t, o, h, l, c], oldest first): the chart a user's own tab holds, so that what is marked there is what
         their bot acts on. Judged the way the live signals are, gap guard included, but nothing is recorded: these candles are the caller's and touch no one else's record."""
-        out = {"supported": False, "t": None, "dir": "SKIP", "reason": "", "signal": None}
+        out = {"supported": False, "t": None, "dir": "SKIP", "reason": "", "signal": None, "near": False}
         spec = d["spec"]
         if tf not in (*TFS, *FAST_TFS) or spec["kind"] == "meta" or d["key"] == momentum_ai.AI_KEY or not self._in_scope(spec, sym) or (tf in TFS and tf not in spec["timeframes"]):
             return out
@@ -1667,6 +1667,8 @@ class Engine:
         res = self._gap_guard(evaluator.evaluate(spec, evaluator.tail_for(spec, rows, rows[-400:]), {}, {"payout": self.instruments.get(sym, {}).get("payout")}), syn)
         row = rows[-1]
         out.update(t=row["t"], dir=res.direction, reason=str(res.reason)[:140])
+        if any(it.get("type") == "shift" for it in spec.get("indicators", [])):
+            out["near"] = shiftzones.near_zone(evaluator.build_df(evaluator.tail_for(spec, rows, rows[-400:])))
         if res.direction == "SKIP":
             return out
         sent = self.sentiment.get(sym)
