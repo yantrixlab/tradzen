@@ -22,6 +22,7 @@
     const recent = new Map();            // asset -> its latest ticks, for a timeframe opened afterwards
     const clock = new Map();             // asset -> time of its newest tick (Quotex's clock)
     const healed = new Map();            // "asset|tf" -> open time of the newest candle offered to the server
+    const ahead = new Map();             // asset -> [[when heard (our clock), Quotex's clock minus ours]] of its latest ticks
     let uses = 0;
 
     function get(asset, tf, make) {
@@ -62,6 +63,11 @@
       if (typeof asset !== 'string' || !Number.isFinite(ts) || !Number.isFinite(price) || price <= 0) return;
       ts = secs(ts);
       if (ts > (clock.get(asset) || 0)) clock.set(asset, ts);
+      const heard = Date.now() / 1000;
+      let w = ahead.get(asset);
+      if (!w) ahead.set(asset, w = []);
+      w.push([heard, ts - heard]);
+      if (w.length > 40) w.shift();
       let q = recent.get(asset);
       if (!q) recent.set(asset, q = []);
       q.push([ts, price]);
@@ -123,7 +129,14 @@
       return { k: 'h', asset, rows: done.map((c) => [c.t, c.o, c.c, c.h, c.l, c.n, c.last]) };
     }
 
-    return { tick, history, candles, heal, now: (asset) => clock.get(asset) || 0 };
+    /** Quotex's time right now, to a fraction of a second: our clock corrected by the quickest of the latest ticks. 0 when this asset has not been heard from for a few seconds. */
+    function clockNow(asset) {
+      const w = ahead.get(asset), now = Date.now() / 1000;
+      if (!w || now - w[w.length - 1][0] > 4) return 0;
+      return now + Math.max(...w.filter((x) => now - x[0] < 20).map((x) => x[1]));
+    }
+
+    return { tick, history, candles, heal, clockNow, now: (asset) => clock.get(asset) || 0 };
   }
 
   const root = typeof window !== 'undefined' ? window : globalThis;

@@ -18,7 +18,7 @@
   // ------------------------------------------------------------------ state
   const S = {
     cfg: C.normalizeConfig(null), ledger: [], decisions: [], ui: { x: 24, y: 150, min: false, tab: 'bot' },
-    conn: { ok: null, err: '' }, skew: 0, armedUntil: 0, killed: null, bal: { live: null, demo: null },
+    conn: { ok: null, err: '' }, skew: 0, armedUntil: 0, killed: null, bal: { live: null, demo: null }, early: {},
     status: { tone: 'idle', text: 'Loading…' }, current: null, awaiting: null, pending: null, busyExec: false, result: null, check: null, ctx: { guard: null, advice: null, chart: null }, open: {}, feedAge: undefined, rx: { n: 0, mine: 0, last: 0 }, activity: {}, probe: {}, activityAt: 0,
     seen: new Set(), lastSeq: null, known: {}, knownAt: 0,
   };
@@ -133,9 +133,12 @@
   const ladderNow = () => C.ladderState(S.ledger, S.cfg.account, acct(), nowS(), S.ui.ladderFrom);
   const todayNow = () => C.todayStats(S.ledger.filter((t) => t.status !== 'unknown'), S.cfg.account, nowS());
   const paused = () => C.pauseReason(acct(), todayNow());
+  /** Quotex's own ceiling on one trade, once this tab has run into it (kept until the page is reloaded). */
+  const ceiling = () => (S.ceiling && S.ceiling.account === S.cfg.account ? S.ceiling.max : null);
+  const learnCeiling = (max) => { S.ceiling = { account: S.cfg.account, max }; };
   function decideNow(ev, snap, useSeen = true) {
     const today = todayNow();
-    return C.decide({ ev, cfg: S.cfg, page: { account: snap.account, payout: snap.payout, balance: snap.balance, pair: snap.pair }, now: nowS(), seen: useSeen ? S.seen : null, today, armedUntil: S.armedUntil + S.skew, guard: S.ctx.guard, advice: S.ctx.advice, killed: S.killed, ladder: ladderNow(), chart: chartNow() ? { ...(S.ctx.chart || {}), tf: chartNow() } : S.ctx.chart });
+    return C.decide({ ev, cfg: S.cfg, page: { account: snap.account, payout: snap.payout, balance: snap.balance, pair: snap.pair, maxStake: ceiling() }, now: (ev.early && window.TZB_BOOK.clockNow(ev.symbol)) || nowS(), seen: useSeen ? S.seen : null, today, armedUntil: S.armedUntil + S.skew, guard: S.ctx.guard, advice: S.ctx.advice, killed: S.killed, ladder: ladderNow(), chart: chartNow() ? { ...(S.ctx.chart || {}), tf: chartNow() } : S.ctx.chart });
   }
   function logDecision(ev, d, extra) {
     if (d.action !== 'trade' && d.code !== 'strategy' && ev.target_t) S.skip = { symbol: ev.symbol, t: ev.target_t, why: d.why };
@@ -178,7 +181,8 @@
         return;
       }
       let how = '';
-      if (acct().waitPrice && !ev.mtg) {
+      if (ev.early) how = `${Math.max(0, ev.target_t - window.TZB_BOOK.clockNow(ev.symbol)).toFixed(1)} s before the signal candle closed`;
+      else if (acct().waitPrice && !ev.mtg) {
         how = await betterPrice(ev, plan);
         if (how === null) { logDecision(ev, plan.d, { note: 'not placed: the bot was stopped while it waited for a better price' }); return; }
       }
@@ -220,9 +224,14 @@
     if (S.switching) await S.switching;                                          // a pair change under way finishes first
     const sel = await page.selectPair(ev.name || ev.symbol);
     if (!sel.ok) return { ok: false, step: 'pair', why: sel.why };
-    const d = decideNow(ev, snapshot(), false);
+    let d = decideNow(ev, snapshot(), false);
     if (d.action !== 'trade') return { ok: false, step: 'decision', why: d.why, d };
-    const st = await page.setStake(d.stake);
+    let st = await page.setStake(d.stake);
+    if (!st.ok && st.max) {                                                      // more than Quotex takes: decide again within that
+      learnCeiling(st.max); d = decideNow(ev, snapshot(), false);
+      if (d.action !== 'trade') return { ok: false, step: 'decision', why: d.why, d };
+      st = await page.setStake(d.stake);
+    }
     if (!st.ok) return { ok: false, step: 'stake', why: st.why };
     const sec = d.expirySec, tm = await page.setSeconds(sec);
     if (!tm.ok) return { ok: false, step: 'time', why: tm.why };
@@ -258,13 +267,23 @@
       const d = decideNow(ev, snapshot(), false);
       if (d.action !== 'trade') return fail(ev, { step: 'decision', why: d.why, d });
       plan.d = d; plan.stake = d.stake; plan.sec = d.expirySec;
-      const a = await page.setStake(plan.stake); if (!a.ok) return fail(ev, { step: 'stake', why: a.why });
-      const b = await page.setSeconds(plan.sec); if (!b.ok) return fail(ev, { step: 'time', why: b.why });
-      plan.sec = b.sec || plan.sec;
+      const a = await page.setStake(plan.stake);
+      if (!a.ok && a.max) { learnCeiling(a.max); const again = await prepare(ev); if (!again.ok) return fail(ev, again); plan = again; }
+      else {
+        if (!a.ok) return fail(ev, { step: 'stake', why: a.why });
+        const b = await page.setSeconds(plan.sec); if (!b.ok) return fail(ev, { step: 'time', why: b.why });
+        plan.sec = b.sec || plan.sec;
+      }
     }
     if (nowS() - (ev.target_t || nowS()) > acct().maxLate) return fail(ev, { step: 'late', why: `Too slow: more than ${acct().maxLate} s passed since the entry moment.` });
-    const bad = readiness(ev, plan);
+    let bad = readiness(ev, plan);
+    const shown = bad ? page.stakeNow() : null;
+    if (shown !== null && shown < plan.stake) {                      // the box took the stake and lowered it a moment later: Quotex's ceiling?
+      const max = await page.stakeCeiling(plan.stake, shown);
+      if (max) { learnCeiling(max); const again = await prepare(ev); if (!again.ok) return fail(ev, again); plan = again; bad = readiness(ev, plan); }
+    }
     if (bad) return fail(ev, { step: 'verify', why: bad });
+    if (ev.early && !stillReady(ev)) return fail(ev, { step: 'decision', why: 'The signal candle turned before it closed: no trade.' });
     const side = plan.d.side, btn = page.button(side);
     if (!btn) return fail(ev, { step: 'button', why: `The ${side === 'CALL' ? 'Buy' : 'Sell'} button was not found.` });
     const entry = { id: 'p' + ev.id, ts: nowS(), account: S.cfg.account, symbol: ev.symbol, name: ev.name, side, stake: plan.stake, payout: plan.d.payout, status: 'open', net: null, sig: ev.id, strategy: ev.strategy,
@@ -274,7 +293,7 @@
     S.pending = { entry, at: Date.now() };
     page.press(btn);
     placedToast(side, plan.stake, plan.sec, S.cfg.account);
-    const after = ev.target_t ? Math.max(0, nowS() - ev.target_t) : null;          // how long after the trade candle opened: the figure to watch for late entries
+    const after = ev.target_t && !ev.early ? Math.max(0, nowS() - ev.target_t) : null;          // how long after the trade candle opened: the figure to watch for late entries
     logDecision(ev, plan.d, { note: `pressed ${side === 'CALL' ? 'Buy' : 'Sell'} at ${plan.stake}${after === null || after > 120 ? '' : `, ${after.toFixed(1)} s after the candle opened`}${how ? ', ' + how : ''}` });
     voice.sayKind('trade', { side, explain: plan.d.explain, stake: plan.stake, sec: plan.sec, step: plan.d.step });
     setStatus('work', `${side} ${ev.name} placed: waiting for the broker to confirm…`);
@@ -393,6 +412,41 @@
       if (j.signal) await handleSignal(j.signal);
     } finally { S.judging = false; render(); }
   }
+  // ------------------------------------------------------------------ entering before the close
+  /** "Enter before the close": waiting for the signal candle to close, asking the server and then setting the page costs a second or two of the trade candle. With this on, the
+   *  running candle is looked at while it still runs: when it meets the rule (worked out here, as the meter does), the server is asked what it would say if the candle closed as it
+   *  stands, and `earlySec` before the close the trade is placed. The candle can still turn in that last moment: that is the price of being in at the open. */
+  const EARLY_ASK = 2;                      // seconds before the press in which the server is asked: time for its answer
+  async function earlyEntry() {
+    const a = acct(), j = S.judge, book = window.TZB_BOOK, key = a.strategies[0], e = S.early;
+    if (!a.earlyEntry || !S.cfg.enabled || S.killed || e.busy || !j || !j.ok || !j.watch || !book || j.symbol !== pageSymbol() || j.tf !== chartNow()) return;
+    const now = book.clockNow(j.symbol), end = j.t + j.tf, stamp = `${j.symbol}|${j.tf}|${key}|${j.t}`;
+    if (!now || end - now <= 0.1 || end - now > a.earlySec + EARLY_ASK || e.done === stamp) return;
+    const rows = book.candles(j.symbol, j.tf, 650), live = rows[rows.length - 1];
+    if (!live || live.t !== j.t) return;
+    const s = C.setupState(j.watch, live);
+    if (s.stage !== 'ready') return;
+    e.busy = true;
+    try {
+      if (!(e.ask && e.ask.stamp === stamp && e.ask.dir === s.dir && e.ask.ev)) {
+        if (e.ask && e.ask.stamp === stamp && Date.now() - e.ask.at < 600) return;
+        const ask = e.ask = { stamp, dir: s.dir, at: Date.now(), ev: null };
+        const res = await send({ t: 'chart', symbol: j.symbol, tf: j.tf, strategy: +key, candles: rows.map((c) => [c.t, c.o, c.h, c.l, c.c]) });
+        const sig = res && res.ok && res.judged ? res.judged.signal : null;
+        if (!sig || sig.direction !== s.dir || sig.target_t !== end) return;       // the server would not signal it (a data gap, too little history ...)
+        ask.ev = sig;
+      }
+      const at = book.clockNow(j.symbol);
+      if (!at || end - at > a.earlySec + 0.3) return;                              // not yet
+      e.done = stamp;
+      await handleSignal({ ...e.ask.ev, early: true, watch: j.watch });
+    } finally { e.busy = false; }
+  }
+  /** Does the signal candle still meet the rule, as it stands now (or as it closed)? */
+  function stillReady(ev) {
+    const c = window.TZB_BOOK.candles(ev.symbol, ev.tf, 4).find((r) => r.t === ev.target_t - ev.tf), s = c ? C.setupState(ev.watch, c) : null;
+    return !!s && s.stage === 'ready' && s.dir === ev.direction;
+  }
   const chartCovers = (ev) => !!(S.judge && S.judge.ok && S.judge.key === `${ev.symbol}|${ev.tf}|${C.strategyKey(ev)}` && Date.now() - S.judge.at < (ev.tf * 2 + 10) * 1000);
   const judgeText = () => {
     const j = S.judge;
@@ -444,7 +498,7 @@
     const now = nowS(), tf = ev.tf || 60, from = ev.baseId || ev.id;
     let end = (Math.floor(now / tf) + 1) * tf;
     if (end - now < Math.max(5, tf / 2)) end += tf;
-    return { ...ev, baseId: from, id: `${from}-m${lad.step}-${Math.floor(now) % 100000}`, t: now, target_t: now, expire_t: end, mtg: lad.step };
+    return { ...ev, early: false, watch: null, baseId: from, id: `${from}-m${lad.step}-${Math.floor(now) % 100000}`, t: now, target_t: now, expire_t: end, mtg: lad.step };
   }
   /** A trade of the run has its result: place the recovery trade at once ("next candle"), else put the stake the bot would use next into Quotex's Investment box.
    *  With no step limit "next candle" means ONCE: a lost signal trade is followed by one trade at once; when that one is lost too, the bigger stake waits for a new signal (which may
@@ -466,8 +520,9 @@
     const a = acct(), s = snapshot();
     if (s.account !== S.cfg.account) return;
     const payout = s.payout >= 1 && s.payout <= 100 ? s.payout : fallbackPayout, limit = C.noLimit(a) && s.balance ? s.balance : Math.min(a.maxStake, s.balance ? s.balance * a.maxStakePct / 100 : Infinity);
-    let stake = base;
-    if (lad.step && payout) { const need = C.recoveryStake(a, lad.step, lad.owed, lad.base || base, payout); if (need <= Math.min(limit, s.balance || Infinity) + 1e-9) stake = need; else if (C.noLimit(a) && !a.testing) return; }
+    const top = ceiling() || Infinity;
+    let stake = Math.min(base, top);
+    if (lad.step && payout) { let need = C.recoveryStake(a, lad.step, lad.owed, lad.base || base, payout); if (C.noLimit(a)) need = Math.min(need, top); if (need <= Math.min(limit, s.balance || Infinity) + 1e-9) stake = need; else if (C.noLimit(a) && !a.testing) return; }
     if (stake >= 1) await page.setStake(stake);
   }
   /** The first stake as the settings give it now (null when it cannot be known yet). */
@@ -855,8 +910,8 @@
     const lad = ladderNow();
     if (lad.step) {
       const at = pay || a.minPayout || 70;
-      const next = C.recoveryStake(a, lad.step, lad.owed, lad.base, at), short = C.noLimit(a) && snap.balance !== null && next > snap.balance;
-      h += `<div class="banner ${short ? 'bad' : 'warn'}">${C.recoveryName(a)} step ${lad.step}${C.noLimit(a) ? ' (no limit)' : ' of ' + a.mtgSteps}: ${C.money(lad.owed)} lost so far, next stake ${C.money(next)} at ${at}%.${short ? (a.testing ? ' That is more than your balance, so the next signal starts again from the first stake.' : ' That is more than your balance: no trade until you press Start over or add funds.') : ''} <button class="lnk" data-a="ladderreset">Start over</button></div>`;
+      const want = C.recoveryStake(a, lad.step, lad.owed, lad.base, at), next = C.noLimit(a) && ceiling() ? Math.min(want, ceiling()) : want, short = C.noLimit(a) && snap.balance !== null && next > snap.balance;
+      h += `<div class="banner ${short ? 'bad' : 'warn'}">${C.recoveryName(a)} step ${lad.step}${C.noLimit(a) ? ' (no limit)' : ' of ' + a.mtgSteps}: ${C.money(lad.owed)} lost so far, next stake ${C.money(next)} at ${at}%.${next < want ? ' That is the most Quotex takes in one trade, so a win takes back part of it.' : ''}${short ? (a.testing ? ' That is more than your balance, so the next signal starts again from the first stake.' : ' That is more than your balance: no trade until you press Start over or add funds.') : ''} <button class="lnk" data-a="ladderreset">Start over</button></div>`;
     }
     h += stripHtml(a, snap);
     if (S.awaiting) {
@@ -907,6 +962,8 @@
     h += fr('Switch pair if no setup', chk('autoSwitch', a.autoSwitch), 'goes through your open pair tabs');
     if (a.autoSwitch) h += fr('Switch after', sel('switchAfter', [[1, '1 candle'], [2, '2 candles'], [3, '3 candles'], [5, '5 candles'], [10, '10 candles']], a.switchAfter), 'without a setup');
     h += fr('Trade length', lenOpts);
+    h += fr('Enter before the close', chk('earlyEntry', a.earlyEntry), a.earlyEntry ? 'the trade goes in as the signal candle is closing (zone strategies)' : 'off: waits for the candle to close');
+    if (a.earlyEntry) h += fr('How early', sel('earlySec', [[1, '1 second'], [2, '2 seconds'], [3, '3 seconds']], a.earlySec), 'the candle can still turn in that moment');
     h += fr('Marginal entry', chk('waitPrice', a.waitPrice), a.waitPrice ? 'waits for a better price, then takes it anyway' : 'off: enters as the candle opens');
     if (a.waitPrice) h += fr('Wait at most', sel('waitSec', [[2, '2 seconds'], [3, '3 seconds'], [5, '5 seconds'], [8, '8 seconds']], a.waitSec), 'for a price better than the open');
     h += fr('Stake type', sel('stakeKind', [['fixed', 'Fixed amount'], ['percent', '% of balance'], ['advice', 'Money mgmt advice']], a.stakeKind));
@@ -1196,9 +1253,10 @@
     (async () => { for (;;) { const t0 = Date.now(); try { await poll(); } catch (_) { /* keep going */ } await new Promise((r) => setTimeout(r, S.cfg.enabled ? Math.max(40, 400 - (Date.now() - t0)) : 1500)); } })();      // one poll after another: while the bot runs the server holds each one until a signal exists
     setInterval(tick, 1000);
     setInterval(() => { judgeChart().catch(() => {}).then(scanPairs).catch(() => {}); }, 100);      // often: the trade has to go in as the candle opens
+    setInterval(() => { earlyEntry().catch(() => {}); }, 100);
     setInterval(() => { try { paintMeter(); } catch (_) { /* the next one */ } }, 200);
     setInterval(() => { report().catch(() => {}); }, 4000);
-    window.__tzb = { scanPairs, paintMeter, betterPrice, judgeChart, playBeam, toast, testTap, paintLive, voice, S, decideNow, handleSignal, onHook, poll, tick, report, render, loadStrategies, kill, setEnabled, chooseAccount, fire, prepare };      // for the tests and for debugging in the console
+    window.__tzb = { earlyEntry, scanPairs, paintMeter, betterPrice, judgeChart, playBeam, toast, testTap, paintLive, voice, S, decideNow, handleSignal, onHook, poll, tick, report, render, loadStrategies, kill, setEnabled, chooseAccount, fire, prepare };      // for the tests and for debugging in the console
     render(true);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();

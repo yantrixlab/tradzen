@@ -350,6 +350,11 @@ assert.deepStrictEqual(C.parseOrders('balance/update', { liveBalance: 5 }), []);
   assert.strictEqual(C.setupState([{ ...w, first: false, got: [10.2, 10.26] }], { o: 10.25, h: 10.26, l: 10.14, c: 10.15 }).stage, 'building', 'not the first answer any more');
 }
 
+// entering before the close: the setting, and a trade one whole candle long
+{
+  assert.deepStrictEqual([C.normalizeAccount({}, 'demo').earlyEntry, C.normalizeAccount({}, 'demo').earlySec, C.normalizeAccount({ earlySec: 9 }, 'demo').earlySec], [false, 1, 3]);
+}
+
 // demo testing: the day limits do not pause the bot; the real account has no such switch
 {
   assert.strictEqual(C.normalizeAccount({ testing: true }, 'demo').testing, true);

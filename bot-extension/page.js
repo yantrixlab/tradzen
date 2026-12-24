@@ -126,7 +126,19 @@
       if (!i) return { ok: false, why: 'The stake box was not found.' };
       setValue(i, String(x));
       const ok = await waitFor(() => Math.abs((stakeNow() ?? -1) - x) < 0.005, 1500);
-      return ok ? { ok: true } : { ok: false, why: `The stake box shows ${stakeNow()} instead of ${x}.` };
+      if (ok) return { ok: true };
+      const shown = stakeNow(), max = await stakeCeiling(x, shown);
+      return max ? { ok: false, max, why: `Quotex takes at most ${max} in one trade (asked for ${x}).` } : { ok: false, why: `The stake box shows ${shown} instead of ${x}.` };
+    }
+    /** Quotex has a ceiling of its own on one trade: the box turns a larger figure into it, at once or a moment later. Confirmed, not guessed: the box must take a smaller figure, and
+     *  then turn the larger one into the same figure again. null when that is not what happens (a box that simply does not work stays a failure). */
+    async function stakeCeiling(x, shown) {
+      const i = inputs().stake;
+      if (!i || shown === null || !(shown >= 2 && shown < x)) return null;
+      setValue(i, String(shown - 1));
+      if (!await waitFor(() => stakeNow() === shown - 1, 600, 50)) return null;
+      setValue(i, String(x));
+      return await waitFor(() => stakeNow() === shown, 1500, 50) ? shown : null;
     }
     /** Quotex's time box has two modes: a duration (00:00:15) and a clock time of day (22:31, the moment the trade ends). The bot works in durations. A value with only two parts is the
      *  clock mode: press the "Switch time" link under the box and wait until the box shows a duration again. */
@@ -268,7 +280,7 @@
       return to === path ? null : l.origin + to + l.search;
     }
 
-    return { chartSeconds, chartLabels, account, balance, pair, payout, inputs, stakeNow, timeNow, setStake, setSeconds, button, press, selectPair, tabs, snapshot, selfTest, otherAccountUrl, sameName };
+    return { chartSeconds, chartLabels, account, balance, pair, payout, inputs, stakeNow, timeNow, setStake, stakeCeiling, setSeconds, button, press, selectPair, tabs, snapshot, selfTest, otherAccountUrl, sameName };
   }
 
   const api = { create, norm };

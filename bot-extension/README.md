@@ -42,6 +42,14 @@ Settings → **Switch pair if no setup** (off by default). After the number of c
 
 A trade on a fast chart can end a second after the next candle has opened. A signal arriving then **waits for that result** (within the latest-entry window) instead of being dropped; if the result calls for a recovery trade at once, that one goes first.
 
+## Entering before the close
+
+Settings → **Enter before the close** (off by default, zone strategies only). Waiting for the signal candle to close costs a second or two of the trade candle. With this on, the bot places the trade **1, 2 or 3 seconds before** the close, once the running candle meets the rule and the server agrees it would signal if it closed as it stands. The trade lasts one candle, so it also ends that much before the trade candle does. The candle can still turn in the last moment; a trade already placed is not taken back. **Marginal entry** does not apply to these trades.
+
+## Quotex's own maximum per trade
+
+Quotex turns a stake above its maximum into the maximum. When the bot sees that (checked twice), it remembers the figure until the page is reloaded and no longer stops with "failed attempts". A **No limit** run whose next stake is bigger is staked at the maximum: a win takes back part of the loss and the rest stays owed. A run with 1-3 steps starts again from the first stake instead.
+
 ## Recovery after a loss (MTG and Fibonacci)
 Settings → **After a loss**, per account, off by default. Choose 1, 2 or 3 steps, or for MTG **No limit**.
 * **MTG: win it back** - the next stake is what was lost divided by the payout of the pair being traded, rounded up to a whole number (Quotex's box takes no cents): after losing 100, 113 at 89% or 130 at 77%. **A win gives back** can also add the first stake's normal win.

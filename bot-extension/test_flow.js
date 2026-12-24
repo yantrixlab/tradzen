@@ -590,6 +590,62 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     }
   }
 
+  // ---- 16. Quotex takes at most 3000 in one trade: the bot does not stop, a no-limit run goes on at that figure and the rest stays owed
+  for (const late of [false, true]) {
+    const p = await rig({ recovery: 'mtg', mtgSteps: 0, mtgWhen: 'signal', stake: 500, maxStake: 1000, maxLosses: 0 });
+    p.d.querySelector('#acc b').textContent = '$12,267.21';
+    const box = p.d.getElementById('stake'), time = p.d.getElementById('time');
+    const clamp = () => { if (parseFloat(box.value) > 3000) { box.value = '3000 $'; p.d.querySelector('#pay span').textContent = (3000 * (1 + p.payout)).toFixed(2) + ' $'; } };
+    box.addEventListener('change', late ? () => setTimeout(clamp, 20) : clamp);        // at once, or a moment after it took the figure
+    if (late) time.addEventListener('change', clamp);                        // (by the time the bot has set the time box, that moment has passed)
+    p.bot.S.ledger.push({ id: 'old', sig: 'old', account: 'demo', ts: NOW() - 60, expireAt: NOW() - 45, status: 'loss', stake: 2075, net: -2075, step: 2, owed: 1600, base: 500, noLimit: true });
+    await p.bot.handleSignal(signal({ id: 1601 }));
+    const e = await p.confirm(1);
+    assert.deepStrictEqual([e.stake, e.step, e.owed, p.bot.S.killed, p.bot.S.failures || 0], [3000, 3, 3675, null, 0], 'late=' + late + ' ' + p.bot.S.status.text);
+    assert(/at most 3,?000/.test(JSON.stringify(p.bot.S.decisions.at(-1))), JSON.stringify(p.bot.S.decisions.at(-1)));
+    await p.close(true);
+    await p.bot.handleSignal(signal({ id: 1602 }));
+    const next = await p.confirm(2);
+    assert.deepStrictEqual([next.step, next.owed, next.stake], [3, 3675 - 2670, 1130], 'the rest, after winning 2670 back');
+  }
+
+  // ---- 17. "enter before the close": the trade goes in while the signal candle is still running
+  {
+    const p = await start({ cfg: { account: 'demo', demo: { mode: 'auto', proof: 'off', maxLate: 8, earlyEntry: true, earlySec: 1 } }, pageOpts: { chartLabels: ['15s'] } });
+    await p.bot.setEnabled(true);
+    const book = p.w.TZB_BOOK, sym = 'NZDCHF_otc', tf = 15, end = Math.floor(NOW() / tf) * tf + 2 * tf, open = end - tf;          // (Quotex's clock is whatever its ticks say)
+    book.history(sym, tf, [[open - tf, 1.10, 1.02, 1.11, 1.00, 20, open - 1]], [[open + 0.01, 1.02], [open + 0.02, 1.05]]);
+    const watch = [{ dir: 'CALL', lo: 1.0, hi: 1.03, level: 1.11, ref: [open - tf, 1.10, 1.11, 1.00, 1.02], left: 3, min_body: 0.4, max_wick: 0.45 }];
+    const judged = { ok: true, key: `${sym}|15|7`, at: Date.now(), t: open, tf, symbol: sym, dir: 'SKIP', near: true, watch };
+    p.bot.S.judging = true; p.bot.S.judge = judged;          // (the after-the-close check is held back: only the early one is looked at)
+    const sig = signal({ id: `c7-15-${open}`, symbol: sym, name: 'NZD/CHF (OTC)', tf, target_t: end, expire_t: end + tf, chart: true });
+    let asked = 0;
+    p.state.judge = (m) => { asked++; assert.strictEqual(m.candles.at(-1)[0], open, 'the running candle goes with the question'); return { ok: true, judged: { supported: true, dir: 'CALL', signal: { ...sig }, watch: [] } }; };
+    const step = async (before, price) => { book.tick(sym, end - before, price); await p.bot.earlyEntry(); };
+    await step(6, 1.13); assert.deepStrictEqual([asked, p.log.buy], [0, 0], 'too early even to ask');
+    await step(2.5, 1.05); assert.strictEqual(asked, 0, 'the candle does not meet the rule');
+    await step(2.4, 1.13); assert.deepStrictEqual([asked, p.log.buy], [1, 0], 'asked, not yet pressed: ' + p.bot.S.status.text);
+    await step(1.0, 1.13); assert.deepStrictEqual([asked, p.log.buy], [1, 1], 'pressed before the close: ' + p.bot.S.status.text);
+    assert.strictEqual(p.page.timeNow(), 15, 'one whole candle long');
+    assert(/before the signal candle closed/.test(JSON.stringify(p.bot.S.decisions.at(-1))), JSON.stringify(p.bot.S.decisions.at(-1)));
+    await step(0.5, 1.14); await p.bot.handleSignal({ ...sig }); assert.strictEqual(p.log.buy, 1, 'the same candle is not traded again when it has closed');
+
+    // the candle turns while the server is being asked: no trade
+    const q = await start({ cfg: { account: 'demo', demo: { mode: 'auto', proof: 'off', maxLate: 8, earlyEntry: true, earlySec: 1 } }, pageOpts: { chartLabels: ['15s'] } });
+    await q.bot.setEnabled(true);
+    const b2 = q.w.TZB_BOOK;
+    b2.history(sym, tf, [[open - tf, 1.10, 1.02, 1.11, 1.00, 20, open - 1]], [[open + 0.01, 1.02], [open + 0.02, 1.05]]);
+    q.bot.S.judging = true; q.bot.S.judge = judged;
+    q.state.judge = () => { b2.tick(sym, end - 0.8, 1.01); return { ok: true, judged: { supported: true, dir: 'CALL', signal: { ...sig }, watch: [] } }; };
+    b2.tick(sym, end - 1.0, 1.13); await q.bot.earlyEntry();
+    assert.strictEqual(q.log.buy, 0, q.bot.S.status.text); assert(/turned before it closed/.test(q.bot.S.status.text), q.bot.S.status.text); assert.strictEqual(q.bot.S.killed, null);
+
+    // switched off: nothing is asked before the close
+    const r = await start({ cfg: { account: 'demo', demo: { mode: 'auto', proof: 'off' } }, pageOpts: { chartLabels: ['15s'] } });
+    await r.bot.setEnabled(true); r.bot.S.judging = true; r.bot.S.judge = judged; r.w.TZB_BOOK.tick(sym, open + 0.5, 1.02); r.w.TZB_BOOK.tick(sym, end - 1, 1.13);
+    let n = 0; r.state.judge = () => { n++; return { ok: true }; }; await r.bot.earlyEntry(); assert.strictEqual(n, 0);
+  }
+
   console.log('flow tests passed');
   process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });

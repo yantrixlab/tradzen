@@ -24,12 +24,12 @@
   const DEFAULT_ACCOUNT = {
     demo: {
       mode: 'auto', stakeKind: 'fixed', stake: 1, stakePct: 1, maxStake: 10, maxStakePct: 100, recovery: 'off', mtgSteps: 1, mtgWhen: 'next', mtgAim: 'loss',
-      autoSwitch: false, switchAfter: 3, waitPrice: false, waitSec: 3, testing: false, proof: 'off', minSample: 30, minPayout: 70, tiers: 'AB', otc: true, live: true, allow: '', block: '', strategies: [],
+      autoSwitch: false, switchAfter: 3, waitPrice: false, waitSec: 3, earlyEntry: false, earlySec: 1, testing: false, proof: 'off', minSample: 30, minPayout: 70, tiers: 'AB', otc: true, live: true, allow: '', block: '', strategies: [],
       maxTrades: 50, maxLosses: 5, dailyLoss: 0, dailyTarget: 0, cooldown: 0, maxLate: 8, followGuard: true, followChart: true, expiry: 'candle', expirySec: 60,
     },
     live: {
       mode: 'confirm', stakeKind: 'fixed', stake: 1, stakePct: 1, maxStake: 2, maxStakePct: 2, recovery: 'off', mtgSteps: 1, mtgWhen: 'next', mtgAim: 'loss',
-      autoSwitch: false, switchAfter: 3, waitPrice: false, waitSec: 3, testing: false, proof: 'proven', minSample: 100, minPayout: 80, tiers: 'A', otc: true, live: true, allow: '', block: '', strategies: [],
+      autoSwitch: false, switchAfter: 3, waitPrice: false, waitSec: 3, earlyEntry: false, earlySec: 1, testing: false, proof: 'proven', minSample: 100, minPayout: 80, tiers: 'A', otc: true, live: true, allow: '', block: '', strategies: [],
       maxTrades: 10, maxLosses: 2, dailyLoss: 5, dailyTarget: 0, cooldown: 60, maxLate: 6, followGuard: true, followChart: true, expiry: 'candle', expirySec: 60,
     },
   };
@@ -53,6 +53,7 @@
       mtgWhen: oneOf(r.mtgWhen, MTG_WHEN, d.mtgWhen), mtgAim: oneOf(r.mtgAim, AIMS, d.mtgAim),
       autoSwitch: bool(r.autoSwitch, d.autoSwitch), switchAfter: Math.round(num(r.switchAfter, d.switchAfter, 1, 20)),
       waitPrice: bool(r.waitPrice, d.waitPrice), waitSec: Math.round(num(r.waitSec, d.waitSec, 1, 20)),
+      earlyEntry: bool(r.earlyEntry, d.earlyEntry), earlySec: Math.round(num(r.earlySec, d.earlySec, 1, 3)),
       testing: kind !== 'live' && bool(r.testing, d.testing),                                   // "keep trading past the day limits": demo only, never real money
       proof: oneOf(r.proof, PROOF, d.proof), minSample: num(r.minSample, d.minSample, 1, 100000), minPayout: num(r.minPayout, d.minPayout, 0, 100),
       tiers: oneOf(r.tiers, ['A', 'AB'], d.tiers), otc: bool(r.otc, d.otc), live: bool(r.live, d.live), allow: text(r.allow, d.allow), block: text(r.block, d.block), strategies: keyList(r.strategies, d.strategies).slice(0, 1),
@@ -317,7 +318,8 @@
       if (advice.status === 'stop' || !advice.stake) return SKIP('advice-stop', `Money management says stop: ${advice.headline || ''}`.trim(), { explain: ex });
       stake = advice.stake;
     } else stake = a.stake;
-    let cap = a.maxStake;
+    const top = page.maxStake > 0 ? page.maxStake : Infinity;          // what Quotex itself takes in one trade, as this tab has found it
+    let cap = Math.min(a.maxStake, top);
     if (bal) cap = Math.min(cap, bal * a.maxStakePct / 100);
     stake = wholeDown(Math.min(stake, cap));
     // recovery: a step is staked in full or not at all - a cut stake would not win the loss back, so the run is dropped and the first stake is used again
@@ -326,7 +328,11 @@
     if (a.recovery !== 'off' && lad && lad.step > 0 && (noLimit(a) || lad.step <= a.mtgSteps)) {
       // with no step limit the stake follows what has to be won back: the cap per trade bounds the first stake only, and the balance is the one ceiling
       const need = recoveryStake(a, lad.step, lad.owed, lad.base || stake, payout), limit = !bal ? cap : noLimit(a) ? bal : Math.min(cap, bal);
-      if (need <= limit + 1e-9) { stake = need; step = lad.step; owed = lad.owed; base = lad.base || base; }
+      if (need <= limit + 1e-9 && need <= top) { stake = need; step = lad.step; owed = lad.owed; base = lad.base || base; }
+      else if (noLimit(a) && need > top && top <= limit) {             // a run with no limit goes on at Quotex's ceiling: a win takes back part, the rest stays owed
+        stake = wholeDown(top); step = lad.step; owed = lad.owed; base = lad.base || base;
+        note = `Quotex takes at most ${money(top)} in one trade and ${recoveryName(a)} step ${lad.step} needs ${money(need)}: this one wins back part of the ${money(lad.owed)} lost, and the rest stays to be won.`;
+      }
       else if (noLimit(a) && a.testing && !ev.mtg) note = `${recoveryName(a)} step ${lad.step} needs ${money(need)}, more than your balance of ${money(limit)}: the run (${money(lad.owed)} lost) is given up and starts again from the first stake.`;
       else if (noLimit(a)) return SKIP('recovery-cap', `MTG step ${lad.step} needs ${money(need)} to win back ${money(lad.owed)}, more than your ${bal ? 'balance' : 'cap'} of ${money(limit)}. ${a.testing ? 'The next signal starts again from the first stake.' : 'The run is kept: add funds, or press Start over.'}`, { explain: ex });
       else note = `${recoveryName(a)} step ${lad.step} needs ${money(need)}, more than your limit of ${money(limit)}, so this is a first stake again.`;
@@ -335,7 +341,7 @@
     if (bal && stake > bal) return SKIP('stake-balance', 'The stake is larger than the balance.', { explain: ex });
     // (a stake may carry the day past the loss limit by itself: the limit stops the NEXT trade, and the stake cap is what bounds a single loss)
 
-    const expirySec = a.expiry === 'fixed' ? (a.followChart && chart && SIGNAL_TFS.includes(chart.tf) ? chart.tf : a.expirySec) : Math.max(5, Math.floor((ev.expire_t || now + (ev.tf || 60)) - now));
+    const expirySec = a.expiry === 'fixed' ? (a.followChart && chart && SIGNAL_TFS.includes(chart.tf) ? chart.tf : a.expirySec) : ev.early ? (ev.tf || 60) : Math.max(5, Math.floor((ev.expire_t || now + (ev.tf || 60)) - now));
     const kindText = step ? `${recoveryName(a)} step ${step}${noLimit(a) ? ' (no limit)' : ' of ' + a.mtgSteps}, ${money(owed)} lost so far` : a.stakeKind === 'fixed' ? 'fixed' : a.stakeKind === 'percent' ? a.stakePct + '% of balance' : 'Money management advice';
     return { action: 'trade', side: ex.side, stake, expirySec, payout, step, owed, base, note, explain: ex, why: [`${ex.short}`, `Stake ${money(stake)} (${kindText}${step && noLimit(a) ? '' : ', cap ' + money(cap)}), expiry ${expirySec} s, payout ${payout.toFixed(0)}%.`, ...(note ? [note] : [])] };
   }

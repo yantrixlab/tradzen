@@ -54,6 +54,13 @@ const { build } = require('./test_fixture.js');
   d.getElementById('stake').addEventListener('change', (e) => { e.target.value = '1 $'; });          // a box that refuses the value: the step must FAIL, not pretend
   const bad = await page.setStake(7); assert.strictEqual(bad.ok, false); assert(/shows 1/.test(bad.why));
 
+  // Quotex's ceiling: a larger figure turns into it. Told apart from a box that does not work
+  { const c = build(), box = c.d.getElementById('stake'); box.addEventListener('change', () => { if (parseFloat(box.value) > 3000) box.value = '3000 $'; });
+    const over = await c.page.setStake(4539); assert.strictEqual(over.ok, false); assert.strictEqual(over.max, 3000, over.why); assert(/at most 3000/.test(over.why), over.why);
+    assert.deepStrictEqual(await c.page.setStake(3000), { ok: true });
+    const stuck = build(), s = stuck.d.getElementById('stake'); s.addEventListener('change', () => { s.value = '3000 $'; });       // ignores whatever is typed
+    const no = await stuck.page.setStake(4539); assert.strictEqual(no.ok, false); assert.strictEqual(no.max, undefined); assert(/shows 3000 instead of 4539/.test(no.why), no.why); }
+
   // ---- pressing the button
   page.press(page.button('CALL')); assert.strictEqual(log.buy, 1); assert.strictEqual(log.sell, 0);
   page.press(page.button('PUT')); assert.strictEqual(log.sell, 1);
