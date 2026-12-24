@@ -1,6 +1,6 @@
 """Structure Shift Zones (app/shiftzones.py, built-in `structure-shift-zones`) on hand-drawn charts that follow the trader's marked chart:
-a move breaks the last swing high (the structure shifts) -> the place it started is a DEMAND zone -> price leaves, comes back -> a strong green candle closes above the last red candle that closed
-inside the zone (CALL; the bot trades the next one). Supply is the mirror. A zone signals every time this happens until a close goes through it; no trend filter.
+a move breaks the last swing high (the structure shifts) -> the place it started is a DEMAND zone -> price leaves, comes back -> a red candle reaches into the zone and a strong green candle
+answers it (CALL; the bot trades the next one). Supply is the mirror. A zone signals every time this happens until a close goes through it; no trend filter.
 
 Run from backend/:  .venv\\Scripts\\python -m pytest tests/test_shiftzones.py -q
 """
@@ -82,8 +82,8 @@ def test_supply_is_the_mirror():
     assert signals(cs) == [(len(cs) - 1, "PUT")]
 
 
-def test_a_green_candle_that_does_not_clear_the_red_one_is_no_signal():
-    short = (11.2, 11.32, 11.17, 11.3)                                              # green, but it takes back little of the red candle (11.17 to 11.43)
+def test_a_weak_green_candle_that_does_not_clear_the_red_one_is_no_signal():
+    short = (11.2, 11.32, 11.17, 11.23)                                             # green, a small body, and it takes back little of the red candle (11.17 to 11.43)
     assert signals(SETUP + [short]) == []
     cs = SETUP + [short, (11.3, 11.75, 11.27, 11.7)]                                # a second green candle closes past it
     assert signals(cs) == [(len(cs) - 1, "CALL")]
@@ -100,6 +100,22 @@ def test_a_small_green_candle_whose_wick_covers_the_red_one_is_the_call():
     assert signals(two) == [(len(two) - 1, "CALL")]
     assert signals(mirror(two)) == [(len(two) - 1, "PUT")]
     assert signals(SETUP + [(11.3, 11.42, 11.17, 11.2)]) == []                      # covered, but it closed red
+
+
+def test_a_touch_and_a_strong_answer_is_the_signal_without_closing_inside_or_engulfing():
+    top = demand_zone(BASE)["hi"]
+    way = BASE + chart(14, 12.0, per=10)
+    hammer = (12.0, 12.02, top - 0.02, 11.9)                                        # red, its wick reaches the zone, it closes well above it
+    answer = (11.9, 12.01, 11.89, 12.0)                                             # a firm green candle that stays under the hammer's high
+    cs = way + [hammer, answer]
+    assert signals(cs)[-1] == (len(cs) - 1, "CALL"), signals(cs)
+    assert signals(mirror(cs))[-1] == (len(cs) - 1, "PUT")                          # the trader's picture: a green candle rejected from supply, then the red one
+    no_touch = way + [(12.0, 12.02, top + 0.3, 11.9), answer]
+    assert (len(no_touch) - 1, "CALL") not in signals(no_touch)
+    tiny = way + [hammer, (11.9, 11.92, 11.895, 11.915)]                            # firm in shape, but far too small to mean anything
+    assert (len(tiny) - 1, "CALL") not in signals(tiny)
+    late = way + [hammer, (11.9, 12.0, 11.85, 11.92), answer]                       # the first answer was weak: a later one has to close past or cover
+    assert (len(late) - 1, "CALL") not in signals(late)
 
 
 def test_a_weak_candle_far_from_the_red_one_is_no_signal_even_when_it_closes_past():
@@ -224,7 +240,8 @@ def test_the_watch_list_says_what_the_running_candle_has_to_do():
                 _, _, rh, rl, _ = x["ref"]
                 top, bottom = (max(h, x["got"][1]), min(l, x["got"][0])) if x["got"] else (h, l)
                 covered = min(top, rh) - max(bottom, rl) >= x["cover"] * (rh - rl)
-                if (c > o if call else c < o) and (covered or (past and abs(c - o) >= x["min_body"] * (h - l) and back <= x["max_wick"] * (h - l))):
+                rejected = x["first"] and abs(c - o) >= x["reject_body"] * (h - l) and abs(c - o) >= x["size"] and back <= x["max_wick"] * (h - l)
+                if (c > o if call else c < o) and (covered or rejected or (past and abs(c - o) >= x["min_body"] * (h - l) and back <= x["max_wick"] * (h - l))):
                     got.add(x["dir"])
             want = "CALL" if f.call.iloc[i] else "PUT" if f.put.iloc[i] else None
             assert (got.pop() if len(got) == 1 else None) == want, (seed, i)

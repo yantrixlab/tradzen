@@ -422,13 +422,18 @@
       // the price the wick has to reach for that (none when this candle began too far along to cover enough)
       const edge = covers === null ? null : call ? Math.max(bottom, w.ref[3]) + w.cover * size : Math.min(top, w.ref[2]) - w.cover * size;
       const reach = edge !== null && (call ? edge <= w.ref[2] + 1e-9 : edge >= w.ref[3] - 1e-9) ? edge : null;
-      const ready = colour && (solid || covered);
+      // the first answer to the touch need not close past anything: a firm body that is not small, and little wick pointing back
+      const first = !!w.first, big = rng > 0 && body >= w.reject_body * rng && body >= w.size - 1e-12, rejected = first && colour && big && clean;
+      const ready = colour && (solid || covered || rejected);
       const byClose = progress * 55 + (colour ? 15 + (strong ? 15 : 0) + (clean ? 15 : 0) : 0);
       const byWick = colour && covers !== null ? 15 + 80 * Math.min(1, covers / w.cover) : 0;
-      const score = ready ? 100 : Math.min(95, Math.round(Math.max(byClose, byWick)));
+      const byReject = first && colour && rng > 0 ? 15 + (clean ? 20 : 0) + 30 * Math.min(1, body / rng / w.reject_body) + 30 * Math.min(1, w.size > 0 ? body / w.size : 1) : 0;
+      const score = ready ? 100 : Math.min(95, Math.round(Math.max(byClose, byWick, byReject)));
+      const zoneName = call ? 'demand' : 'supply';
       out.push({ stage: ready ? 'ready' : colour ? 'building' : 'waiting', dir: w.dir, score, item: w, togo: beyond ? 0 : Math.abs(w.level - c),
-        covers, covered, solid, reach,
-        checks: [{ k: 'zone', label: (call ? 'Demand' : 'Supply') + ' zone', ok: true }, { k: 'colour', label: call ? 'Green candle' : 'Red candle', ok: colour },
+        covers, covered, solid, reach, first, rejected,
+        checks: first ? [{ k: 'zone', label: `Touched the ${zoneName} zone`, ok: true }, { k: 'colour', label: call ? 'Green candle' : 'Red candle', ok: colour },
+          { k: 'body', label: 'Strong body', ok: colour && big }, { k: 'wick', label: 'Small wick', ok: colour && clean }] : [{ k: 'zone', label: (call ? 'Demand' : 'Supply') + ' zone', ok: true }, { k: 'colour', label: call ? 'Green candle' : 'Red candle', ok: colour },
           { k: 'beyond', label: call ? 'Closes above' : 'Closes below', ok: beyond }, { k: 'body', label: 'Strong body', ok: colour && strong }, { k: 'wick', label: 'Small wick', ok: colour && clean },
           ...(covers === null ? [] : [{ k: 'cover', label: `or wick covers ${Math.round(w.cover * 100)}%: now ${Math.floor(covers * 100)}%`, ok: colour && covered }])] });
     }

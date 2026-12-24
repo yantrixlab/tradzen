@@ -962,16 +962,17 @@
     }
     const s = C.setupState(j.watch, live), up = s.dir === 'CALL', w = s.item;
     if (s.stage === 'none') return card('', 'none', 'No zone near price', 'Watching: nothing can signal on this candle.', rem);
-    if (s.stage === 'zone') return card(up ? 'up' : 'dn', 'zone', `At a ${up ? 'demand' : 'supply'} zone`, `Waiting for a ${up ? 'red' : 'green'} candle to close inside ${price(w.lo)} – ${price(w.hi)}.`, rem);
+    if (s.stage === 'zone') return card(up ? 'up' : 'dn', 'zone', `At a ${up ? 'demand' : 'supply'} zone`, `Waiting for a ${up ? 'red' : 'green'} candle to touch ${price(w.lo)} – ${price(w.hi)}.`, rem);
     const level = price(w.level), word = up ? 'above' : 'below';
     const title = s.stage === 'both' ? 'Both sides at once: no signal' : `${up ? '▲ CALL' : '▼ PUT'} ${s.stage === 'ready' ? 'ready' : s.stage === 'building' ? 'building' : 'waiting'}`;
     const byWick = s.reach !== null && s.reach !== undefined && !s.covered ? ` Or the wick reaches ${price(s.reach)}.` : '';
-    const need = s.stage === 'ready' ? (stop ? 'Ready, but the bot is paused and will not trade it.' : `${s.solid ? 'If it closes like this' : `Its wick covers ${Math.floor(s.covers * 100)}%. If it closes ${up ? 'green' : 'red'}`}, the bot ${up ? 'buys' : 'sells'} at the next open.`)
+    const need = s.stage === 'ready' ? (stop ? 'Ready, but the bot is paused and will not trade it.' : `${s.solid || s.rejected ? 'If it closes like this' : `Its wick covers ${Math.floor(s.covers * 100)}%. If it closes ${up ? 'green' : 'red'}`}, the bot ${up ? 'buys' : 'sells'} at the next open.`)
       : s.stage === 'both' ? 'Strength both ways is indecision.'
+      : s.first ? (s.stage === 'waiting' ? `Needs a strong ${up ? 'green' : 'red'} candle.` : !s.checks.find((c) => c.k === 'wick').ok ? 'The wick pointing back is too long.' : 'The body is still too small.')
       : s.stage === 'waiting' ? `Needs a ${up ? 'green' : 'red'} candle that closes ${word} ${level}.${byWick}`
-      : s.togo > 0 ? `${price(s.togo)} more to close ${word} ${level}.${byWick}` : (!s.checks[3].ok ? 'Past the level, but the body is still small.' : 'Past the level, but the wick is too long.') + byWick;
+      : s.togo > 0 ? `${price(s.togo)} more to close ${word} ${level}.${byWick}` : (!s.checks.find((c) => c.k === 'body').ok ? 'Past the level, but the body is still small.' : 'Past the level, but the wick is too long.') + byWick;
     const chips = `<div class="mt-ch">${s.checks.map((c) => `<span class="${c.ok ? 'ok' : ''}">${c.ok ? '✓' : '○'} ${esc(c.label)}${c.k === 'beyond' ? ' ' + level : ''}</span>`).join('')}</div>`;
-    return card(up ? 'up' : 'dn', s.stage, title, need, rem, picture({ dir: s.dir, beat: w.ref && { o: w.ref[1], h: w.ref[2], l: w.ref[3], c: w.ref[4] }, signal: live, zone: w, level: w.level }) + chips +
+    return card(up ? 'up' : 'dn', s.stage, title, need, rem, picture({ dir: s.dir, beat: w.ref && { o: w.ref[1], h: w.ref[2], l: w.ref[3], c: w.ref[4] }, beatName: s.first ? 'touched' : 'to beat', signal: live, zone: w, level: s.first ? null : w.level }) + chips +
       `<div class="mt-f">How much of your rule this candle meets now. Not a chance of winning.${w.left ? ` ${w.left} more candle${w.left === 1 ? '' : 's'} after this one may still do it.` : ''}</div>`, s.score);
   }
   const price = (v) => +(+v).toFixed(v >= 100 ? 3 : 5);
@@ -981,7 +982,7 @@
       ${score === null ? '' : `<div class="mt-bar"><i style="width:${score}%"></i></div>`}${extra}</div>`;
   }
   /** Three places, left to right: the candle to beat, the SIGNAL candle (boxed in yellow, as on the chart preview) and the candle the trade is taken on. */
-  function picture({ dir, beat, signal, trade, zone, level }) {
+  function picture({ dir, beat, beatName = 'to beat', signal, trade, zone, level }) {
     const all = [beat, signal, trade].filter(Boolean);
     if (!all.length) return '';
     let lo = Math.min(...all.map((c) => c.l), ...(zone ? [zone.lo] : []), ...(level ? [level] : [])), hi = Math.max(...all.map((c) => c.h), ...(zone ? [zone.hi] : []), ...(level ? [level] : []));
@@ -991,7 +992,7 @@
     let s = '<svg class="mt-pic" viewBox="0 0 260 96" role="img" aria-label="The candle to beat, the signal candle and the trade candle">';
     if (zone) s += `<rect x="4" width="252" y="${y(zone.hi)}" height="${Math.max(1, y(zone.lo) - y(zone.hi)).toFixed(1)}" fill="${up ? 'rgba(46,204,143,.13)' : 'rgba(255,92,100,.13)'}" stroke="${up ? 'rgba(46,204,143,.45)' : 'rgba(255,92,100,.45)'}" stroke-width=".75"/>`;
     if (level) s += `<line x1="28" x2="256" y1="${y(level)}" y2="${y(level)}" stroke="#f5b942" stroke-width="1" stroke-dasharray="4 3"/>`;
-    if (beat) s += candle(beat, 46) + '<text x="46" y="92">to beat</text>';
+    if (beat) s += candle(beat, 46) + `<text x="46" y="92">${beatName}</text>`;
     if (signal) {
       const x = beat ? 120 : 70;
       s += `<rect class="mt-sig" x="${x - 14}" width="28" y="${(+y(signal.h) - 4).toFixed(1)}" height="${(y(signal.l) - y(signal.h) + 8).toFixed(1)}" rx="3" fill="none" stroke="#ffd23f" stroke-width="1.5"/>` + candle(signal, x) + `<text x="${x}" y="92" class="sg">signal candle</text>`;

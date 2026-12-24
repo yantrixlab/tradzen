@@ -339,6 +339,17 @@ assert.deepStrictEqual(C.parseOrders('balance/update', { liveBalance: 5 }), []);
   assert(/Daily loss limit/.test(C.pauseReason({ maxLosses: 0, dailyLoss: 50 }, t)));
 }
 
+// the first answer to a touch: a firm candle is enough, it need not close past anything
+{
+  const w = { dir: 'PUT', lo: 10.3, hi: 10.5, level: 10.0, ref: [0, 10.1, 10.32, 10.0, 10.25], left: 3, min_body: 0.4, max_wick: 0.45, cover: 0.7, got: null, first: true, reject_body: 0.5, size: 0.05 };
+  const at = (o, h, l, c) => C.setupState([w], { o, h, l, c });
+  const firm = at(10.25, 10.26, 10.14, 10.15);
+  assert.deepStrictEqual([firm.stage, firm.score, firm.rejected, firm.solid], ['ready', 100, true, false]);
+  assert.deepStrictEqual(firm.checks.map((c) => c.k), ['zone', 'colour', 'body', 'wick']);
+  assert.deepStrictEqual([at(10.25, 10.26, 10.21, 10.22).stage, at(10.25, 10.4, 10.14, 10.15).stage, at(10.25, 10.3, 10.2, 10.28).stage], ['building', 'building', 'waiting'], 'small, long wick, wrong colour');
+  assert.strictEqual(C.setupState([{ ...w, first: false, got: [10.2, 10.26] }], { o: 10.25, h: 10.26, l: 10.14, c: 10.15 }).stage, 'building', 'not the first answer any more');
+}
+
 // demo testing: the day limits do not pause the bot; the real account has no such switch
 {
   assert.strictEqual(C.normalizeAccount({ testing: true }, 'demo').testing, true);
