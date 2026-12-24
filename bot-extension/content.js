@@ -433,7 +433,7 @@
       }
       S.judgedStamp = stamp;
       if (!j.supported) { S.judge = { ok: false, why: 'this strategy or timeframe cannot be checked on the chart: only the server\'s own signals are used' }; return; }
-      S.judge = { ok: true, key: `${symbol}|${tf}|${key}`, at: Date.now(), t: last.t + tf, tf, symbol, dir: j.dir, near: !!j.near, watch: Array.isArray(j.watch) ? j.watch : null };
+      S.judge = { ok: true, key: `${symbol}|${tf}|${key}`, at: Date.now(), t: last.t + tf, tf, symbol, dir: j.dir, near: !!j.near, trend: j.trend, watch: Array.isArray(j.watch) ? j.watch : null };
       if (j.signal) await handleSignal(j.signal);
     } finally { S.judging = false; render(); }
   }
@@ -483,7 +483,7 @@
     const a = acct(), sc = S.scan;
     if (!a.autoSwitch || !sc) return '';
     if (sc.alone) return '<div class="tone-ask">Pair switching: open more currency pair tabs on Quotex (with a payout of your lowest or more).</div>';
-    return `<div class="mut">Pair switching: ${S.judge.near ? 'price is at a zone, so it waits here' : `${sc.quiet} of ${a.switchAfter} candles without a setup`}.</div>`;
+    return `<div class="mut">Pair switching: ${S.judge.near ? 'something can still signal here, so it waits' : `${sc.quiet} of ${a.switchAfter} candles without a setup`}.</div>`;
   };
 
   // ------------------------------------------------------------------ nothing to trade here: look at another pair
@@ -1043,8 +1043,10 @@
         picture({ dir: j.dir, signal: closed, trade: live }), 100);
     }
     const s = C.setupState(j.watch, live), up = s.dir === 'CALL', w = s.item;
-    if (s.stage === 'none') return card('', 'none', 'No zone near price', 'Watching: nothing can signal on this candle.', rem);
+    const trend = j.trend > 0 ? 'Trend up: it buys, and sells only a strong supply zone.' : j.trend < 0 ? 'Trend down: it sells, and buys only a strong demand zone.' : '';
+    if (s.stage === 'none') return card('', 'none', 'Nothing can signal', `${trend} Watching the next candle.`.trim(), rem);
     if (s.stage === 'zone') return card(up ? 'up' : 'dn', 'zone', `At a ${up ? 'demand' : 'supply'} zone`, `Waiting for a ${up ? 'red' : 'green'} candle to touch ${price(w.lo)} – ${price(w.hi)}.`, rem);
+    if (w.kind === 'break' || w.kind === 'fill') return otherCard(j, s, live, rem, stop, trend);
     const level = price(w.level), word = up ? 'above' : 'below';
     const title = s.stage === 'both' ? 'Both sides at once: no signal' : `${up ? '▲ CALL' : '▼ PUT'} ${s.stage === 'ready' ? 'ready' : s.stage === 'building' ? 'building' : 'waiting'}`;
     const byWick = s.reach !== null && s.reach !== undefined && !s.covered ? ` Or the wick reaches ${price(s.reach)}.` : '';
@@ -1056,6 +1058,20 @@
     const chips = `<div class="mt-ch">${s.checks.map((c) => `<span class="${c.ok ? 'ok' : ''}">${c.ok ? '✓' : '○'} ${esc(c.label)}${c.k === 'beyond' ? ' ' + level : ''}</span>`).join('')}</div>`;
     return card(up ? 'up' : 'dn', s.stage, title, need, rem, picture({ dir: s.dir, beat: w.ref && { o: w.ref[1], h: w.ref[2], l: w.ref[3], c: w.ref[4] }, beatName: s.first ? 'touched' : 'to beat', signal: live, zone: w, level: s.first ? null : w.level }) + chips +
       `<div class="mt-f">How much of your rule this candle meets now. Not a chance of winning.${w.left ? ` ${w.left} more candle${w.left === 1 ? '' : 's'} after this one may still do it.` : ''}</div>`, s.score);
+  }
+  /** The meter for a weak bounce about to fail, or a candle / swing about to be filled. */
+  function otherCard(j, s, live, rem, stop, trend) {
+    const w = s.item, up = s.dir === 'CALL', brk = w.kind === 'break', what = w.what === 'swing' ? 'swing' : 'candle';
+    const title = s.stage === 'both' ? 'Both sides at once: no signal' : `${up ? '▲ CALL' : '▼ PUT'} ${s.stage === 'ready' ? 'ready' : s.stage === 'building' ? 'building' : 'waiting'}`;
+    const need = s.stage === 'both' ? 'Strength both ways is indecision.'
+      : s.stage === 'ready' ? (stop ? 'Ready, but the bot is paused and will not trade it.' : `${brk ? 'The weak bounce is failing' : 'The last ' + what + ' is filled'}. If it closes like this, the bot ${up ? 'buys' : 'sells'} at the next open.`)
+      : brk ? `The bounce from ${up ? 'supply' : 'demand'} was weak. Needs a firm ${up ? 'green' : 'red'} candle now.`
+      : s.far ? `Gone too far past the last ${what}: no longer a pullback.`
+      : `${up ? 'Up' : 'Down'}-trend: a ${up ? 'red' : 'green'} candle reaching ${price(w.level)} fills the last ${what}.`;
+    const chips = `<div class="mt-ch">${s.checks.map((c) => `<span class="${c.ok ? 'ok' : ''}">${c.ok ? '✓' : '○'} ${esc(c.label)}</span>`).join('')}</div>`;
+    return card(up ? 'up' : 'dn', s.stage, title, need, rem,
+      picture({ dir: s.dir, beat: { o: w.ref[1], h: w.ref[2], l: w.ref[3], c: w.ref[4] }, beatName: brk ? 'weak bounce' : 'last ' + what, signal: live, zone: brk ? w : null, level: brk ? null : w.level }) + chips +
+      `<div class="mt-f">How much of your rule this candle meets now. Not a chance of winning. ${esc(trend)}</div>`, s.score);
   }
   const price = (v) => +(+v).toFixed(v >= 100 ? 3 : 5);
   function card(side, stage, title, line, rem, extra = '', score = null) {

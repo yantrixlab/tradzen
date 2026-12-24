@@ -1653,7 +1653,7 @@ class Engine:
     def judge_chart(self, d: dict, sym: str, tf: int, candles: list[list[float]]) -> dict:
         """One strategy on the newest of the candles the caller supplies ([t, o, h, l, c], oldest first): the chart a user's own tab holds, so that what is marked there is what
         their bot acts on. Judged the way the live signals are, gap guard included, but nothing is recorded: these candles are the caller's and touch no one else's record."""
-        out = {"supported": False, "t": None, "dir": "SKIP", "reason": "", "signal": None, "near": False, "watch": None}
+        out = {"supported": False, "t": None, "dir": "SKIP", "reason": "", "signal": None, "near": False, "watch": None, "trend": None}
         spec = d["spec"]
         if tf not in (*TFS, *FAST_TFS) or spec["kind"] == "meta" or d["key"] == momentum_ai.AI_KEY or not self._in_scope(spec, sym) or (tf in TFS and tf not in spec["timeframes"]):
             return out
@@ -1668,7 +1668,8 @@ class Engine:
         row = rows[-1]
         out.update(t=row["t"], dir=res.direction, reason=str(res.reason)[:140])
         if any(it.get("type") == "shift" for it in spec.get("indicators", [])):
-            out["watch"] = shiftzones.watch(evaluator.build_df(evaluator.tail_for(spec, rows, rows[-400:])))[:6]
+            seen = evaluator.build_df(evaluator.tail_for(spec, rows, rows[-400:]))
+            out["watch"], out["trend"] = shiftzones.watch(seen)[:10], shiftzones.trend(seen)
             out["near"] = bool(out["watch"])
         if res.direction == "SKIP":
             return out
@@ -1695,6 +1696,7 @@ class Engine:
         out["zones"] = [{"kind": z["kind"], "lo": z["lo"], "hi": z["hi"], "t0": t(z["base"]), "born": t(z["born"]), "t1": None if z["end"] is None else t(z["end"]), "why": z["why"]}
                         for z in an["zones"] if z["end"] is None or z["end"] >= first]
         found = {(i, "CALL" if z["kind"] == "demand" else "PUT") for z in an["zones"] for i in z["confirms"] if i >= first}
+        found |= {(x["i"], "CALL" if x["dir"] > 0 else "PUT") for x in an["extra"] if x["i"] >= first}
         out["signals"] = [{"t": t(i), "dir": side} for i, side in sorted(found) if (i, "PUT" if side == "CALL" else "CALL") not in found]
         out["swings"] = [{"t": t(s["i"]), "kind": s["kind"], "price": s["price"]} for s in an["swings"] if s["i"] >= first]
         out["breaks"] = [{"t": t(b["i"]), "from": t(b["from"]), "price": b["price"], "dir": b["dir"]} for b in an["breaks"] if b["i"] >= first]

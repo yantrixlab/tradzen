@@ -45,8 +45,9 @@ def mirror(cs):
     return [(K - o, K - l, K - h, K - c) for o, h, l, c in cs]
 
 
-def signals(cs):
-    f = shiftzones.compute(frame(cs))
+def signals(cs, **params):
+    params = params or {"fill_run": 99, "swing_run": 99}                          # the zone rules alone, unless a test asks for the other setups
+    f = shiftzones.compute(frame(cs), **params)
     return [(i, "CALL" if f.call.iloc[i] else "PUT") for i in range(len(cs)) if f.call.iloc[i] or f.put.iloc[i]]
 
 
@@ -196,9 +197,62 @@ def walk(n, seed):
     return out
 
 
+def every(cs):
+    return signals(cs, fill_run=shiftzones.DEFAULTS["fill_run"])                    # everything the strategy does
+
+
+def test_the_trend_of_the_major_structure_decides_which_zones_are_traded():
+    up = chart(10, 12, 11, 14, per=8)
+    assert shiftzones.trend(frame(up)) == 1 and shiftzones.trend(frame(mirror(up))) == -1
+    z = {"kind": "supply", "from": "origin", "visits": 0}
+    assert not shiftzones._allowed(z, 1) and shiftzones._allowed(z, -1) and shiftzones._allowed(z, 0)
+    assert shiftzones._allowed({**z, "from": "extreme"}, 1) and not shiftzones._allowed({**z, "from": "extreme", "visits": 1}, 1)
+    cs = walk(1500, 7)
+    ways = shiftzones.analyse(frame(cs))["trend"]
+    against = [(i, d) for i, d in every(cs) if (1 if d == "CALL" else -1) == -ways[i - 1]]
+    assert len(against) < 0.06 * len(every(cs)), (len(against), len(every(cs)))       # only the strong zones
+
+
+def test_the_last_candle_of_a_run_filled_is_a_trade_with_the_run():
+    run = chart(10, 12, 11, 14, per=8)                                                 # up-trend, ending on eight green candles
+    last = run[-1]
+    top, body = last[3], last[3] - last[0]
+    fill = (top, top + 0.02, top - body - 0.02, top - body * 0.95)                      # one red candle takes back 95 % of the last green one
+    half = (top, top + 0.02, top - body * 0.5 - 0.02, top - body * 0.5)
+    deep = (top, top + 0.02, top - body * 1.6 - 0.02, top - body * 1.6)
+    only = {"swing_run": 99}
+    assert signals(run + [fill], **only)[-1] == (len(run), "CALL")
+    assert signals(mirror(run + [fill]), **only)[-1] == (len(run), "PUT")
+    assert (len(run), "CALL") not in signals(run + [half], **only) and (len(run), "CALL") not in signals(run + [deep], **only)
+
+
+def test_the_whole_last_swing_filled_by_a_strong_candle_is_a_trade_with_it():
+    run = chart(10, 12, 11, 14, per=8) + [candle(14.0, 13.8)] + [candle(13.8, 14.1), candle(14.1, 14.4), candle(14.4, 14.7)]          # three green candles from 13.8 to 14.7
+    back = [candle(14.7, 14.35), candle(14.35, 13.85)]                                  # two red ones, the second completes it
+    only = {"fill_run": 99, "swing_run": 3}
+    assert signals(run + back, **only)[-1] == (len(run) + 1, "CALL"), signals(run + back, **only)[-3:]
+    assert signals(mirror(run + back), **only)[-1] == (len(run) + 1, "PUT")
+    assert (len(run), "CALL") not in signals(run + back[:1], **only)                    # not filled yet
+
+
+def test_a_bounce_that_is_all_wick_and_then_a_firm_candle_goes_through_the_zone():
+    way = chart(14, 12, 13, 10, per=8)                                                  # a down-trend that left a demand zone behind on the way
+    down = shiftzones.analyse(frame(way))
+    assert down["trend"][-1] == -1
+    cs = walk(3000, 3)
+    found = [x for x in shiftzones.analyse(frame(cs))["extra"] if x["why"] == "bounce"]
+    assert len(found) > 5
+    for x in found:
+        i, d = x["i"], x["dir"]
+        (wo, wh, wl, wc), (o, h, l, c) = cs[i - 1], cs[i]
+        assert (wc - wo) * d < 0 and (c - o) * d > 0 and abs(c - o) >= 0.6 * (h - l), x                  # a weak candle one way, a firm one the other
+        tip = wh - max(wo, wc) if d < 0 else min(wo, wc) - wl
+        assert tip >= 0.45 * (wh - wl) - 1e-9 and wl <= x["hi"] and wh >= x["lo"], x
+
+
 def test_nothing_looks_into_the_future_and_live_agrees_with_the_backtest():
     cs = walk(1500, 7)
-    full = signals(cs)
+    full = every(cs)
     assert len(full) > 20 and {d for _, d in full} == {"CALL", "PUT"}
     lb = evaluator.lookback(SPEC)
     assert lb == 2 * 200 + 250
@@ -215,10 +269,11 @@ def test_the_built_in_is_a_valid_paper_strategy():
 
 
 def test_near_a_zone_is_said_only_when_price_is_back_at_it():
-    assert not shiftzones.near_zone(frame(BASE))                                    # price has just left the zone and is far above it
+    assert not shiftzones.near_zone(frame(BASE), fill_run=99, swing_run=99)          # price has just left the zone and is far above it
+    assert {w["kind"] for w in shiftzones.watch(frame(BASE))} == {"fill"}            # (but its run can be filled by the next candle: worth waiting on)
     assert shiftzones.near_zone(frame(SETUP))                                       # it is back, waiting for the green candle that beats the red one
     assert shiftzones.near_zone(frame(mirror(SETUP)))                               # (supply: the same)
-    assert not shiftzones.near_zone(frame(SETUP + [GREEN] + chart(11.7, 13, per=6)))   # it has signalled and price is gone
+    assert not shiftzones.near_zone(frame(SETUP + [GREEN] + chart(11.7, 13, per=6)), fill_run=99, swing_run=99)   # it has signalled and price is gone
 
 
 def test_the_watch_list_says_what_the_running_candle_has_to_do():
@@ -226,15 +281,24 @@ def test_the_watch_list_says_what_the_running_candle_has_to_do():
     assert w["dir"] == "CALL" and abs(w["level"] - 11.43) < 1e-6 and w["ref"][0] == rows_of(SETUP)[-1]["t"] and w["left"] == 3, w     # the last red candle's high
     assert shiftzones.watch(frame(mirror(SETUP)))[0]["dir"] == "PUT"
     for seed in range(3):                                     # what it says before a candle closes is exactly what that candle then does
-        cs = walk(260, seed)
+        cs = walk(600, seed)
         f = shiftzones.compute(frame(cs))
         for i in range(60, len(cs)):
             o, h, l, c = cs[i]
             got = set()
             for x in shiftzones.watch(frame(cs[:i])):
+                call = x["dir"] == "CALL"
+                if x["kind"] == "break":
+                    if (c > o if call else c < o) and abs(c - o) >= x["min_body"] * (h - l) and x["size"] <= abs(c - o) and h - l <= x["max_range"]:
+                        got.add(x["dir"])
+                    continue
+                if x["kind"] == "fill":
+                    took = (x["ref"][4] - c) * (1 if call else -1) / abs(x["ref"][4] - x["ref"][1])
+                    if (c < o if call else c > o) and x["cover_min"] <= took <= x["cover_max"] and abs(c - o) >= x["min_body"] * (h - l):
+                        got.add(x["dir"])
+                    continue
                 if x["level"] is None:
                     continue
-                call = x["dir"] == "CALL"
                 back = h - max(o, c) if call else min(o, c) - l
                 past = (c > x["level"]) if call else (c < x["level"])
                 _, _, rh, rl, _ = x["ref"]
@@ -275,7 +339,7 @@ def test_the_preview_marks_the_candles_it_is_given(tmp_path):
     given = [[r["t"], r["o"], r["h"], r["l"], r["c"]] for r in rows_of(cs)]
     got = eng.shift_marks(given, 60)
     assert got["have"] == len(cs)
-    assert got["signals"] == [{"t": rows_of(cs)[-1]["t"], "dir": "CALL"}]
+    assert got["signals"][-1] == {"t": rows_of(cs)[-1]["t"], "dir": "CALL"}
     assert any(z["kind"] == "demand" and z["why"] is None for z in got["zones"])
     assert got["swings"] and got["breaks"]
     assert not eng.series, "nothing is stored"

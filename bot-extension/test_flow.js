@@ -500,6 +500,9 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     assert(/CALL ready/.test(text) && /100%/.test(text) && /buys at the next open/.test(text), text);
     p.bot.S.judge = { ...p.bot.S.judge, dir: 'CALL' }; text = meter();
     assert(/CALL signal/.test(text) && /trade candle/.test(text), text);
+    p.bot.S.judge = { ...p.bot.S.judge, dir: 'SKIP', trend: 1, watch: [{ kind: 'fill', what: 'swing', dir: 'CALL', level: 1.05, ref: [open - tf, 1.04, 1.16, 1.03, 1.14], left: 2, cover_min: 0.9, cover_max: 1.15, min_body: 0.5 }] };
+    text = meter(); assert(/CALL (waiting|building)/.test(text) && /fills the last swing/.test(text) && /Trend up/.test(text) && /last swing/.test(text), text);
+    p.bot.S.judge = { ...p.bot.S.judge, watch: [] }; text = meter(); assert(/Nothing can signal/.test(text) && /Trend up/.test(text), text);
     p.bot.S.judge = { ...p.bot.S.judge, dir: 'SKIP', watch: null }; assert.strictEqual(meter(), '', 'a strategy without zones has no meter');
     assert.strictEqual(p.log.buy, 0, 'the meter never trades');
 

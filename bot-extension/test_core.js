@@ -350,6 +350,20 @@ assert.deepStrictEqual(C.parseOrders('balance/update', { liveBalance: 5 }), []);
   assert.strictEqual(C.setupState([{ ...w, first: false, got: [10.2, 10.26] }], { o: 10.25, h: 10.26, l: 10.14, c: 10.15 }).stage, 'building', 'not the first answer any more');
 }
 
+// the weak bounce that fails, and the filled candle / swing
+{
+  const brk = { kind: 'break', dir: 'PUT', lo: 10, hi: 10.2, level: null, ref: [0, 10.1, 10.4, 10.05, 10.15], left: 0, min_body: 0.6, size: 0.08, max_range: 0.5 };
+  const at = (w, o, h, l, c) => C.setupState([w], { o, h, l, c });
+  assert.deepStrictEqual([at(brk, 10.15, 10.16, 10.0, 10.01).stage, at(brk, 10.15, 10.16, 10.0, 10.01).dir], ['ready', 'PUT']);
+  assert.deepStrictEqual([at(brk, 10.15, 10.16, 10.09, 10.1).stage, at(brk, 10.15, 10.16, 9.5, 9.55).stage, at(brk, 10.0, 10.2, 9.99, 10.15).stage], ['building', 'building', 'waiting'], 'small, exhaustion, wrong colour');
+  const fill = { kind: 'fill', what: 'candle', dir: 'CALL', lo: null, hi: null, level: 10.02, ref: [0, 10.0, 10.21, 9.99, 10.2], left: 1, cover_min: 0.9, cover_max: 1.15, min_body: 0 };
+  const done = at(fill, 10.2, 10.21, 10.0, 10.01);
+  assert.deepStrictEqual([done.stage, done.dir, done.score, Math.round(done.covers * 100)], ['ready', 'CALL', 100, 95], 'a red candle, and the trade is a CALL');
+  assert.deepStrictEqual([at(fill, 10.2, 10.21, 10.09, 10.1).stage, at(fill, 10.2, 10.21, 9.9, 9.92).stage, at(fill, 10.2, 10.3, 10.2, 10.29).stage], ['building', 'building', 'waiting']);
+  assert(at(fill, 10.2, 10.21, 9.9, 9.92).far, 'taken back far more than the candle: not a pullback');
+  assert.strictEqual(at({ ...fill, what: 'swing', min_body: 0.5 }, 10.04, 10.21, 9.8, 10.01).stage, 'building', 'a swing needs a firm candle');
+}
+
 // entering before the close: the setting, and a trade one whole candle long
 {
   assert.deepStrictEqual([C.normalizeAccount({}, 'demo').earlyEntry, C.normalizeAccount({}, 'demo').earlySec, C.normalizeAccount({ earlySec: 9 }, 'demo').earlySec], [false, 1, 3]);

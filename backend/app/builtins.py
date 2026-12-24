@@ -123,8 +123,9 @@ def _zone_pullback_confirm() -> dict:
 def _structure_shift_zones() -> dict:
     """The trader's own drawing rule (shiftzones.py). A zone is drawn where a move that shifted the structure started, or where a strong candle left a small base. Price leaves and
     comes back; CONFIRMATION = after the last opposite candle that TOUCHED the zone, a firm first candle of the zone's colour, or later one that closes beyond it, or candles that cover 70% of it with their wicks; the bot trades the NEXT candle. A zone
-    signals every time that happens until a close goes through it. No trend filter: a demand zone is bought in a down-trend too."""
-    return _single([{"id": "zn", "type": "shift"}], "zn.call == 1", "zn.put == 1", "A strong candle after a touch confirms the return to a structure-shift zone", min_candles=30)
+    signals every time that happens until a close goes through it. Trend first: against the major structure only a strong zone is traded; a failed bounce and a filled last
+    candle are signals with the trend."""
+    return _single([{"id": "zn", "type": "shift"}], "zn.call == 1", "zn.put == 1", "With the trend: a zone answered, a bounce that failed, or a candle / swing filled", min_candles=30)
 
 
 BUILTINS: list[dict] = [
@@ -252,7 +253,7 @@ BUILTINS: list[dict] = [
      "description": "Demand and supply zones are marked where a move that broke the structure started (the old swing high or low, down to a single-candle pullback). Price has to leave the zone and "
                     "come back. CALL: a red candle reaches into a demand zone (a wick is enough, it need not close inside) and a strong green candle answers it. PUT: a green candle reaches into a "
                     "supply zone and a strong red candle answers it. The first strong answer is enough without engulfing; later candles count when they close past the touching candle, or when "
-                    "wicks, alone or together, cover 70% of it. The bot trades the candle after it, and a zone signals again each time this repeats until price closes through it. It trades demand and supply in up-trends and down-trends alike. Ships in paper mode to be measured, not assumed to work.",
+                    "wicks, alone or together, cover 70% of it. The bot trades the candle after it, and a zone signals again each time this repeats until price closes through it. It follows the trend of the major structure: in an up-trend it buys demand and leaves supply alone (mirrored in a down-trend), unless the zone is the far end of a whole move and is met for the first time. Also with the trend: a weak, mostly-wick bounce from a zone followed at once by a strong candle the other way goes through the zone; after 4 or more candles one way, a pullback that fills 90% of the last one is bought (or sold) back the run's way; and so is a strong candle that completes the filling of a whole run of 3 or more. Ships in paper mode to be measured, not assumed to work.",
      "spec": _structure_shift_zones()},
 
     {"key": "macd-sma8", "name": "MACD Cross + SMA 8", "status": "paper", "tags": ["trend", "momentum"],

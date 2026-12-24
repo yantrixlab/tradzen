@@ -24,14 +24,26 @@ HOW IT IS TRADED - as often as strength shows:
   OR BY ITS WICKS: candles of the zone's colour, however small their bodies, whose ranges (wicks included) together cover `cover` of the signal candle confirm too -
                  one candle may do it, or two or three each taking back a part; the one that reaches `cover` is the confirmation.
   a zone gives a signal EVERY time this happens again; it is finished only by a close beyond its far edge ('broken') or `max_age` candles ('expired')
-There is deliberately NO trend filter: a demand zone is bought and a supply zone sold in an up-trend and in a down-trend alike, as the trader marks them.
+
+TREND FIRST - the trend is the last change of the MAJOR structure: up after a close above the last swing high (`trend_swing` candles each side), down after a close below the last
+swing low. A zone signal against it is not taken (no selling at supply in an up-trend, no buying at demand in a down-trend) unless the zone is STRONG: it is the far end of a
+whole leg ('extreme') and price has not been answered there before.
+
+THREE MORE SETUPS, all only with the trend:
+  THE FAILED BOUNCE  at a zone, a candle of the zone's colour that is mostly a wick (`weak_wick` of its range thrown back) and straight after it a firm candle the other way (body
+                 `break_body` of its range and `break_atr` ATR, but no bigger than `break_max_atr` ATR: a huge candle is exhaustion). At demand that is a PUT: the buyers were
+                 weak and the sellers are strong. At supply a CALL. Taken unless the trend is the zone's own way.
+  THE FILLED LAST CANDLE  `fill_run` or more candles of the trend's colour, then one or two the other way whose close takes back `fill_min` to `fill_max` of the LAST of them
+                 (its body). The trade is with the run: CALL in an up-trend, PUT in a down-trend. Further than `fill_max` is no pullback any more.
+  THE FILLED LAST SWING   `swing_run` or more candles of the trend's colour, then up to `swing_pull` the other way until one, a firm one (`swing_body` of its range), takes back
+                 `fill_min` to `fill_max` of the WHOLE run. The trade is again with the run.
 
 SWINGS, two sizes:
   major   a candle whose high / low is the extreme of the `swing` candles on each side (known `swing` candles later)
   single  where the candle colour turns, even for one candle: the highest high of the run up to and including the first red candle (the lowest low, mirrored),
           known when that candle closes. A candle with a body under `turn_atr` ATR does not turn anything.
 
-Fields (per candle): call / put = 1 on a confirmation candle (a candle that confirms both ways is neither); dz_lo, dz_hi (sz_lo, sz_hi) = the demand (supply) zone that candle confirmed, else NaN.
+Fields (per candle): call / put = 1 on a signal candle (a candle that signals both ways is neither); dz_lo, dz_hi (sz_lo, sz_hi) = the demand (supply) zone that candle confirmed, else NaN.
 """
 from __future__ import annotations
 
@@ -43,12 +55,88 @@ import pandas as pd
 from . import indicators as ind
 
 FIELDS = ["call", "put", "dz_lo", "dz_hi", "sz_lo", "sz_hi"]
-DEFAULTS = {"swing": 3, "max_age": 200, "brk_atr": 0.05, "leave_atr": 0.4, "turn_atr": 0.15, "confirm_within": 4, "min_body": 0.4, "max_wick": 0.45, "cover": 0.7, "reject_body": 0.5, "reject_atr": 0.25, "base_atr": 0.5, "depart_atr": 1.2, "min_zone_atr": 0.8, "max_zone_atr": 2.5, "atr_n": 14}
+DEFAULTS = {"swing": 3, "max_age": 200, "brk_atr": 0.05, "leave_atr": 0.4, "turn_atr": 0.15, "confirm_within": 4, "min_body": 0.4, "max_wick": 0.45, "cover": 0.7, "reject_body": 0.5, "reject_atr": 0.25, "trend_swing": 5, "weak_wick": 0.45, "break_body": 0.6, "break_atr": 0.5, "break_max_atr": 2.5, "fill_run": 4, "fill_min": 0.9, "fill_max": 1.15, "fill_body": 0.2, "swing_run": 3, "swing_pull": 5, "swing_body": 0.5, "base_atr": 0.5, "depart_atr": 1.2, "min_zone_atr": 0.8, "max_zone_atr": 2.5, "atr_n": 14}
+
+
+def _trend(h: np.ndarray, l: np.ndarray, c: np.ndarray, k: int) -> np.ndarray:
+    """Per candle: +1 once a close has passed the last major swing high, -1 once one has passed the last major swing low, 0 before either. Nothing looks ahead."""
+    out, way, hi, lo = np.zeros(len(c), dtype=int), 0, None, None
+    for i in range(len(c)):
+        j = i - k
+        if j >= k:
+            if h[j] > h[j - k:j].max() and h[j] >= h[j + 1:i + 1].max():
+                hi = h[j]
+            if l[j] < l[j - k:j].min() and l[j] <= l[j + 1:i + 1].min():
+                lo = l[j]
+        if hi is not None and c[i] > hi:
+            way, hi = 1, None
+        if lo is not None and c[i] < lo:
+            way, lo = -1, None
+        out[i] = way
+    return out
+
+
+def trend(df: pd.DataFrame, **params) -> int:
+    """The trend as of the last candle of `df`: +1 up, -1 down, 0 not known yet."""
+    if not len(df):
+        return 0
+    k = max(1, int({**DEFAULTS, **params}["trend_swing"]))
+    return int(_trend(*(df[x].to_numpy(float) for x in ("high", "low", "close")), k)[-1])
+
+
+def _allowed(z: dict, way: int) -> bool:
+    """May this zone be traded its own way (demand: CALL) with the trend going `way`? Against it only a strong one: the far end of a whole leg, not answered there before."""
+    own = 1 if z["kind"] == "demand" else -1
+    return way != -own or (z["from"] == "extreme" and not z["visits"])
+
+
+def _weak_bounce(o, h, l, c, j: int, z: dict, weak_wick: float) -> bool:
+    """Is candle `j` a feeble answer from the zone: it reaches into it, closes the zone's way, but most of what it gained was thrown back as a wick?"""
+    dem = z["kind"] == "demand"
+    if not (l[j] <= z["hi"] and h[j] >= z["lo"]) or not (c[j] > o[j] if dem else c[j] < o[j]):
+        return False
+    tip = h[j] - max(o[j], c[j]) if dem else min(o[j], c[j]) - l[j]
+    return bool(tip >= weak_wick * max(h[j] - l[j], 1e-12))
+
+
+def _fills(o, h, l, c, atr, i: int, way: int, run: int, body_atr: float) -> list[tuple[int, int]]:
+    """The set-ups candle `i` could complete for a FILLED LAST CANDLE with the trend: [(e, m)] = the run's last candle and how many candles (1 or 2, `i` the last) pull back."""
+    out = []
+    for m in (1, 2):
+        e = i - m
+        if e - run + 1 < 0 or not way:
+            continue
+        if not all((c[j] - o[j]) * way > 0 for j in range(e - run + 1, e + 1)) or not all((c[j] - o[j]) * way < 0 for j in range(e + 1, i)):
+            continue
+        if abs(c[e] - o[e]) >= body_atr * atr[e]:
+            out.append((e, m))
+    return out
+
+
+def _leg(o, c, atr, i: int, way: int, run: int, pull: int, body_atr: float) -> tuple[int, int, int] | None:
+    """The set-up candle `i` could complete for a FILLED LAST SWING with the trend: (s, e, m) = the run's first and last candle and how many candles (`i` the last) pull back."""
+    if not way:
+        return None
+    m = 1
+    while m <= pull and i - m >= 0 and (c[i - m] - o[i - m]) * way < 0:
+        m += 1
+    e = i - m
+    if m > pull or e < 0:
+        return None
+    s = e
+    while s >= 0 and (c[s] - o[s]) * way > 0:
+        s -= 1
+    s += 1
+    if e - s + 1 < run or (c[e] - o[s]) * way < body_atr * atr[e]:
+        return None
+    return s, e, m
 
 
 def analyse(df: pd.DataFrame, swing: int = 3, max_age: int = 200, brk_atr: float = 0.05, leave_atr: float = 0.4,
             min_zone_atr: float = 0.8, max_zone_atr: float = 2.5, atr_n: int = 14, turn_atr: float = 0.15, confirm_within: int = 4, min_body: float = 0.4,
-            max_wick: float = 0.45, base_atr: float = 0.5, depart_atr: float = 1.2, cover: float = 0.7, reject_body: float = 0.5, reject_atr: float = 0.25) -> dict:
+            max_wick: float = 0.45, base_atr: float = 0.5, depart_atr: float = 1.2, cover: float = 0.7, reject_body: float = 0.5, reject_atr: float = 0.25,
+            trend_swing: int = 5, weak_wick: float = 0.45, break_body: float = 0.6, break_atr: float = 0.5, break_max_atr: float = 2.5, fill_run: int = 4, fill_min: float = 0.9,
+            fill_max: float = 1.15, fill_body: float = 0.2, swing_run: int = 3, swing_pull: int = 5, swing_body: float = 0.5) -> dict:
     """Everything the rule sees on `df`: {"zones": [...], "swings": [...], "breaks": [...], "atr": array}. Candle positions are row numbers."""
     o, h, l, c = (df[k].to_numpy(float) for k in ("open", "high", "low", "close"))
     n, k, max_age = len(c), max(1, int(swing)), int(max_age)
@@ -60,6 +148,8 @@ def analyse(df: pd.DataFrame, swing: int = 3, max_age: int = 200, brk_atr: float
     body = np.abs(c - o)
     up_wick, dn_wick = h - np.maximum(o, c), np.minimum(o, c) - l
 
+    ways = _trend(h, l, c, max(1, int(trend_swing)))
+    extra: list[dict] = []                # signals that are not a zone's own: the failed bounce, the filled last candle
     zones: list[dict] = []
     live: list[dict] = []
     swings: list[dict] = []
@@ -97,7 +187,7 @@ def analyse(df: pd.DataFrame, swing: int = 3, max_age: int = 200, brk_atr: float
         after = slice(base + 1, born + 1)
         gone = l[after] > top + leave_atr * a[born] if kind == "demand" else h[after] < bot - leave_atr * a[born]
         z = {"kind": kind, "lo": float(bot), "hi": float(top), "base": int(base), "born": int(born), "from": why,
-             "left": bool(gone.any()), "ref": None, "got": None, "end": None, "why": None, "confirms": []}
+             "left": bool(gone.any()), "ref": None, "got": None, "end": None, "why": None, "confirms": [], "visits": 0}
         zones.append(z)
         live.append(z)
 
@@ -131,10 +221,30 @@ def analyse(df: pd.DataFrame, swing: int = 3, max_age: int = 200, brk_atr: float
                 note(run + int(np.argmin(l[run:i + 1])), "low", True)
             way, run = turn, i
 
+        way_before = int(ways[i - 1]) if i else 0                    # the trend as it stood when this candle opened
+        for e, m in _fills(o, h, l, c, a, i, way_before, max(1, int(fill_run)), fill_body):
+            took = (c[e] - c[i]) * way_before / abs(c[e] - o[e])
+            earlier = (c[e] - c[i - 1]) * way_before / abs(c[e] - o[e]) if m == 2 else 0.0
+            if (c[i] - o[i]) * way_before < 0 and fill_min <= took <= fill_max and earlier < fill_min:
+                extra.append({"i": i, "dir": way_before, "why": "fill"})
+
+        leg = _leg(o, c, a, i, way_before, max(2, int(swing_run)), max(1, int(swing_pull)), fill_body)
+        if leg and (c[i] - o[i]) * way_before < 0 and body[i] >= swing_body * rng[i]:
+            s0, e, m = leg
+            whole = (c[e] - o[s0]) * way_before
+            took = (c[e] - c[i]) * way_before / whole
+            earlier = (c[e] - c[i - 1]) * way_before / whole if m > 1 else 0.0
+            if fill_min <= took <= fill_max and earlier < fill_min:
+                extra.append({"i": i, "dir": way_before, "why": "swing"})
+
         for z in live:                                         # 1) what this candle does to the zones already on the chart
             if z["born"] >= i:
                 continue
             dem = z["kind"] == "demand"
+            own = 1 if dem else -1
+            if (z["born"] <= i - 2 and i - z["base"] <= max_age and way_before != own and _weak_bounce(o, h, l, c, i - 1, z, weak_wick)
+                    and (c[i] - o[i]) * own < 0 and body[i] >= break_body * rng[i] and body[i] >= break_atr * a[i - 1] and rng[i] <= break_max_atr * a[i - 1]):
+                extra.append({"i": i, "dir": -own, "why": "bounce", "lo": z["lo"], "hi": z["hi"]})
             beyond = c[i] < z["lo"] - brk_atr * a[i] if dem else c[i] > z["hi"] + brk_atr * a[i]
             if i - z["base"] > max_age:
                 finish(z, i, "expired")
@@ -159,7 +269,9 @@ def analyse(df: pd.DataFrame, swing: int = 3, max_age: int = 200, brk_atr: float
                         z["got"] = (l[i], h[i]) if z["got"] is None else (min(z["got"][0], l[i]), max(z["got"][1], h[i]))        # ground taken back so far
                         covered = min(z["got"][1], h[r]) - max(z["got"][0], l[r]) >= cover * rng[r]      # most of the other side's candle, in one go or in several
                         if strong or covered or rejected:                                     # none of them: no strength yet, keep waiting
-                            z["confirms"].append(i)
+                            if _allowed(z, way_before):
+                                z["confirms"].append(i)
+                            z["visits"] += 1
                             z["ref"] = None
         live = [z for z in live if z["end"] is None]
 
@@ -204,7 +316,7 @@ def analyse(df: pd.DataFrame, swing: int = 3, max_age: int = 200, brk_atr: float
                 if before is not None and (l[origin] > before["price"] if side == "demand" else h[origin] < before["price"]):
                     add(side, origin, i, "single", level["price"])
     swings.sort(key=lambda s: s["i"])
-    return {"zones": zones, "swings": swings, "breaks": breaks, "atr": a}
+    return {"zones": zones, "swings": swings, "breaks": breaks, "atr": a, "extra": extra, "trend": ways}
 
 
 def watch(df: pd.DataFrame, within: float = 1.0, **params) -> list[dict]:
@@ -221,12 +333,32 @@ def watch(df: pd.DataFrame, within: float = 1.0, **params) -> list[dict]:
     an = analyse(df, **params)
     i = len(df)                                                       # the running candle
     close, atr = float(df["close"].iloc[-1]), float(an["atr"][-1])
+    o, h, l, c = (df[k].to_numpy(float) for k in ("open", "high", "low", "close"))
+    way = int(an["trend"][-1])
+    candle = lambda j: [int(df["t"].iloc[j])] + [float(x[j]) for x in (o, h, l, c)]          # noqa: E731
     out = []
+    for e, m in _fills(o, h, l, c, an["atr"], i, way, max(1, int(cfg["fill_run"])), cfg["fill_body"]):
+        if m == 2 and (c[e] - c[i - 1]) * way / abs(c[e] - o[e]) >= cfg["fill_min"]:
+            continue                                                  # the first pullback candle had already done it
+        out.append({"kind": "fill", "what": "candle", "dir": "CALL" if way > 0 else "PUT", "lo": None, "hi": None, "level": float(c[e] - way * cfg["fill_min"] * abs(c[e] - o[e])),
+                    "ref": candle(e), "left": 2 - m, "cover_min": cfg["fill_min"], "cover_max": cfg["fill_max"], "min_body": 0.0})
+    leg = _leg(o, c, an["atr"], i, way, max(2, int(cfg["swing_run"])), max(1, int(cfg["swing_pull"])), cfg["fill_body"])
+    if leg:
+        s0, e, m = leg
+        whole = (c[e] - o[s0]) * way
+        if not (m > 1 and (c[e] - c[i - 1]) * way / whole >= cfg["fill_min"]):          # not already done by an earlier candle
+            out.append({"kind": "fill", "what": "swing", "dir": "CALL" if way > 0 else "PUT", "lo": None, "hi": None, "level": float(c[e] - way * cfg["fill_min"] * whole),
+                        "ref": [int(df["t"].iloc[s0]), float(o[s0]), float(h[s0:e + 1].max()), float(l[s0:e + 1].min()), float(c[e])],           # the run as one candle
+                        "left": int(cfg["swing_pull"]) - m, "cover_min": cfg["fill_min"], "cover_max": cfg["fill_max"], "min_body": cfg["swing_body"]})
     for z in an["zones"]:
-        if z["end"] is not None or not z["left"] or i - z["base"] > cfg["max_age"]:
+        own = 1 if z["kind"] == "demand" else -1
+        if (z["end"] is None and i >= 1 and z["born"] <= i - 2 and i - z["base"] <= cfg["max_age"] and way != own and _weak_bounce(o, h, l, c, i - 1, z, cfg["weak_wick"])):
+            out.append({"kind": "break", "dir": "PUT" if own > 0 else "CALL", "lo": z["lo"], "hi": z["hi"], "level": None, "ref": candle(i - 1), "left": 0,
+                        "min_body": cfg["break_body"], "size": float(cfg["break_atr"] * atr), "max_range": float(cfg["break_max_atr"] * atr)})
+        if z["end"] is not None or not z["left"] or i - z["base"] > cfg["max_age"] or not _allowed(z, way):
             continue
         dem = z["kind"] == "demand"
-        item = {"dir": "CALL" if dem else "PUT", "lo": z["lo"], "hi": z["hi"], "level": None, "ref": None, "left": 0, "min_body": cfg["min_body"], "max_wick": cfg["max_wick"], "cover": cfg["cover"], "got": None,
+        item = {"kind": "zone", "dir": "CALL" if dem else "PUT", "lo": z["lo"], "hi": z["hi"], "level": None, "ref": None, "left": 0, "min_body": cfg["min_body"], "max_wick": cfg["max_wick"], "cover": cfg["cover"], "got": None,
                 "first": False, "reject_body": cfg["reject_body"], "size": float(cfg["reject_atr"] * atr)}
         r = z["ref"]
         if r is not None and i - r <= cfg["confirm_within"]:
@@ -237,7 +369,9 @@ def watch(df: pd.DataFrame, within: float = 1.0, **params) -> list[dict]:
             if not lo <= close <= hi:
                 continue
         out.append(item)
-    out.sort(key=lambda w: (w["level"] is None, abs(close - (w["level"] if w["level"] is not None else (w["hi"] if w["dir"] == "CALL" else w["lo"])))))
+    idle = lambda w: w["kind"] == "zone" and w["level"] is None                 # nothing the running candle can do there yet   # noqa: E731
+    at = lambda w: w["level"] if w["level"] is not None else close if w["kind"] != "zone" else w["hi"] if w["dir"] == "CALL" else w["lo"]          # noqa: E731
+    out.sort(key=lambda w: (idle(w), abs(close - at(w))))
     return out
 
 
@@ -255,6 +389,12 @@ def compute(df: pd.DataFrame, **params) -> SimpleNamespace:
         for i in z["confirms"]:
             out[side][i] = 1
             out[p + "_lo"][i], out[p + "_hi"][i] = z["lo"], z["hi"]
+    for x in an["extra"]:
+        side = "call" if x["dir"] > 0 else "put"
+        out[side][x["i"]] = 1
+        if "lo" in x:                                                # a failed bounce: the zone that gave way (demand for a PUT, supply for a CALL)
+            p = "dz" if x["dir"] < 0 else "sz"
+            out[p + "_lo"][x["i"]], out[p + "_hi"][x["i"]] = x["lo"], x["hi"]
     both = (out["call"] == 1) & (out["put"] == 1)             # strength both ways on one candle is indecision
     out["call"][both] = out["put"][both] = 0
     return SimpleNamespace(**{f: pd.Series(v, df.index) for f, v in out.items()})

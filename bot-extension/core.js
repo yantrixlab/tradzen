@@ -409,11 +409,34 @@
   }
 
   // ------------------------------------------------------------------ the candle that is running: how much of the rule it meets
+  /** The two set-ups that are not "a zone answered": kind 'break' (a weak bounce failed: a firm, not huge candle through the zone) and 'fill' (the last candle, or the whole last
+   *  swing, taken back by candles of the OTHER colour than the trade). */
+  function otherSetup(w, { o, h, l, c }) {
+    const call = w.dir === 'CALL', rng = h - l, body = Math.abs(c - o), eps = 1e-9;
+    if (w.kind === 'break') {
+      const colour = call ? c > o : c < o, big = rng > 0 && body >= w.min_body * rng - eps && body >= w.size - eps, calm = rng <= w.max_range + eps, ready = colour && big && calm;
+      const score = ready ? 100 : colour ? Math.min(95, Math.round(30 + 35 * Math.min(1, rng > 0 ? body / rng / w.min_body : 0) + 30 * Math.min(1, w.size > 0 ? body / w.size : 1) - (calm ? 0 : 30))) : 10;
+      return { stage: ready ? 'ready' : colour ? 'building' : 'waiting', dir: w.dir, score, item: w, big, calm,
+        checks: [{ k: 'zone', label: `Weak bounce at ${call ? 'supply' : 'demand'}`, ok: true }, { k: 'colour', label: call ? 'Green candle' : 'Red candle', ok: colour },
+          { k: 'body', label: 'Strong body', ok: colour && big }, { k: 'calm', label: 'Not exhaustion', ok: colour && calm }] };
+    }
+    const from = w.ref[4], size = Math.abs(from - w.ref[1]), took = size > 0 ? (from - c) * (call ? 1 : -1) / size : 0;
+    const colour = call ? c < o : c > o, far = took > w.cover_max + eps, filled = took >= w.cover_min - eps && !far, firm = rng > 0 ? body >= w.min_body * rng - eps : !w.min_body;
+    const ready = colour && filled && firm;
+    const score = ready ? 100 : far ? 5 : colour ? Math.min(95, Math.round(15 + 80 * Math.min(1, Math.max(0, took) / w.cover_min) - (filled && !firm ? 20 : 0))) : 10;
+    const what = w.what === 'swing' ? 'the last swing' : 'the last candle';
+    return { stage: ready ? 'ready' : colour ? 'building' : 'waiting', dir: w.dir, score, item: w, covers: Math.max(0, took), far, filled, firm,
+      checks: [{ k: 'zone', label: `${call ? 'Up' : 'Down'}-trend`, ok: true }, { k: 'colour', label: call ? 'Red candle' : 'Green candle', ok: colour },
+        { k: 'cover', label: `Fills ${what}: ${Math.floor(Math.max(0, took) * 100)}% of ${Math.round(w.cover_min * 100)}%`, ok: colour && filled },
+        ...(w.min_body ? [{ k: 'body', label: 'Strong body', ok: colour && firm }] : [])] };
+  }
+
   /** watch: the server's list for this candle (shiftzones.watch); candle: { o, h, l, c } as it stands. The score says how much of the RULE is met, not how likely a win is.
    *  stage: 'ready' (closing like this gives the signal), 'building' (right colour), 'waiting', 'zone' (at a zone, nothing to beat yet), 'both' (ready both ways: none), 'none'. */
   function setupState(watch, candle) {
     const list = Array.isArray(watch) ? watch : [], out = [];
     for (const w of candle ? list : []) {
+      if (w.kind === 'break' || w.kind === 'fill') { out.push(otherSetup(w, candle)); continue; }
       if (w.level === null || w.level === undefined) continue;
       const call = w.dir === 'CALL', { o, h, l, c } = candle, rng = h - l, body = Math.abs(c - o), back = call ? h - Math.max(o, c) : Math.min(o, c) - l;
       const colour = call ? c > o : c < o, beyond = call ? c > w.level : c < w.level;
@@ -448,7 +471,7 @@
       const ready = new Set(out.filter((x) => x.stage === 'ready').map((x) => x.dir));
       return ready.size > 1 ? { ...out[0], stage: 'both' } : out[0];
     }
-    const z = list.find((w) => w.level === null || w.level === undefined);
+    const z = list.find((w) => (!w.kind || w.kind === 'zone') && (w.level === null || w.level === undefined));
     return z ? { stage: 'zone', dir: z.dir, score: null, item: z, checks: [] } : { stage: 'none', dir: null, score: null, item: null, checks: [] };
   }
 
