@@ -191,6 +191,22 @@
       }
     }
 
+    // ---------------------------------------------------------------- Quotex's "Do you confirm this trade?" box
+    /** The box Quotex puts up, on some accounts, after Buy / Sell: what it says the trade is, and its two buttons. null when there is none on screen. */
+    function tradeConfirm() {
+      const find = (re) => leaves((t) => re.test(t), 3).find(visible) || null;
+      const yes = find(/^yes,?\s*proceed$/i), no = find(/^no,?\s*go back$/i);
+      if (!yes || !no) return null;
+      for (let e = yes.parentElement; e && e !== doc.body; e = e.parentElement) {
+        const t = txt(e);
+        if (!/asset:/i.test(t) || !/investment:/i.test(t)) continue;
+        const m = (re) => { const x = re.exec(t); return x ? x[1].trim() : null; }, type = m(/type:\s*(buy|sell|up|down|call|put)/i), time = m(/time:\s*(\d{1,2}:\d{2}(?::\d{2})?)/i);
+        return { asset: m(/asset:\s*(.+?)\s*type:/i), side: type ? (SIDE_WORDS.CALL.includes(type.toLowerCase()) ? 'CALL' : 'PUT') : null, amount: numberOf(m(/investment:\s*[^\d]{0,4}(\d[\d.,\s]*)/i)),
+                 seconds: time ? secondsOf(time) : null, yes: yes.closest('button,[role="button"]') || yes, no: no.closest('button,[role="button"]') || no };
+      }
+      return null;
+    }
+
     // ---------------------------------------------------------------- choosing the pair
     /** The currency pairs open as tabs above the chart, left to right: [{ name, payout }]. */
     function tabs() {
@@ -280,7 +296,7 @@
       return to === path ? null : l.origin + to + l.search;
     }
 
-    return { chartSeconds, chartLabels, account, balance, pair, payout, inputs, stakeNow, timeNow, setStake, stakeCeiling, setSeconds, button, press, selectPair, tabs, snapshot, selfTest, otherAccountUrl, sameName };
+    return { chartSeconds, chartLabels, account, balance, pair, payout, inputs, stakeNow, timeNow, setStake, stakeCeiling, setSeconds, button, press, tradeConfirm, selectPair, tabs, snapshot, selfTest, otherAccountUrl, sameName };
   }
 
   const api = { create, norm };

@@ -291,7 +291,9 @@
     if (acct().recovery !== 'off') { Object.assign(entry, { step: plan.d.step, owed: plan.d.owed, base: plan.d.base, noLimit: C.noLimit(acct()) }); S.ladderEv = { sig: ev.id, ev }; }
     S.ledger.push(entry); saveLedger();
     S.pending = { entry, at: Date.now() };
+    closeOldConfirm();
     page.press(btn);
+    answerConfirm(entry, plan.sec).catch(() => {});
     placedToast(side, plan.stake, plan.sec, S.cfg.account);
     const after = ev.target_t && !ev.early ? Math.max(0, nowS() - ev.target_t) : null;          // how long after the trade candle opened: the figure to watch for late entries
     logDecision(ev, plan.d, { note: `pressed ${side === 'CALL' ? 'Buy' : 'Sell'} at ${plan.stake}${after === null || after > 120 ? '' : `, ${after.toFixed(1)} s after the candle opened`}${how ? ', ' + how : ''}` });
@@ -303,6 +305,27 @@
         kill(`The broker did not confirm the ${side} on ${ev.name} within 8 s. Check Quotex's Trades list before resuming.`);
       }
     }, 8000);
+  }
+
+  /** A confirmation box left on the page belongs to an earlier press: it is turned down before the next one, never answered Yes. */
+  function closeOldConfirm() { const old = page.tradeConfirm(); if (old) page.press(old.no); }
+  /** Quotex can ask "Do you confirm this trade?" after Buy / Sell (on by default on some accounts), and the trade waits for Yes. Yes is pressed only for the trade the bot has
+   *  just pressed for: the same pair, side, stake and time. Anything else is turned down and the bot says what differed. */
+  async function answerConfirm(entry, sec) {
+    const until = Date.now() + 3000;
+    while (Date.now() < until && S.pending && S.pending.entry === entry && !entry.confirmed) {
+      await sleep(30);                                   // (first: whoever pressed has to finish saying so)
+      const box = page.tradeConfirm();
+      if (box) {
+        const differs = !page.sameName(box.asset, entry.name) ? `pair ${box.asset}` : box.side !== entry.side ? 'side' : !(Math.abs(box.amount - entry.stake) < 0.005) ? `stake ${box.amount}`
+          : box.seconds !== sec ? `time ${box.seconds} s` : null;
+        if (!differs) { page.press(box.yes); return; }
+        page.press(box.no);
+        S.pending = null; S.ledger.splice(S.ledger.indexOf(entry), 1); saveLedger();
+        setStatus('bad', `Not placed: Quotex asked to confirm a different trade (${differs}), so the bot pressed "No, go back".`); render(true);
+        return;
+      }
+    }
   }
 
   function fail(ev, p) {
@@ -337,7 +360,9 @@
       const entry = { id: 'p-test-' + Math.round(nowS()), ts: nowS(), account: 'demo', symbol, name: s.pair, side, stake, payout: n.payout || null, status: 'open', net: null, sig: 'test-' + Math.round(nowS()), strategy: 'Manual button test',
                       why: 'You pressed "Test the buttons".', expireAt: nowS() + (tm.sec || sec), confirmed: false, test: true };
       S.ledger.push(entry); saveLedger(); S.pending = { entry, at: Date.now() };
+      closeOldConfirm();
       page.press(btn);
+      answerConfirm(entry, tm.sec || sec).catch(() => {});
       placedToast(side, stake, tm.sec || sec, 'demo');
       setStatus('work', `Test tap: pressed ${label} on ${s.pair}. Waiting for Quotex to confirm…`);
       setTimeout(() => {

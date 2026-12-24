@@ -646,6 +646,27 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     let n = 0; r.state.judge = () => { n++; return { ok: true }; }; await r.bot.earlyEntry(); assert.strictEqual(n, 0);
   }
 
+  // ---- 18. Quotex asks "Do you confirm this trade?": Yes for the bot's own trade, No for one that differs
+  for (const wrong of [false, true]) {
+    const p = await rig({ stake: 100 });
+    const answers = [];
+    const ask = (side) => {
+      const box = p.d.createElement('div'); box.id = 'ask'; box.setAttribute('data-r', '500,150,300,400');
+      const stake = wrong ? 500 : parseFloat(p.d.getElementById('stake').value), time = p.d.getElementById('time').value;
+      box.innerHTML = `<h3>Trade</h3><div><span>Asset:</span><span>${p.d.getElementById('pname').textContent}</span></div><div><span>Type:</span><span>${side}</span></div><div><span>Investment:</span><span>${stake.toFixed(2)} ₹</span></div>`
+        + `<div><span>Your payout:</span><span>189.00 ₹</span></div><div><span>Open Price:</span><span>0.49306</span></div><div><span>Time:</span><span>${time}</span></div><p>Do you confirm this trade?</p><button class="y"><i></i><span>Yes, proceed</span></button><button class="n"><span>No, go back</span></button>`;
+      p.d.body.appendChild(box);
+      box.querySelector('.y').addEventListener('click', () => { answers.push('yes'); box.remove(); });
+      box.querySelector('.n').addEventListener('click', () => { answers.push('no'); box.remove(); });
+    };
+    p.d.getElementById('buy').addEventListener('click', () => ask('Buy'));
+    await p.bot.handleSignal(signal({ id: 1801 }));
+    for (let i = 0; i < 40 && !answers.length; i++) await sleep(10);
+    assert.deepStrictEqual(answers, [wrong ? 'no' : 'yes'], p.bot.S.status.text);
+    if (wrong) { assert.strictEqual(p.bot.S.ledger.length, 0); assert(/different trade \(stake 500\)/.test(p.bot.S.status.text), p.bot.S.status.text); await sleep(150); assert.strictEqual(p.bot.S.killed, null); }
+    else { await p.confirm(1); assert.strictEqual(p.bot.S.ledger.length, 1); }
+  }
+
   console.log('flow tests passed');
   process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });
