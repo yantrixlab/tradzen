@@ -35,7 +35,7 @@
       maxTrades: 10, maxLosses: 2, dailyLoss: 5, targetKind: 'amount', dailyTarget: 0, dailyTargetPct: 0, cooldown: 60, maxLate: 6, followGuard: true, followChart: true, expiry: 'candle', expirySec: 60,
     },
   };
-  const DEFAULT_GLOBAL = { enabled: false, account: 'demo', selectors: {}, armMinutes: 120, voice: 'trades', voiceLength: 'short', voiceName: '' };
+  const DEFAULT_GLOBAL = { enabled: false, account: 'demo', selectors: {}, armMinutes: 120, voice: 'trades', voiceLength: 'short', voiceName: '', voiceLang: 'en', voiceNameHi: '' };
 
   const num = (v, d, lo, hi) => { const n = typeof v === 'string' ? parseFloat(v) : v; return typeof n === 'number' && Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
   const oneOf = (v, list, d) => (list.includes(v) ? v : d);
@@ -81,7 +81,7 @@
     const r = raw && typeof raw === 'object' ? raw : {};
     return {
       enabled: bool(r.enabled, false), account: oneOf(r.account, ['demo', 'live'], 'demo'), armMinutes: Math.round(num(r.armMinutes, DEFAULT_GLOBAL.armMinutes, 5, 480)), voice: oneOf(r.voice, ['off', 'trades', 'all'], DEFAULT_GLOBAL.voice),
-      voiceLength: oneOf(r.voiceLength, ['short', 'full'], DEFAULT_GLOBAL.voiceLength), voiceName: text(r.voiceName, ''),
+      voiceLength: oneOf(r.voiceLength, ['short', 'full'], DEFAULT_GLOBAL.voiceLength), voiceName: text(r.voiceName, ''), voiceLang: oneOf(r.voiceLang, ['en', 'hi'], DEFAULT_GLOBAL.voiceLang), voiceNameHi: text(r.voiceNameHi, ''),
       selectors: r.selectors && typeof r.selectors === 'object' ? Object.fromEntries(Object.entries(r.selectors).filter(([k, v]) => typeof k === 'string' && typeof v === 'string').slice(0, 12).map(([k, v]) => [k, v.slice(0, 200)])) : {},
       demo: normalizeAccount(r.demo, 'demo'), live: normalizeAccount(r.live, 'live'),
     };
@@ -141,18 +141,48 @@
     return '';
   }
 
+  // the same messages in Hindi. Amounts stay as digits (the voice reads them in Hindi), pair names as traders say them.
+  const HINDI_SKIP = { late: 'देर हो गई', early: 'अभी जल्दी है', expired: 'कैंडल खत्म हो गई', payout: 'पेआउट कम है', busy: 'पिछला ट्रेड चालू है', 'max-trades': 'आज के ट्रेड पूरे', 'max-losses': 'लगातार नुकसान की सीमा', 'daily-loss': 'आज की नुकसान सीमा', 'daily-target': 'आज का लक्ष्य पूरा', guard: 'ट्रेडिंग गार्ड ने रोका', timeframe: 'चार्ट का टाइमफ्रेम अलग है', tier: 'कमज़ोर संकेत', 'stake-balance': 'बैलेंस कम है', 'no-balance': 'बैलेंस पता नहीं' };
+  const hindiTime = (sec) => (sec >= 60 && sec % 60 === 0 ? (sec / 60) + ' मिनट' : sec + ' सेकंड');
+  const hindiGain = (x) => `${said(x)} ${x < 0 ? 'का नुकसान' : 'का मुनाफा'}`;
+  function hindiSpeech(kind, o, length) {
+    const pair = spokenPair(o.name), side = o.side === 'PUT' ? 'पुट, नीचे' : 'कॉल, ऊपर', step = o.step ? ` रिकवरी स्टेप ${o.step}।` : '';
+    if (kind === 'trade') {
+      const money_ = `रकम ${said(o.stake)}, ${hindiTime(o.sec)}।`;
+      if (length === 'short') return `${side}।${pair ? ' ' + pair + '।' : ''} ${money_}${step}`;
+      const ex = o.explain || {}, rec = ex.record || {}, pro = (ex.because || []).length, con = (ex.against || []).length, up = o.side !== 'PUT';
+      return [`${side} का ट्रेड ले रहे हैं${pair ? ', ' + pair + ' पर' : ''}।`, `${up ? 'तेज़ी' : 'मंदी'} का संकेत है, यानी भाव शुरुआत से ${up ? 'ऊपर' : 'नीचे'} बंद होने की उम्मीद है।`,
+        o.strategy ? `स्ट्रैटेजी है ${o.strategy}।` : '', pro || con ? `${pro} कारण पक्ष में हैं और ${con} खिलाफ।` : '',
+        rec.n && typeof rec.acc === 'number' ? `पिछले ${rec.n} ट्रेड में ${Math.round(rec.acc * 100)} प्रतिशत सही रहे।` : 'अभी इसका कोई पक्का रिकॉर्ड नहीं है।',
+        rec.n && ex.breakEven && rec.acc < ex.breakEven ? `बराबरी के लिए ${Math.ceil(ex.breakEven * 100)} प्रतिशत चाहिए, रिकॉर्ड उससे कम है।` : '',
+        'यह सिर्फ़ अनुमान है, गारंटी नहीं।', step.trim(), money_].filter(Boolean).join(' ');
+    }
+    if (kind === 'result') {
+      const today = typeof o.today === 'number' ? ` आज कुल ${hindiGain(o.today)}।` : '';
+      return (o.status === 'win' ? `जीत, ${said(o.net)} का मुनाफा।` : o.status === 'loss' ? `हार, ${said(o.net)} का नुकसान।` : 'ट्रेड बराबर रहा।') + today;
+    }
+    if (kind === 'skip') return `${pair} छोड़ दिया${HINDI_SKIP[o.code] ? ', ' + HINDI_SKIP[o.code] : ''}।`;
+    if (kind === 'stop') {
+      const why = String(o.why || '');
+      return 'बॉट रुक गया। ' + (/kill switch/i.test(why) ? 'आपने किल स्विच दबाया।' : /did not confirm/i.test(why) ? 'ब्रोकर ने ट्रेड कन्फर्म नहीं किया। कोटेक्स की ट्रेड लिस्ट देखें।' : /failed attempts/i.test(why) ? 'तीन बार ट्रेड नहीं लग पाया।' : 'कारण पैनल में देखें।');
+    }
+    return '';
+  }
+
   /** Which of the browser's voices to use: the one picked, else the most human-sounding English one it has (a "Natural" voice, then a Google one). voices: speechSynthesis.getVoices(). */
-  function rankVoices(voices) {
+  function rankVoices(voices, lang) {
     const score = (v) => (/natural|neural/i.test(v.name) ? 40 : /online/i.test(v.name) ? 30 : /^google/i.test(v.name) ? 20 : /zira|david|mark/i.test(v.name) ? 0 : 10)
       + (/female|aria|jenny|neerja|sonia/i.test(v.name) ? 3 : 0) + (/en[-_](IN|GB)/i.test(v.lang) ? 2 : /en[-_]US/i.test(v.lang) ? 1 : 0);
-    return (voices || []).filter((v) => /^en([-_]|$)/i.test(v.lang || '')).map((v, i) => ({ v, i, s: score(v) })).sort((a, b) => b.s - a.s || a.i - b.i).map((x) => x.v);
+    const mine = lang === 'hi' ? /^hi([-_]|$)/i : /^en([-_]|$)/i;
+    return (voices || []).filter((v) => mine.test(v.lang || '')).map((v, i) => ({ v, i, s: score(v) })).sort((a, b) => b.s - a.s || a.i - b.i).map((x) => x.v);
   }
   /** The voices of Kokoro (open source, runs on this computer) offered in Settings; voiceName "kokoro:<id>" picks one. */
   const KOKORO_VOICES = [['af_heart', 'Heart (woman, US)'], ['am_michael', 'Michael (man, US)'], ['bf_emma', 'Emma (woman, UK)'], ['bm_george', 'George (man, UK)']];
   const kokoroVoice = (name) => { const m = /^kokoro:(\w+)$/.exec(name || ''); return m && KOKORO_VOICES.some((v) => v[0] === m[1]) ? m[1] : null; };
-  const pickVoice = (voices, wanted) => (voices || []).find((v) => wanted && v.name === wanted) || rankVoices(voices)[0] || null;
+  const pickVoice = (voices, wanted, lang) => { const list = rankVoices(voices, lang); return list.find((v) => wanted && v.name === wanted) || list[0] || null; };
 
-  function speech(kind, o, length) {
+  function speech(kind, o, length, lang) {
+    if (lang === 'hi') return hindiSpeech(kind, o, length);
     if (length === 'short') return shortSpeech(kind, o);
     const clean = (t) => String(t == null ? '' : t).replace(/[▲▼]/g, '').replace(/\(OTC\)/g, 'OTC').replace(/\s+/g, ' ').trim();
     const cap = (t, n) => { t = clean(t); if (t.length <= n) return t; const cut = t.slice(0, n), at = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('; ')); return (at > n / 2 ? cut.slice(0, at) : cut.replace(/\s+\S*$/, '')) + '.'; };

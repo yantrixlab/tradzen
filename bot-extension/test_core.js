@@ -235,6 +235,20 @@ assert.deepStrictEqual(C.parseOrders('balance/update', { liveBalance: 5 }), []);
   assert.strictEqual(C.pickVoice([V], 'kokoro:af_heart'), V, 'the browser voice that stands in while Kokoro is not ready');
 }
 
+// ---- the voice in Hindi
+{
+  assert.strictEqual(C.normalizeConfig(null).voiceLang, 'en'); assert.strictEqual(C.normalizeConfig({ voiceLang: 'hi' }).voiceLang, 'hi'); assert.strictEqual(C.normalizeConfig({ voiceLang: 'xx' }).voiceLang, 'en');
+  assert.strictEqual(C.speech('trade', { side: 'PUT', name: 'EUR/USD (OTC)', stake: 50, sec: 60, step: 2 }, 'short', 'hi'), 'पुट, नीचे। EUR USD। रकम 50, 1 मिनट। रिकवरी स्टेप 2।');
+  assert.strictEqual(C.speech('result', { status: 'win', net: 41, today: -9 }, 'short', 'hi'), 'जीत, 41 का मुनाफा। आज कुल 9 का नुकसान।');
+  assert.strictEqual(C.speech('skip', { name: 'USD/NGN (OTC)', code: 'payout' }, 'short', 'hi'), 'USD NGN छोड़ दिया, पेआउट कम है।');
+  assert(/किल स्विच/.test(C.speech('stop', { why: 'You pressed the kill switch.' }, 'short', 'hi')));
+  const d = run(), full = C.speech('trade', { side: d.side, name: 'EUR/USD', strategy: 'Zones', explain: d.explain, stake: 1, sec: 60 }, 'full', 'hi');
+  assert(/कॉल, ऊपर का ट्रेड/.test(full) && /तेज़ी का संकेत/.test(full) && /Zones/.test(full) && /गारंटी नहीं/.test(full) && /रकम 1, 1 मिनट।$/.test(full), full);
+  const V = (name, lang) => ({ name, lang, localService: false }), all = [V('Google US English', 'en-US'), V('Google हिन्दी', 'hi-IN')];
+  assert.strictEqual(C.pickVoice(all, '', 'hi'), all[1]); assert.strictEqual(C.pickVoice(all, 'Google US English', 'hi'), all[1], 'an English voice never reads Hindi');
+  assert.strictEqual(C.pickVoice(all, ''), all[0]); assert.strictEqual(C.pickVoice([all[0]], '', 'hi'), null);
+}
+
 // ---- what the voice says
 {
   assert.strictEqual(C.normalizeConfig(null).voice, 'trades', 'on by default'); assert.strictEqual(C.normalizeConfig({ voice: 'off' }).voice, 'off'); assert.strictEqual(C.normalizeConfig({ voice: 'loud' }).voice, 'trades');

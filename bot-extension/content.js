@@ -263,7 +263,9 @@
    *  in Settings, else the most human-sounding one). A browser voice marked "online" is made by Google or Microsoft, so the spoken words go to them. While Kokoro is not ready
    *  the browser's voice stands in. Chrome only lets a browser voice speak on a page you have clicked at least once since it loaded. */
   const voice = {
-    kokoro() { return C.kokoroVoice(S.cfg.voiceName); },
+    /** The language spoken. Hindi needs a Hindi voice in the browser: without one (once the list is known) English is spoken, as an English voice cannot read Hindi. */
+    lang() { if (S.cfg.voiceLang !== 'hi') return 'en'; const all = this.list(); return !all.length || C.rankVoices(all, 'hi').length ? 'hi' : 'en'; },
+    kokoro() { return this.lang() === 'en' ? C.kokoroVoice(S.cfg.voiceName) : null; },                 // Kokoro, as built here, pronounces English only
     /** Ask the Kokoro voice: 'say' | 'load' | 'status'. Its answer (ready, or how far the download is) is kept for the line in Settings. */
     async ask(cmd, text) {
       const v = this.kokoro(); if (!v) return null;
@@ -287,11 +289,11 @@
       try {
         const ss = window.speechSynthesis;
         if (ss.pending || ss.speaking) { if (ss.pending) ss.cancel(); }          // never a growing queue of old news
-        const v = C.pickVoice(this.list(), S.cfg.voiceName);
+        const lang = this.lang(), v = C.pickVoice(this.list(), lang === 'hi' ? S.cfg.voiceNameHi : S.cfg.voiceName, lang);
         // an online voice goes silent part way through a long text, so it gets the sentences one at a time
-        const parts = v && v.localService === false && text.length > 180 ? text.match(/[^.!?]+(?:[.!?]+(?!\s)[^.!?]+)*[.!?]*\s*/g) || [text] : [text];
+        const parts = v && v.localService === false && text.length > 180 ? text.match(/[^.!?।]+(?:[.!?।]+(?!\s)[^.!?।]+)*[.!?।]*\s*/g) || [text] : [text];
         const speak = (words, chosen) => {
-          const u = new window.SpeechSynthesisUtterance(words); u.lang = chosen ? chosen.lang : 'en-US'; u.rate = 1; u.volume = 1;
+          const u = new window.SpeechSynthesisUtterance(words); u.lang = chosen ? chosen.lang : lang === 'hi' ? 'hi-IN' : 'en-US'; u.rate = 1; u.volume = 1;
           if (chosen) { u.voice = chosen; u.onerror = (e) => { if (!e || !['interrupted', 'canceled', 'not-allowed'].includes(e.error)) speak(words, null); }; }      // no connection: the computer's own voice says it
           ss.speak(u);
         };
@@ -299,11 +301,15 @@
         return true;
       } catch (_) { return false; }
     },
-    sayKind(kind, o) { if (kind === 'skip' && S.cfg.voice !== 'all') return; this.say(C.speech(kind, o, S.cfg.voiceLength)); },
+    sayKind(kind, o) { if (kind === 'skip' && S.cfg.voice !== 'all') return; this.say(C.speech(kind, o, S.cfg.voiceLength, this.lang())); },
   };
   /** The line under the voice list, written into its own box so the panel is not rebuilt under your mouse while the model downloads. */
   function voiceLine() {
     const t = S.tts;
+    if (S.cfg.voiceLang === 'hi') {
+      return voice.lang() === 'hi' ? 'Hindi is spoken by your browser\'s Hindi voice (Kokoro here speaks English only). A voice marked "online" sends the words to its maker. The panel\'s text stays in English.'
+        : '<b>No Hindi voice was found in this browser</b>, so English is spoken. Use Google Chrome, or add Hindi speech in Windows (Settings, Time and language, Speech).';
+    }
     if (!voice.kokoro()) return 'A voice marked "online" sounds more human, and the words it speaks are sent to its maker (Google or Microsoft). Click anywhere on the Quotex page once after loading it, or Chrome stays silent.';
     const state = !t || t.voice !== voice.kokoro() ? 'starting…' : t.state === 'ready' ? 'ready' + (t.ms ? ` (last sentence made in ${(t.ms / 1000).toFixed(1)} s)` : '') : t.state === 'error' ? `not working: ${t.err}. Your browser's voice is used` : `getting ready${typeof t.percent === 'number' && t.percent < 100 ? ', downloading ' + t.percent + '%' : ''}. Your browser's voice is used until then`;
     return `Kokoro: <b>${esc(state)}</b>. It speaks on this computer, so the words are not sent anywhere. The first time it downloads 92 MB from Hugging Face.`;
@@ -352,7 +358,7 @@
     placedToast(side, plan.stake, plan.sec, S.cfg.account);
     const after = ev.target_t && !ev.early ? Math.max(0, nowS() - ev.target_t) : null;          // how long after the trade candle opened: the figure to watch for late entries
     logDecision(ev, plan.d, { note: `pressed ${side === 'CALL' ? 'Buy' : 'Sell'} at ${plan.stake}${after === null || after > 120 ? '' : `, ${after.toFixed(1)} s after the candle opened`}${how ? ', ' + how : ''}${plan.clock ? `, ends at ${plan.clock}` : ''}` });
-    voice.sayKind('trade', { side, name: ev.name || ev.symbol, explain: plan.d.explain, stake: plan.stake, sec: plan.sec, step: plan.d.step });
+    voice.sayKind('trade', { side, name: ev.name || ev.symbol, strategy: ev.strategy, explain: plan.d.explain, stake: plan.stake, sec: plan.sec, step: plan.d.step });
     setStatus('work', `${side} ${ev.name} placed: waiting for the broker to confirm…`);
     setTimeout(() => {
       if (S.pending && S.pending.entry === entry && !entry.confirmed) {
@@ -1035,9 +1041,10 @@
     return (target === null ? 'worked out once the balance is read' : `= ${C.money(target)} on today's starting balance of ${C.money(C.dayStart(t, balance))}`) + (a.testing ? '; ' + off : '');
   }
   function voiceSelect() {
-    const list = C.rankVoices(voice.list()), wanted = S.cfg.voiceName, auto = list[0];
+    const hi = S.cfg.voiceLang === 'hi', list = C.rankVoices(voice.list(), hi ? 'hi' : 'en'), wanted = hi ? S.cfg.voiceNameHi : S.cfg.voiceName, auto = list[0];
     const label = (v) => esc(v.name.replace(/^Microsoft /, '').replace(/ - English.*$/, '')) + (v.localService === false ? ' · online' : '');
     const opt = (value, text) => `<option value="${esc(value)}" ${value === wanted ? 'selected' : ''}>${text}</option>`;
+    if (hi) return `<select data-g="voiceNameHi">${opt('', 'Most natural' + (auto ? ': ' + label(auto) : ''))}${list.map((v) => opt(v.name, label(v))).join('')}</select>`;
     return `<select data-g="voiceName"><optgroup label="Kokoro: human-like, on this computer">${C.KOKORO_VOICES.map(([id, name]) => opt('kokoro:' + id, 'Kokoro ' + name)).join('')}</optgroup>`
       + `<optgroup label="Your browser's voices">${opt('', 'Most natural' + (auto ? ': ' + label(auto) : ''))}${list.map((v) => opt(v.name, label(v))).join('')}</optgroup></select>`;
   }
@@ -1088,7 +1095,7 @@
     h += det('s:chart', 'Chart and strategy list', fr(`Follow my chart's timeframe`, chk('followChart', a.followChart), `now: ${chartNow() ? tfLabel(chartNow()) : 'unknown'}`) + `<div class="mut sm">Only signals for the timeframe your own Quotex chart is on are traded (15 s, 30 s, 1, 5 and 15 minute signals exist; a 15 s or 30 s chart gets its own fast signals for the pair that is open).</div><button class="btn stop" style="margin-top:6px" data-a="strategies">Refresh the strategy list</button>`, false, 'sec');
     h += det('s:feed', 'Chart data (own feed)', `<div class="mut sm">The bot reads the prices and the candle history your Quotex tab already receives and offers them to your Tradzen server, so it works without the Tradzen Sniffer. If the Sniffer is on the same page it stays quiet. Nothing private is sent: no balance, orders or login.</div><div style="margin-top:6px"><button class="btn ${S.feed && S.feed.on === false ? '' : 'stop'}" data-a="ownfeed" data-v="${S.feed && S.feed.on === false ? 'on' : 'off'}">${S.feed && S.feed.on === false ? 'Switch the own feed on' : 'Switch the own feed off'}</button></div>`, false, 'sec');
     h += det('s:look', 'Look and motion', fr('Animations', `<select data-ui="motion"><option value="full" ${S.ui.motion === 'system' ? '' : 'selected'}>Always on</option><option value="system" ${S.ui.motion === 'system' ? 'selected' : ''}>Follow my system setting</option></select>`, 'progress, scan line, pills') + `<div class="mut sm">If Windows has "Show animations" switched off, Chrome tells pages to hold still: with "Follow my system setting" the panel then stops its decorative motion (the progress bars keep moving).</div>`, false, 'sec');
-    h += det('s:voice', 'Voice', fr('Voice explanation', `<select data-g="voice"><option value="trades" ${S.cfg.voice === 'trades' ? 'selected' : ''}>Trades, results, stops</option><option value="all" ${S.cfg.voice === 'all' ? 'selected' : ''}>Also skipped signals</option><option value="off" ${S.cfg.voice === 'off' ? 'selected' : ''}>Off</option></select>`) + fr('How much it says', `<select data-g="voiceLength"><option value="short" ${S.cfg.voiceLength === 'short' ? 'selected' : ''}>Short: key points</option><option value="full" ${S.cfg.voiceLength === 'full' ? 'selected' : ''}>Full explanation</option></select>`) + fr('Voice', voiceSelect()) + `<div class="mut sm" data-voiceline>${voiceLine()}</div><button class="btn stop" style="margin-top:6px" data-a="voice">Test the voice</button>`, false, 'sec');
+    h += det('s:voice', 'Voice', fr('Voice explanation', `<select data-g="voice"><option value="trades" ${S.cfg.voice === 'trades' ? 'selected' : ''}>Trades, results, stops</option><option value="all" ${S.cfg.voice === 'all' ? 'selected' : ''}>Also skipped signals</option><option value="off" ${S.cfg.voice === 'off' ? 'selected' : ''}>Off</option></select>`) + fr('Language', `<select data-g="voiceLang"><option value="en" ${S.cfg.voiceLang === 'en' ? 'selected' : ''}>English</option><option value="hi" ${S.cfg.voiceLang === 'hi' ? 'selected' : ''}>हिन्दी (Hindi)</option></select>`) + fr('How much it says', `<select data-g="voiceLength"><option value="short" ${S.cfg.voiceLength === 'short' ? 'selected' : ''}>Short: key points</option><option value="full" ${S.cfg.voiceLength === 'full' ? 'selected' : ''}>Full explanation</option></select>`) + fr('Voice', voiceSelect()) + `<div class="mut sm" data-voiceline>${voiceLine()}</div><button class="btn stop" style="margin-top:6px" data-a="voice">Test the voice</button>`, false, 'sec');
     h += det('s:arm', 'Live arming', fr('Stay armed (minutes)', `<input data-g="armMinutes" value="${S.cfg.armMinutes}">`), false, 'sec');
     h += det('s:check', 'Page check', `<button class="btn stop" data-a="check">Check this page now</button>${S.check ? `<div style="margin-top:6px">${S.check.map((r) => `<div class="${r.ok ? 'ok' : 'no'}">${r.ok ? '✓' : '✗'} ${esc(r.label)} <span class="mut">${esc(r.detail || '')}</span></div>`).join('')}</div>` : ''}`, false, 'sec');
     h += det('s:sel', 'Page selectors', `<div class="mut sm">Only if a control is not found: a CSS selector per control; leave empty to find it by its text.</div>${['buy', 'sell', 'stake', 'time', 'pair'].map((k) => fr(k, `<input data-s="${k}" value="${esc(S.cfg.selectors[k] || '')}">`)).join('')}`, false, 'sec');
@@ -1311,7 +1318,9 @@
     else if (a === 'take') { const aw = S.awaiting; if (!aw) return; S.awaiting = null; S.busyExec = true; setStatus('work', 'Placing…'); try { await fire(aw.ev, aw.plan, true); } finally { S.busyExec = false; render(); } }
     else if (a === 'drop') { if (S.awaiting) logDecision(S.awaiting.ev, { action: 'skip', code: 'user-skip', why: 'You skipped it.' }); S.awaiting = null; setStatus('skip', 'Skipped.'); }
     else if (a === 'voice') {
-      const sample = S.cfg.voiceLength === 'short' ? 'Call, EUR USD. Stake 50, 1 minute.' : 'Voice is on. The bot will explain every trade it takes, and its result.';
+      const short = S.cfg.voiceLength === 'short';
+      const sample = voice.lang() === 'hi' ? (short ? C.speech('trade', { side: 'CALL', name: 'EUR/USD', stake: 50, sec: 60 }, 'short', 'hi') : 'आवाज़ चालू है। बॉट हर ट्रेड और उसका नतीजा बताएगा।')
+        : short ? 'Call, EUR USD. Stake 50, 1 minute.' : 'Voice is on. The bot will explain every trade it takes, and its result.';
       if (voice.kokoro()) { const r = await voice.ask('say', sample); if (!r || !r.ok) setStatus('idle', r && r.state === 'error' ? 'Kokoro did not start: ' + r.err : 'Kokoro is still getting ready. Press "Test the voice" again in a moment.'); }
       else if (!voice.say(sample, true)) setStatus('bad', 'This browser did not start the voice. Click on the Quotex page once and try again.');
     }
@@ -1362,7 +1371,7 @@
     }
     else if (g) { S.cfg = C.normalizeConfig({ ...S.cfg, [g]: el.value }); }
     else if (s) { S.cfg.selectors = { ...S.cfg.selectors, [s]: el.value.trim() }; page = PG.create(document, window, S.cfg.selectors); }
-    await saveCfg(); if (g === 'voice' || g === 'voiceName') voice.warm(); S.settingsDirty = true; render(true);
+    await saveCfg(); if (g === 'voice' || g === 'voiceName' || g === 'voiceLang') voice.warm(); S.settingsDirty = true; render(true);
   }
 
   // ------------------------------------------------------------------ start

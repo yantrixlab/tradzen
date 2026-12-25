@@ -124,6 +124,20 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     t.bot.voice.say('Win, plus 1.'); await sleep(20);
     assert(asked().some((m) => m.cmd === 'say' && m.text === 'Win, plus 1.')); assert.strictEqual(spoken[before], 'Win, plus 1.');
     await set('[data-g="voiceName"]', ''); assert(asked().some((m) => m.cmd === 'close'), 'its memory is given back');
+    // Hindi: the browser's Hindi voice speaks it (Kokoro is left out, and kept as the English choice)
+    await set('[data-g="voiceName"]', 'kokoro:af_heart');
+    const hindi = { name: 'Google हिन्दी', lang: 'hi-IN', localService: false };
+    t.w.speechSynthesis.getVoices = () => [hindi];
+    await set('[data-g="voiceLang"]', 'hi');
+    assert.strictEqual(t.mem.cfg.voiceLang, 'hi'); assert(root1().querySelector('[data-g="voiceNameHi"]') && !root1().querySelector('[data-g="voiceName"]'));
+    const count = asked().filter((m) => m.cmd === 'say').length, n = spoken.length;
+    t.bot.voice.sayKind('result', { status: 'win', net: 2, today: 2 }); await sleep(20);
+    assert.strictEqual(spoken[n], 'जीत, 2 का मुनाफा। आज कुल 2 का मुनाफा।', 'spoken by the browser voice');
+    assert.strictEqual(asked().filter((m) => m.cmd === 'say').length, count, 'not given to Kokoro');
+    t.w.speechSynthesis.getVoices = () => [{ name: 'Google US English', lang: 'en-US', localService: false }];
+    assert.strictEqual(t.bot.voice.lang(), 'en', 'no Hindi voice: English is spoken');
+    await set('[data-g="voiceLang"]', 'en'); assert.strictEqual(t.mem.cfg.voiceName, 'kokoro:af_heart'); await set('[data-g="voiceName"]', '');
+    delete t.w.speechSynthesis.getVoices;
   }
   assert.strictEqual(root1().querySelector('[data-strat]').tagName, 'SELECT', 'the strategy is chosen from a drop-down'); assert.strictEqual(root1().querySelectorAll('[data-strat] option').length, 3, 'one entry per available strategy, plus None');
   assert.strictEqual(root1().querySelector('[data-strat]').value, '7'); assert(!root1().querySelector('[data-sall]'), 'there is no all strategies switch');
