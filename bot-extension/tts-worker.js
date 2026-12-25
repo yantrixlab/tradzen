@@ -3,6 +3,9 @@
 import { KokoroTTS, env } from './vendor/kokoro/kokoro.web.js';
 
 env.wasmPaths = new URL('./vendor/kokoro/', import.meta.url).href;      // the engine that ships with the extension, never one from the internet
+// The library warns when a download does not say its size. It then reads the file all the same, but Chrome lists every warning under the extension's "Errors".
+const warn = console.warn.bind(console);
+console.warn = (...a) => { if (!String(a[0]).startsWith('Unable to determine content-length')) warn(...a); };
 const MODEL = 'onnx-community/Kokoro-82M-v1.0-ONNX';
 let loading = null;
 const warmed = new Set();
