@@ -375,6 +375,25 @@ assert.deepStrictEqual(C.parseOrders('balance/update', { liveBalance: 5 }), []);
   assert.strictEqual(at(10.2, 10.3, 10.0, 10.25, { ...w, counter: false, got: [9.99, 10.4] }).stage, 'ready', 'a second one may be either');
 }
 
+// the firm candle straight after a filled pullback
+{
+  const w = { kind: 'follow', dir: 'PUT', lo: null, hi: null, level: null, ref: [0, 10.0, 10.21, 9.99, 10.2], left: 0 };
+  const at = (o, h, l, c) => C.setupState([w], { o, h, l, c });
+  assert.deepStrictEqual([at(10.2, 10.21, 10.05, 10.06).stage, at(10.2, 10.21, 10.05, 10.06).dir, at(10.2, 10.21, 10.05, 10.06).score], ['ready', 'PUT', 100]);
+  assert.deepStrictEqual([at(10.2, 10.26, 10.14, 10.19).stage, at(10.1, 10.21, 10.09, 10.2).stage], ['ready', 'waiting'], 'any red candle does; a green one does not');
+  assert.strictEqual(at(10.2, 10.21, 10.05, 10.06).checks[0].label, 'Pullback filled');
+}
+
+// the last red candle of a down-trend covered again by green ones: no upper limit
+{
+  const w = { kind: 'cover', dir: 'PUT', lo: null, hi: null, level: 10.14, ref: [0, 10.18, 10.2, 10.0, 10.04], got: null, left: 4, cover: 0.7 };
+  const at = (o, h, l, c, x = w) => C.setupState([x], { o, h, l, c });
+  assert.deepStrictEqual([at(10.04, 10.16, 10.0, 10.15).stage, at(10.04, 10.16, 10.0, 10.15).dir, at(10.04, 10.16, 10.0, 10.15).score], ['ready', 'PUT', 100]);
+  assert.deepStrictEqual([at(10.04, 10.6, 10.03, 10.55).stage, at(10.04, 10.1, 10.02, 10.09).stage, at(10.15, 10.19, 10.0, 10.02).stage], ['ready', 'building', 'waiting'], 'far past it counts; too little; a red candle');
+  assert.strictEqual(+at(10.04, 10.1, 10.02, 10.09).reach.toFixed(3), 10.16, 'its low is at 10.02, so the high has to reach 10.16');
+  assert.strictEqual(at(10.09, 10.17, 10.08, 10.16, { ...w, got: [10.0, 10.1] }).stage, 'ready', 'the green candle before it counts too');
+}
+
 // a bounce from a zone taken back whole
 {
   const w = { kind: 'take', dir: 'PUT', lo: 10, hi: 10.2, level: 10.1, ref: [0, 10.1, 10.25, 10.05, 10.22], left: 0, min_body: 0.6, size: 0.1, max_range: 0.5 };

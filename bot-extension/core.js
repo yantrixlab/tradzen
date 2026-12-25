@@ -420,7 +420,7 @@
   }
 
   // ------------------------------------------------------------------ the candle that is running: how much of the rule it meets
-  /** The set-ups that are not "a zone answered": kind 'held' (a breakout candle covered again while the old level holds), 'take' (a bounce from a zone taken back whole by one firm candle), 'break' (a weak bounce failed: a firm, not huge candle through the zone), 'fill'(the last candle, or the whole last
+  /** The set-ups that are not "a zone answered": kind 'held' (a breakout candle covered again while the old level holds), 'take' (a bounce from a zone taken back whole by one firm candle), 'break' (a weak bounce failed: a firm, not huge candle through the zone), 'follow' (the trend candle straight after a filled pullback), 'cover' (the last trend candle covered again by the pullback), 'fill'(the last candle, or the whole last
    *  swing, taken back by candles of the OTHER colour than the trade), and 'retest' (a broken swing level come back to and answered). */
   function otherSetup(w, { o, h, l, c }) {
     const call = w.dir === 'CALL', rng = h - l, body = Math.abs(c - o), eps = 1e-9;
@@ -453,6 +453,20 @@
       return { stage: ready ? 'ready' : colour ? 'building' : 'waiting', dir: w.dir, score, item: w, past, big, calm,
         checks: [{ k: 'zone', label: `Bounce at ${call ? 'supply' : 'demand'}`, ok: true }, { k: 'colour', label: call ? 'Green candle' : 'Red candle', ok: colour },
           { k: 'beyond', label: 'Takes the bounce back', ok: colour && past }, { k: 'body', label: 'Strong body', ok: colour && big }, { k: 'calm', label: 'Not exhaustion', ok: colour && calm }] };
+    }
+    if (w.kind === 'follow') {
+      const colour = call ? c > o : c < o;
+      return { stage: colour ? 'ready' : 'waiting', dir: w.dir, score: colour ? 100 : 10, item: w,
+        checks: [{ k: 'zone', label: 'Pullback filled', ok: true }, { k: 'colour', label: call ? 'Green candle' : 'Red candle', ok: colour }] };
+    }
+    if (w.kind === 'cover') {
+      const colour = call ? c < o : c > o, lo = w.got ? Math.min(w.got[0], l) : l, hi = w.got ? Math.max(w.got[1], h) : h, whole = Math.max(w.ref[2] - w.ref[3], 1e-12);
+      const covers = Math.max(0, (Math.min(hi, w.ref[2]) - Math.max(lo, w.ref[3])) / whole), covered = covers >= w.cover - 1e-6, ready = colour && covered;
+      const need = w.cover * whole, reach = call ? Math.min(w.ref[2], hi) - need : Math.max(w.ref[3], lo) + need;        // where this candle's far end has to get to
+      const score = ready ? 100 : colour ? Math.min(95, Math.round(15 + 80 * Math.min(1, covers / w.cover))) : 10;
+      return { stage: ready ? 'ready' : colour ? 'building' : 'waiting', dir: w.dir, score, item: w, covers, covered, reach,
+        checks: [{ k: 'zone', label: `${call ? 'Up' : 'Down'}-trend`, ok: true }, { k: 'colour', label: call ? 'Red candle' : 'Green candle', ok: colour },
+          { k: 'cover', label: `Covers ${Math.floor(covers * 100)}% of ${Math.round(w.cover * 100)}%`, ok: colour && covered }] };
     }
     if (w.kind === 'break') {
       const colour = call ? c > o : c < o, big = rng > 0 && body >= w.min_body * rng - eps && body >= w.size - eps, calm = rng <= w.max_range + eps, ready = colour && big && calm;

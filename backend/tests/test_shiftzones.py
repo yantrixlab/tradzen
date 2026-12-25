@@ -216,28 +216,36 @@ def test_the_trend_of_the_major_structure_decides_which_zones_are_traded():
     assert all(why == "extreme" for _, why in weak), weak                            # ... but against the trend only a very strong answer, or the far end of a leg
 
 
-def test_a_pullback_past_the_last_candle_but_filling_the_last_two_is_a_trade_with_the_run():
-    run = chart(10, 12, 11, 14, per=8)
-    top, two = run[-1][3], run[-1][3] - run[-2][0]                                   # over the last two green candles
-    red = [(top, top + 0.02, top - two * 0.35 - 0.02, top - two * 0.3), (top - two * 0.3, top - two * 0.28, top - two - 0.02, top - two * 0.98)]
-    only = {"swing_run": 99}
-    assert signals(run + red, **only)[-1] == (len(run) + 1, "CALL"), signals(run + red, **only)[-3:]
-    assert signals(mirror(run + red), **only)[-1] == (len(run) + 1, "PUT")
-    deep = [red[0], (top - two * 0.3, top - two * 0.28, top - two * 1.5, top - two * 1.45)]
-    assert (len(run) + 1, "CALL") not in signals(run + deep, **only)
-
-
-def test_the_last_candle_of_a_run_filled_is_a_trade_with_the_run():
-    run = chart(10, 12, 11, 14, per=8)                                                 # up-trend, ending on eight green candles
+def test_the_last_candle_covered_again_is_a_trade_with_the_trend_however_far_the_pullback_goes():
+    run = chart(10, 12, 11, 14, per=8)                                                 # up-trend; the last candle is green
     last = run[-1]
-    top, body = last[3], last[3] - last[0]
-    fill = (top, top + 0.02, top - body - 0.02, top - body * 0.95)                      # one red candle takes back 95 % of the last green one
-    half = (top, top + 0.02, top - body * 0.5 - 0.02, top - body * 0.5)
-    deep = (top, top + 0.02, top - body * 1.6 - 0.02, top - body * 1.6)
+    top, bottom, size = last[1], last[2], last[1] - last[2]                            # its high, low and whole range, wicks included
+    red = lambda o, low: (o, o + 0.01, low, low + 0.01)
+    enough, little = red(last[3], top - size * 0.75), red(last[3], top - size * 0.4)
+    far = red(last[3], top - size * 2.2)                                               # more than twice its size: still a signal
     only = {"swing_run": 99}
-    assert signals(run + [fill], **only)[-1] == (len(run), "CALL")
-    assert signals(mirror(run + [fill]), **only)[-1] == (len(run), "PUT")
-    assert (len(run), "CALL") not in signals(run + [half], **only) and (len(run), "CALL") not in signals(run + [deep], **only)
+    for back in (enough, far):
+        assert signals(run + [back], **only)[-1] == (len(run), "CALL"), signals(run + [back], **only)[-3:]
+        assert signals(mirror(run + [back]), **only)[-1] == (len(run), "PUT")
+    assert (len(run), "CALL") not in signals(run + [little], **only)                   # less than 70 %: wait
+    two = run + [little, red(little[3], top - size * 0.9)]                             # the next red candle finishes it
+    assert signals(two, **only)[-1] == (len(run) + 1, "CALL") and (len(run), "CALL") not in signals(two, **only)
+    w = [x for x in shiftzones.watch(frame(run + [little]), **only) if x["kind"] == "cover"]
+    assert [x["dir"] for x in w] == ["CALL"] and w[0]["ref"][0] == rows_of(run)[-1]["t"] and w[0]["got"] and abs(w[0]["level"] - (top - 0.7 * size)) < 0.02, w
+
+
+def test_the_candle_of_the_trend_right_after_a_fill_is_one_more_trade():
+    run = chart(10, 12, 11, 14, per=8)
+    last = run[-1]
+    fill = (last[3], last[3] + 0.01, last[2], last[2] + 0.01)
+    only = {"swing_run": 99}
+    doji = (fill[3], fill[3] + 0.1, fill[3] - 0.1, fill[3] + 0.001)                    # green, hardly any body: still the trend's colour
+    cs = run + [fill, doji]
+    assert signals(cs, **only)[-2:] == [(len(run), "CALL"), (len(run) + 1, "CALL")], signals(cs, **only)[-3:]
+    assert signals(mirror(cs), **only)[-2:] == [(len(run), "PUT"), (len(run) + 1, "PUT")]
+    assert (len(run) + 1, "CALL") not in signals(run + [fill, (fill[3], fill[3] + 0.01, fill[3] - 0.1, fill[3] - 0.09)], **only)     # red: no
+    on = cs + [(doji[3], doji[3] + 0.3, doji[3] - 0.01, doji[3] + 0.28)]
+    assert (len(run) + 2, "CALL") not in signals(on, **only), "one follow-up, not a chain"
 
 
 def test_the_whole_last_swing_filled_by_a_strong_candle_is_a_trade_with_it():
@@ -247,6 +255,24 @@ def test_the_whole_last_swing_filled_by_a_strong_candle_is_a_trade_with_it():
     assert signals(run + back, **only)[-1] == (len(run) + 1, "CALL"), signals(run + back, **only)[-3:]
     assert signals(mirror(run + back), **only)[-1] == (len(run) + 1, "PUT")
     assert (len(run), "CALL") not in signals(run + back[:1], **only)                    # not filled yet
+
+
+def test_a_swing_with_one_small_pause_in_it_filled_is_a_trade_and_so_is_the_firm_candle_after_it():
+    start = chart(10, 12, 11, 14, per=8) + [candle(14.0, 13.8)]
+    run = start + [candle(13.8, 14.1), candle(14.1, 14.4), candle(14.4, 14.7), candle(14.7, 14.55), candle(14.55, 14.85)]     # a swing up with one small red pause in it
+    fill = candle(14.85, 13.85)                                                        # one red candle takes the whole swing back
+    only = {"fill_run": 99, "swing_run": 3}
+    cs = run + [fill]
+    assert signals(cs, **only)[-1] == (len(run), "CALL"), signals(cs, **only)[-3:]
+    assert signals(mirror(cs), **only)[-1] == (len(run), "PUT")
+    then = cs + [candle(13.85, 14.4)]                                                  # and a firm green candle answers it: the second trade
+    assert signals(then, **only)[-2:] == [(len(run), "CALL"), (len(run) + 1, "CALL")], signals(then, **only)[-3:]
+    assert signals(mirror(then), **only)[-2:] == [(len(run), "PUT"), (len(run) + 1, "PUT")]
+    assert (len(run) + 1, "CALL") not in signals(cs + [candle(13.85, 13.6)], **only)                          # a red candle is not an answer
+    w = [x for x in shiftzones.watch(frame(cs), **only) if x["kind"] == "follow"]
+    assert [x["dir"] for x in w] == ["CALL"] and w[0]["ref"][0] == rows_of(cs)[-1]["t"], w
+    deep = start + [candle(13.8, 14.1), candle(14.1, 14.4), candle(14.4, 14.7), candle(14.7, 14.2), candle(14.2, 14.85), fill]   # that red one undid more than a pause
+    assert (len(deep) - 1, "CALL") not in signals(deep, **only)
 
 
 def test_a_bounce_that_is_all_wick_and_then_a_firm_candle_goes_through_the_zone():
@@ -333,7 +359,7 @@ def test_the_built_in_is_a_valid_paper_strategy():
 
 def test_near_a_zone_is_said_only_when_price_is_back_at_it():
     assert not shiftzones.near_zone(frame(BASE), fill_run=99, swing_run=99)          # price has just left the zone and is far above it
-    assert {w["kind"] for w in shiftzones.watch(frame(BASE))} == {"fill"}            # (but its run can be filled by the next candle: worth waiting on)
+    assert {w["kind"] for w in shiftzones.watch(frame(BASE))} == {"cover", "fill"}   # (but its last candle or run can be filled by the next candle: worth waiting on)
     assert shiftzones.near_zone(frame(SETUP))                                       # it is back, waiting for the green candle that beats the red one
     assert shiftzones.near_zone(frame(mirror(SETUP)))                               # (supply: the same)
     assert not shiftzones.near_zone(frame(SETUP + [GREEN] + chart(11.7, 13, per=6)), fill_run=99, swing_run=99)   # it has signalled and price is gone
@@ -351,6 +377,16 @@ def test_the_watch_list_says_what_the_running_candle_has_to_do():
             got = set()
             for x in shiftzones.watch(frame(cs[:i])):
                 call = x["dir"] == "CALL"
+                if x["kind"] == "follow":
+                    if c > o if call else c < o:
+                        got.add(x["dir"])
+                    continue
+                if x["kind"] == "cover":
+                    rh, rl = x["ref"][2], x["ref"][3]
+                    lo, hi = (l, h) if x["got"] is None else (min(x["got"][0], l), max(x["got"][1], h))
+                    if (c < o if call else c > o) and (min(hi, rh) - max(lo, rl)) / (rh - rl) >= x["cover"] - 1e-9:
+                        got.add(x["dir"])
+                    continue
                 if x["kind"] == "break":
                     if (c > o if call else c < o) and abs(c - o) >= x["min_body"] * (h - l) and x["size"] <= abs(c - o) and h - l <= x["max_range"]:
                         got.add(x["dir"])

@@ -1075,23 +1075,25 @@
     return card(up ? 'up' : 'dn', s.stage, title, need, rem, picture({ dir: s.dir, beat: w.ref && { o: w.ref[1], h: w.ref[2], l: w.ref[3], c: w.ref[4] }, beatName: s.first ? 'touched' : 'to beat', signal: live, zone: w, level: s.first ? null : w.level }) + chips +
       `<div class="mt-f">How much of your rule this candle meets now. Not a chance of winning.${w.left ? ` ${w.left} more candle${w.left === 1 ? '' : 's'} after this one may still do it.` : ''}</div>`, s.score);
   }
-  /** The meter for a breakout being covered again, a bounce about to be taken back or to fail, a candle / swing about to be filled, or a swing level come back to. */
+  /** The meter for a filled pullback being followed through, a breakout being covered again, a bounce about to be taken back or to fail, a candle / swing about to be filled, or a swing level come back to. */
   function otherCard(j, s, live, rem, stop, trend) {
-    const w = s.item, up = s.dir === 'CALL', brk = w.kind === 'break', retest = w.kind === 'retest', take = w.kind === 'take', kept = w.kind === 'held', what = w.what === 'swing' ? 'swing' : w.what === 'two' ? 'two candles' : 'candle';
+    const w = s.item, up = s.dir === 'CALL', brk = w.kind === 'break', retest = w.kind === 'retest', take = w.kind === 'take', kept = w.kind === 'held', follow = w.kind === 'follow', cover = w.kind === 'cover', what = w.what === 'swing' ? 'swing' : w.what === 'two' ? 'two candles' : 'candle';
     const title = s.stage === 'both' ? 'Both sides at once: no signal' : `${up ? '▲ CALL' : '▼ PUT'} ${s.stage === 'ready' ? 'ready' : s.stage === 'building' ? 'building' : 'waiting'}`;
     const colour = up ? 'green' : 'red', swing = up ? 'swing high' : 'swing low';
     const need = s.stage === 'both' ? 'Strength both ways is indecision.'
-      : s.stage === 'ready' ? (stop ? 'Ready, but the bot is paused and will not trade it.' : `${kept ? 'The old ' + swing + ' held' : take ? (up ? 'Buyers' : 'Sellers') + ' took the whole bounce back' : brk ? 'The weak bounce is failing' : retest ? 'The old ' + swing + ' held' : `The last ${what} ${w.what === 'two' ? 'are' : 'is'} filled`}. If it closes like this, the bot ${up ? 'buys' : 'sells'} at the next open.`)
+      : s.stage === 'ready' ? (stop ? 'Ready, but the bot is paused and will not trade it.' : `${kept ? 'The old ' + swing + ' held' : take ? (up ? 'Buyers' : 'Sellers') + ' took the whole bounce back' : brk ? 'The weak bounce is failing' : follow ? (up ? 'Buyers' : 'Sellers') + ' answered the filled pullback' : cover ? `The last ${up ? 'green' : 'red'} candle is covered` : retest ? 'The old ' + swing + ' held' : `The last ${what} ${w.what === 'two' ? 'are' : 'is'} filled`}. If it closes like this, the bot ${up ? 'buys' : 'sells'} at the next open.`)
       : retest ? (s.touched ? `At the old ${swing} ${price(w.level)}: needs a firm ${colour} candle that takes back ${Math.round(w.cover * 100)}% of the last ${up ? 'red' : 'green'} one.`
         : `Needs to come back ${up ? 'down' : 'up'} to the old ${swing} ${price(w.level)}, then a firm ${colour} candle.`)
       : kept ? `${w.counter ? 'A ' + (up ? 'red' : 'green') + ' candle' : 'This candle'} has to cover ${Math.round(w.cover * 100)}% of the breakout, tap ${price(w.level)} and close back ${up ? 'above' : 'below'} it with a wick.`
       : take ? `Price bounced from ${up ? 'supply' : 'demand'}. A firm ${colour} candle closing ${up ? 'above' : 'below'} ${price(w.level)} takes it all back.`
       : brk ? `The bounce from${up ? 'supply' : 'demand'} was weak. Needs a firm ${up ? 'green' : 'red'} candle now.`
+      : follow ? `The pullback is filled. A ${colour} candle now ${up ? 'buys' : 'sells'} once more.`
+      : cover ? `${up ? 'Up' : 'Down'}-trend: a ${up ? 'red' : 'green'} candle reaching ${price(s.reach)} covers ${Math.round(w.cover * 100)}% of the last ${colour} one.`
       : s.far ? `Gone too far past the last ${what}: no longer a pullback.`
       : `${up ? 'Up' : 'Down'}-trend: a ${up ? 'red' : 'green'} candle reaching ${price(w.level)} fills the last ${what}.`;
     const chips = `<div class="mt-ch">${s.checks.map((c) => `<span class="${c.ok ? 'ok' : ''}">${c.ok ? '✓' : '○'} ${esc(c.label)}</span>`).join('')}</div>`;
     return card(up ? 'up' : 'dn', s.stage, title, need, rem,
-      picture({ dir: s.dir, beat: { o: w.ref[1], h: w.ref[2], l: w.ref[3], c: w.ref[4] }, beatName: kept ? 'breakout' : brk ? 'weak bounce' : take ? 'bounce' : retest ? `last ${up ? 'red' : 'green'}` : 'last ' + what, signal: live, zone: brk || take ? w : null, level: brk ? null : w.level }) + chips +
+      picture({ dir: s.dir, beat: { o: w.ref[1], h: w.ref[2], l: w.ref[3], c: w.ref[4] }, beatName: kept ? 'breakout' : follow ? 'fill' : cover ? `last ${up ? 'green' : 'red'}` : brk ? 'weak bounce' : take ? 'bounce' : retest ? `last ${up ? 'red' : 'green'}` : 'last ' + what, signal: live, zone: brk || take ? w : null, level: brk || follow ? null : cover ? s.reach : w.level }) + chips +
       `<div class="mt-f">How much of your rule this candle meets now. Not a chance of winning. ${esc(trend)}</div>`, s.score);
   }
   const price = (v) => +(+v).toFixed(v >= 100 ? 3 : 5);
