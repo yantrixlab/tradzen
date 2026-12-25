@@ -364,6 +364,15 @@ assert.deepStrictEqual(C.parseOrders('balance/update', { liveBalance: 5 }), []);
   assert.strictEqual(at({ ...fill, what: 'swing', min_body: 0.5 }, 10.04, 10.21, 9.8, 10.01).stage, 'building', 'a swing needs a firm candle');
 }
 
+// a bounce from a zone taken back whole
+{
+  const w = { kind: 'take', dir: 'PUT', lo: 10, hi: 10.2, level: 10.1, ref: [0, 10.1, 10.25, 10.05, 10.22], left: 0, min_body: 0.6, size: 0.1, max_range: 0.5 };
+  const at = (o, h, l, c) => C.setupState([w], { o, h, l, c });
+  assert.deepStrictEqual([at(10.22, 10.23, 10.04, 10.05).stage, at(10.22, 10.23, 10.04, 10.05).dir, at(10.22, 10.23, 10.04, 10.05).score], ['ready', 'PUT', 100]);
+  assert.deepStrictEqual([at(10.22, 10.23, 10.11, 10.12).stage, at(10.22, 10.23, 9.5, 9.55).stage, at(10.1, 10.24, 10.09, 10.23).stage], ['building', 'building', 'waiting'], 'not all of it, exhaustion, wrong colour');
+  assert(at(10.22, 10.23, 10.11, 10.12).checks.some((c) => c.k === 'beyond' && !c.ok));
+}
+
 // a zone against the trend asks for a very strong candle
 {
   const w = { kind: 'zone', dir: 'PUT', lo: 10, hi: 10.3, level: 9.9, ref: [0, 9.95, 10.2, 9.9, 10.15], left: 3, min_body: 0.4, max_wick: 0.45, cover: 0.7, got: null, first: true, reject_body: 0.5, size: 0.05, against: { body: 0.6, size: 0.2 } };

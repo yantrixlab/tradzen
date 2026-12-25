@@ -264,6 +264,20 @@ def test_a_bounce_that_is_all_wick_and_then_a_firm_candle_goes_through_the_zone(
         assert tip >= 0.45 * (wh - wl) - 1e-9 and wl <= x["hi"] and wh >= x["lo"], x
 
 
+def test_a_bounce_from_a_zone_taken_back_by_one_firm_candle_is_a_trade_the_other_way():
+    bounce = [(11.2, 11.27, 11.18, 11.25), (11.25, 11.33, 11.22, 11.31)]              # two small green candles from the demand zone
+    red = (11.31, 11.32, 11.04, 11.06)                                              # and one red candle takes back all they won
+    cs = SETUP + bounce + [red]
+    found = [x for x in shiftzones.analyse(frame(cs))["extra"] if x["why"] == "taken" and x["i"] == len(cs) - 1]
+    assert found and found[0]["dir"] == -1 and found[0]["lo"] <= 11.18, found
+    assert signals(cs)[-1] == (len(cs) - 1, "PUT"), signals(cs)
+    assert signals(mirror(cs))[-1] == (len(cs) - 1, "CALL")
+    part = (11.31, 11.32, 11.2, 11.22)                                              # a red candle that leaves part of the bounce standing
+    assert (len(cs) - 1, "PUT") not in signals(SETUP + bounce + [part])
+    w = [x for x in shiftzones.watch(frame(SETUP + bounce)) if x["kind"] == "take"]
+    assert [x["dir"] for x in w] == ["PUT"] and abs(w[0]["level"] - 11.2) < 1e-9 and w[0]["ref"][4] == 11.31, w
+
+
 def test_a_broken_swing_low_come_back_to_and_answered_is_a_put():
     down = chart(14, 12, 12.8, 11, per=6)                               # a swing low at 12, closed under, price away at 11
     back = [candle(11.0, 11.45), candle(11.45, 11.96)]                   # up again to the level
@@ -320,6 +334,11 @@ def test_the_watch_list_says_what_the_running_candle_has_to_do():
                 call = x["dir"] == "CALL"
                 if x["kind"] == "break":
                     if (c > o if call else c < o) and abs(c - o) >= x["min_body"] * (h - l) and x["size"] <= abs(c - o) and h - l <= x["max_range"]:
+                        got.add(x["dir"])
+                    continue
+                if x["kind"] == "take":
+                    if ((c > o if call else c < o) and (c > x["level"] if call else c < x["level"]) and abs(c - o) >= x["min_body"] * (h - l)
+                            and abs(c - o) >= x["size"] and h - l <= x["max_range"]):
                         got.add(x["dir"])
                     continue
                 if x["kind"] == "retest":

@@ -420,7 +420,7 @@
   }
 
   // ------------------------------------------------------------------ the candle that is running: how much of the rule it meets
-  /** The two set-ups that are not "a zone answered": kind 'break' (a weak bounce failed: a firm, not huge candle through the zone) and 'fill' (the last candle, or the whole last
+  /** The set-ups that are not "a zone answered": kind 'take' (a bounce from a zone taken back whole by one firm candle), 'break' (a weak bounce failed: a firm, not huge candle through the zone), 'fill'(the last candle, or the whole last
    *  swing, taken back by candles of the OTHER colour than the trade), and 'retest' (a broken swing level come back to and answered). */
   function otherSetup(w, { o, h, l, c }) {
     const call = w.dir === 'CALL', rng = h - l, body = Math.abs(c - o), eps = 1e-9;
@@ -433,6 +433,14 @@
       return { stage: ready ? 'ready' : colour && touched ? 'building' : 'waiting', dir: w.dir, score, item: w, covers, touched, held, strong,
         checks: [{ k: 'zone', label: 'Level reached', ok: touched }, { k: 'colour', label: call ? 'Green candle' : 'Red candle', ok: colour },
           { k: 'cover', label: `Takes back ${Math.floor(covers * 100)}% of ${Math.round(w.cover * 100)}%`, ok: colour && covered }, { k: 'body', label: 'Strong body', ok: colour && strong }] };
+    }
+    if (w.kind === 'take') {
+      const colour = call ? c > o : c < o, past = call ? c > w.level : c < w.level, big = rng > 0 && body >= w.min_body * rng - eps && body >= w.size - eps, calm = rng <= w.max_range + eps, ready = colour && past && big && calm;
+      const from = w.ref[4], span = Math.abs(w.level - from), progress = past ? 1 : span > 0 ? Math.min(1, Math.max(0, (call ? c - from : from - c) / span)) : 0;
+      const score = ready ? 100 : colour ? Math.min(95, Math.round(15 + 45 * progress + 35 * Math.min(1, w.size > 0 ? body / w.size : 1) - (calm ? 0 : 30))) : 10;
+      return { stage: ready ? 'ready' : colour ? 'building' : 'waiting', dir: w.dir, score, item: w, past, big, calm,
+        checks: [{ k: 'zone', label: `Bounce at ${call ? 'supply' : 'demand'}`, ok: true }, { k: 'colour', label: call ? 'Green candle' : 'Red candle', ok: colour },
+          { k: 'beyond', label: 'Takes the bounce back', ok: colour && past }, { k: 'body', label: 'Strong body', ok: colour && big }, { k: 'calm', label: 'Not exhaustion', ok: colour && calm }] };
     }
     if (w.kind === 'break') {
       const colour = call ? c > o : c < o, big = rng > 0 && body >= w.min_body * rng - eps && body >= w.size - eps, calm = rng <= w.max_range + eps, ready = colour && big && calm;

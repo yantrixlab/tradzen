@@ -123,9 +123,9 @@ def _zone_pullback_confirm() -> dict:
 def _structure_shift_zones() -> dict:
     """The trader's own drawing rule (shiftzones.py). A zone is drawn where a move that shifted the structure started, or where a strong candle left a small base. Price leaves and
     comes back; CONFIRMATION = after the last opposite candle that TOUCHED the zone, a firm first candle of the zone's colour, or later one that closes beyond it, or candles that cover 70% of it with their wicks; the bot trades the NEXT candle. A zone
-    signals every time that happens until a close goes through it. Against the major structure a zone is traded only on a very strong answer; a failed bounce and a filled last
+    signals every time that happens until a close goes through it. Against the major structure a zone is traded only on a very strong answer. A bounce from a zone that one firm candle takes back whole is traded the other way (against the structure only if very strong). A failed bounce and a filled last
     candle are signals with the trend."""
-    return _single([{"id": "zn", "type": "shift"}], "zn.call == 1", "zn.put == 1", "With the trend: a zone or swing level answered, a bounce that failed, or a candle / swing filled", min_candles=30)
+    return _single([{"id": "zn", "type": "shift"}], "zn.call == 1", "zn.put == 1", "With the trend: a zone or swing level answered, a bounce that failed or was taken back, or a candle / swing filled", min_candles=30)
 
 
 BUILTINS: list[dict] = [

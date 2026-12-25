@@ -30,8 +30,12 @@ swing low. A zone signal against it (selling at supply in an up-trend, buying at
 its range and `against_atr` ATR or more. Only a zone that is the far end of a whole leg ('extreme') and has not been answered before needs no more than any other signal. So a zone
 and the trend can both be traded: the PUT off supply, and a candle or two later the CALL of a set-up below.
 
+THE BOUNCE TAKEN BACK  the other side showing its strength at a zone: one to three candles of the zone's colour answer from it (at demand green ones), then ONE firm candle the
+other way closes past the first one's open, so all they won is gone: PUT at demand, CALL at supply. With the trend, or with no trend, the firm candle needs `break_body` of its
+range and `break_atr` ATR; against the trend (a PUT at demand in an up-trend) `against_body` and `against_atr`. No bigger than `break_max_atr` ATR (exhaustion).
+
 FOUR MORE SETUPS, all only with the trend:
-  THE FAILED BOUNCE  at a zone, a candle of the zone's colour that is mostly a wick (`weak_wick` of its range thrown back) and straight after it a firm candle the other way (body
+  THE FAILED BOUNCE at a zone, a candle of the zone's colour that is mostly a wick (`weak_wick` of its range thrown back) and straight after it a firm candle the other way (body
                  `break_body` of its range and `break_atr` ATR, but no bigger than `break_max_atr` ATR: a huge candle is exhaustion). At demand that is a PUT: the buyers were
                  weak and the sellers are strong. At supply a CALL. Taken unless the trend is the zone's own way.
   THE FILLED LAST CANDLE  `fill_run` or more candles of the trend's colour, then one or two the other way whose close takes back `fill_min` to `fill_max` of the LAST of them
@@ -103,6 +107,20 @@ def _weak_bounce(o, h, l, c, j: int, z: dict, weak_wick: float) -> bool:
         return False
     tip = h[j] - max(o[j], c[j]) if dem else min(o[j], c[j]) - l[j]
     return bool(tip >= weak_wick * max(h[j] - l[j], 1e-12))
+
+
+def _answer(o, h, l, c, i: int, z: dict, tol: float) -> int | None:
+    """The zone's own side answering just before candle `i`: the first of up to three candles of the zone's colour in a row there, if they reached into the zone
+    and did not go through it. None when candle i - 1 is not of that colour."""
+    dem = z["kind"] == "demand"
+    own, j = 1 if dem else -1, i
+    while j > max(i - 3, 0) and (c[j - 1] - o[j - 1]) * own > 0:
+        j -= 1
+    if j == i:
+        return None
+    if dem:
+        return j if z["lo"] - tol <= l[j:i].min() <= z["hi"] else None
+    return j if z["lo"] <= h[j:i].max() <= z["hi"] + tol else None
 
 
 def _fills(o, h, l, c, atr, i: int, way: int, run: int, body_atr: float) -> list[tuple[int, int]]:
@@ -287,7 +305,12 @@ def analyse(df: pd.DataFrame, swing: int = 3, max_age: int = 200, brk_atr: float
             if (z["born"] <= i - 2 and i - z["base"] <= max_age and way_before != own and _weak_bounce(o, h, l, c, i - 1, z, weak_wick)
                     and (c[i] - o[i]) * own < 0 and body[i] >= break_body * rng[i] and body[i] >= break_atr * a[i - 1] and rng[i] <= break_max_atr * a[i - 1]):
                 extra.append({"i": i, "dir": -own, "why": "bounce", "lo": z["lo"], "hi": z["hi"]})
-            beyond = c[i] < z["lo"] - brk_atr * a[i] if dem else c[i] > z["hi"] + brk_atr * a[i]
+            if z["born"] <= i - 2 and i - z["base"] <= max_age and (c[i] - o[i]) * own < 0:
+                j = _answer(o, h, l, c, i, z, 0.1 * a[i - 1])
+                part, size = (against_body, against_atr) if way_before == own else (break_body, break_atr)
+                if j is not None and (c[i] - o[j]) * own < 0 and body[i] >= part * rng[i] and body[i] >= size * a[i - 1] and rng[i] <= break_max_atr * a[i - 1]:
+                    extra.append({"i": i, "dir": -own, "why": "taken", "lo": z["lo"], "hi": z["hi"]})
+            beyond =c[i] < z["lo"] - brk_atr * a[i] if dem else c[i] > z["hi"] + brk_atr * a[i]
             if i - z["base"] > max_age:
                 finish(z, i, "expired")
             elif beyond:
@@ -370,7 +393,8 @@ def watch(df: pd.DataFrame, within: float = 1.0, **params) -> list[dict]:
     more candles may still do it after this one. `first` = no candle of the zone's colour has answered yet, so a body of `reject_body` of its range and at least `size` (price),
     with no more than `max_wick` pointing back, is enough by itself. level None = price is within `within` ATR of the zone and no candle of the other colour has reached it yet.
 
-    `against` (a zone against the trend) = the candle must ALSO have a body of `body` of its range and at least `size` (price). Items with kind 'fill', 'break' and 'retest' are the other setups. 'retest': `level` = the broken swing, `reach` = the price the candle still has to get to (None if it is
+    `against` (a zone against the trend) = the candle must ALSO have a body of `body` of its range and at least `size` (price). Items with kind 'fill', 'break', 'take' and 'retest' are the other setups.
+    'take': the running candle takes a bounce back if it closes past `level` (the bounce's first open) with that body and no bigger than `max_range`; `ref` = the bounce as one candle. 'retest':`level` = the broken swing, `reach` = the price the candle still has to get to (None if it is
     there already), `ref` = the last candle of the other colour, `got` = the ground the candles since it have covered."""
     if not len(df):
         return []
@@ -418,6 +442,14 @@ def watch(df: pd.DataFrame, within: float = 1.0, **params) -> list[dict]:
         if (z["end"] is None and i >= 1 and z["born"] <= i - 2 and i - z["base"] <= cfg["max_age"] and way != own and _weak_bounce(o, h, l, c, i - 1, z, cfg["weak_wick"])):
             out.append({"kind": "break", "dir": "PUT" if own > 0 else "CALL", "lo": z["lo"], "hi": z["hi"], "level": None, "ref": candle(i - 1), "left": 0,
                         "min_body": cfg["break_body"], "size": float(cfg["break_atr"] * atr), "max_range": float(cfg["break_max_atr"] * atr)})
+        j = _answer(o, h, l, c, i, z, 0.1 * atr) if z["end"] is None and z["born"] <= i - 2 and i - z["base"] <= cfg["max_age"] else None
+        if j is not None:
+            part, size = (cfg["against_body"], cfg["against_atr"]) if way == own else (cfg["break_body"], cfg["break_atr"])
+            item = {"kind": "take", "dir": "PUT" if own > 0 else "CALL", "lo": z["lo"], "hi": z["hi"], "level": float(o[j]),
+                    "ref": [int(df["t"].iloc[j]), float(o[j]), float(h[j:i].max()), float(l[j:i].min()), float(c[i - 1])],      # the bounce as one candle
+                    "left": 0, "min_body": part, "size": float(size * atr), "max_range": float(cfg["break_max_atr"] * atr)}
+            if not any(x["kind"] == "take" and x["dir"] == item["dir"] and x["level"] == item["level"] for x in out):
+                out.append(item)                                           # zones lying on each other: said once
         if z["end"] is not None or not z["left"] or i - z["base"] > cfg["max_age"]:
             continue
         dem = z["kind"] == "demand"
