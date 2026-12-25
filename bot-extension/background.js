@@ -102,6 +102,20 @@ async function poll(m) {
   return out;
 }
 
+/** The Kokoro voice runs in an offscreen document of the extension (tts.html), opened when it is first needed. cmd: 'say' | 'load' | 'status', or 'close' to free its memory. */
+let voiceMaking = null;
+async function tts(m) {
+  try {
+    const open = (await chrome.runtime.getContexts({ contextTypes: ['OFFSCREEN_DOCUMENT'] })).length > 0;
+    if (m.cmd === 'close') { if (open) await chrome.offscreen.closeDocument(); return { ok: true }; }
+    if (!open) {
+      voiceMaking = voiceMaking || chrome.offscreen.createDocument({ url: 'tts.html', reasons: ['WORKERS'], justification: 'Runs the Kokoro speech model in a worker and plays the voice' }).finally(() => { voiceMaking = null; });
+      await voiceMaking;
+    }
+    return (await chrome.runtime.sendMessage({ to: 'tts', cmd: m.cmd, text: m.text, voice: m.voice })) || { ok: false, state: 'error', err: 'the voice did not answer' };
+  } catch (e) { return { ok: false, state: 'error', err: String((e && e.message) || e) }; }
+}
+
 chrome.runtime.onMessage.addListener((m, sender, reply) => {
   (async () => {
     switch (m && m.t) {
@@ -112,6 +126,7 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
       case 'report': return reply(await report(m));
       case 'strategies': return reply(await strategies(m));
       case 'chart': return reply(await chartData(m));
+      case 'tts': return reply(await tts(m));
       case 'kill': await session.set({ killed: String(m.why || 'stopped').slice(0, 300), armedUntil: 0 }); return reply({ ok: true });
       case 'resume': await chrome.storage.session.remove('killed'); return reply({ ok: true });
       case 'arm': { const until = Math.floor(Date.now() / 1000) + Math.round(Math.min(480, Math.max(5, +m.minutes || 120)) * 60); await session.set({ armedUntil: until }); return reply({ ok: true, armedUntil: until }); }

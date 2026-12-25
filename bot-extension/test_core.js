@@ -192,6 +192,49 @@ assert.deepStrictEqual(C.parseOrders('balance/update', { liveBalance: 5 }), []);
   assert.strictEqual(run({ ev: sig({ tf: 300 }), cfg: cfgOf('demo', { expiry: 'fixed', expirySec: 60, followChart: false }), chart: { tf: 300, age: 5 } }).expirySec, 60);
 }
 
+// ---- the profit target as a % of the balance the day started with
+{
+  const pctCfg = (more) => cfgOf('demo', { targetKind: 'percent', dailyTargetPct: 5, dailyTarget: 1, ...more });
+  const won = today([{ ...T('win', 10), bal: 200 }]);
+  assert.strictEqual(won.startBalance, 200);
+  assert.strictEqual(C.targetOf(pctCfg().demo, won, 210), 10, '5% of the 200 the day began with, not of the balance now');
+  assert.strictEqual(run({ today: won, cfg: pctCfg() }).code, 'daily-target', 'reached');
+  assert.strictEqual(run({ today: today([{ ...T('win', 9), bal: 200 }]), cfg: pctCfg() }).action, 'trade', 'not yet (the fixed amount 1 is not used)');
+  assert.strictEqual(C.dayStart(today([T('win', 10)]), 210), 200, 'without a kept balance it is worked back from the balance now');
+  assert.strictEqual(C.dayStart(today([]), 500), 500);
+  assert.strictEqual(C.targetOf(pctCfg().demo, today([]), null), null, 'no balance known');
+  assert.strictEqual(C.targetOf(pctCfg({ dailyTargetPct: 0 }).demo, won, 210), 0, '0 = off');
+  assert(/target.*10\.00 \(5% of/.test(C.pauseReason(pctCfg().demo, won, 210)));
+  assert.strictEqual(C.pauseReason(pctCfg({ testing: true }).demo, won, 210), null, 'not while "keep trading past limits" is on');
+  assert.strictEqual(C.normalizeConfig(null).demo.targetKind, 'amount');
+}
+
+// ---- the short voice, and which voice is used
+{
+  assert.strictEqual(C.normalizeConfig(null).voiceLength, 'short');
+  assert.strictEqual(C.speech('trade', { side: 'PUT', name: 'EUR/USD (OTC)', stake: 50, sec: 60, step: 2 }, 'short'), 'Put, EUR USD. Stake 50, 1 minute. Step 2.');
+  assert.strictEqual(C.speech('result', { status: 'loss', net: -50, today: -9.5 }, 'short'), 'Loss, minus 50. Today minus 9.5.');
+  assert.strictEqual(C.speech('skip', { name: 'USD/NGN (OTC)', why: 'long words', code: 'payout' }, 'short'), 'Skipped USD NGN, low payout.');
+  assert.strictEqual(C.speech('stop', { why: '3 failed attempts in a row (x). The page may have changed.' }, 'short'), 'Bot stopped. 3 failed attempts in a row (x).');
+  const V = (name, lang, localService = true) => ({ name, lang, localService });
+  const david = V('Microsoft David - English (United States)', 'en-US'), google = V('Google UK English Female', 'en-GB', false), natural = V('Microsoft Aria Online (Natural) - English (United States)', 'en-US', false), hindi = V('Google Hindi', 'hi-IN', false);
+  assert.strictEqual(C.pickVoice([david, google, hindi], ''), google);
+  assert.strictEqual(C.pickVoice([david, google, natural], ''), natural);
+  assert.strictEqual(C.pickVoice([david, google], david.name), david, 'the chosen voice wins');
+  assert.strictEqual(C.pickVoice([david], 'gone'), david);
+  assert.strictEqual(C.pickVoice([hindi], ''), null);
+}
+
+// ---- the Kokoro voice
+{
+  assert.strictEqual(C.kokoroVoice('kokoro:af_heart'), 'af_heart');
+  assert.strictEqual(C.kokoroVoice('kokoro:nobody'), null);
+  assert.strictEqual(C.kokoroVoice('Google UK English Female'), null);
+  assert.strictEqual(C.kokoroVoice(''), null);
+  const V = { name: 'Google US English', lang: 'en-US', localService: false };
+  assert.strictEqual(C.pickVoice([V], 'kokoro:af_heart'), V, 'the browser voice that stands in while Kokoro is not ready');
+}
+
 // ---- what the voice says
 {
   assert.strictEqual(C.normalizeConfig(null).voice, 'trades', 'on by default'); assert.strictEqual(C.normalizeConfig({ voice: 'off' }).voice, 'off'); assert.strictEqual(C.normalizeConfig({ voice: 'loud' }).voice, 'trades');

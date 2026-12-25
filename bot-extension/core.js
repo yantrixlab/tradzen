@@ -19,6 +19,7 @@
   const RECOVERY = ['off', 'mtg', 'fib'];                      // after a loss: same stake / the stake that wins the loss back / the Fibonacci sequence
   const MTG_WHEN = ['next', 'signal'];                         // the recovery trade: at once, same pair and side (the next candle) / with the next signal
   const AIMS = ['loss', 'profit'];                             // MTG: a win gives back what was lost / the loss plus the first stake's normal win
+  const TARGET_KINDS = ['amount', 'percent'];                 // the daily profit target: a fixed amount / a % of the balance the day started with
   const TIME_MODES = ['auto', 'clock', 'timer'];              // Quotex's time box: as it stands / the clock time the trade ends / a duration
   const FIB = [1, 2, 3, 5];                                    // Fibonacci: times the first stake, for the first trade and steps 1 to 3
 
@@ -26,15 +27,15 @@
     demo: {
       mode: 'auto', stakeKind: 'fixed', stake: 1, stakePct: 1, maxStake: 10, maxStakePct: 100, recovery: 'off', mtgSteps: 1, mtgWhen: 'next', mtgAim: 'loss',
       timeMode: 'auto', autoSwitch: false, switchAfter: 3, waitPrice: false, waitSec: 3, earlyEntry: false, earlySec: 1, testing: false, proof: 'off', minSample: 30, minPayout: 70, tiers: 'AB', otc: true, live: true, allow: '', block: '', strategies: [],
-      maxTrades: 50, maxLosses: 5, dailyLoss: 0, dailyTarget: 0, cooldown: 0, maxLate: 8, followGuard: true, followChart: true, expiry: 'candle', expirySec: 60,
+      maxTrades: 50, maxLosses: 5, dailyLoss: 0, targetKind: 'amount', dailyTarget: 0, dailyTargetPct: 0, cooldown: 0, maxLate: 8, followGuard: true, followChart: true, expiry: 'candle', expirySec: 60,
     },
     live: {
       mode: 'confirm', stakeKind: 'fixed', stake: 1, stakePct: 1, maxStake: 2, maxStakePct: 2, recovery: 'off', mtgSteps: 1, mtgWhen: 'next', mtgAim: 'loss',
       timeMode: 'auto', autoSwitch: false, switchAfter: 3, waitPrice: false, waitSec: 3, earlyEntry: false, earlySec: 1, testing: false, proof: 'proven', minSample: 100, minPayout: 80, tiers: 'A', otc: true, live: true, allow: '', block: '', strategies: [],
-      maxTrades: 10, maxLosses: 2, dailyLoss: 5, dailyTarget: 0, cooldown: 60, maxLate: 6, followGuard: true, followChart: true, expiry: 'candle', expirySec: 60,
+      maxTrades: 10, maxLosses: 2, dailyLoss: 5, targetKind: 'amount', dailyTarget: 0, dailyTargetPct: 0, cooldown: 60, maxLate: 6, followGuard: true, followChart: true, expiry: 'candle', expirySec: 60,
     },
   };
-  const DEFAULT_GLOBAL = { enabled: false, account: 'demo', selectors: {}, armMinutes: 120, voice: 'trades' };
+  const DEFAULT_GLOBAL = { enabled: false, account: 'demo', selectors: {}, armMinutes: 120, voice: 'trades', voiceLength: 'short', voiceName: '' };
 
   const num = (v, d, lo, hi) => { const n = typeof v === 'string' ? parseFloat(v) : v; return typeof n === 'number' && Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
   const oneOf = (v, list, d) => (list.includes(v) ? v : d);
@@ -69,7 +70,7 @@
       proof: oneOf(r.proof, PROOF, d.proof), minSample: num(r.minSample, d.minSample, 1, 100000), minPayout: num(r.minPayout, d.minPayout, 0, 100),
       tiers: oneOf(r.tiers, ['A', 'AB'], d.tiers), otc: bool(r.otc, d.otc), live: bool(r.live, d.live), allow: text(r.allow, d.allow), block: text(r.block, d.block), strategies: keyList(r.strategies, d.strategies).slice(0, 1),
       maxTrades: Math.round(num(r.maxTrades, d.maxTrades, 0, 10000)), maxLosses: Math.round(num(r.maxLosses, d.maxLosses, 0, 1000)),
-      dailyLoss: num(r.dailyLoss, d.dailyLoss, 0, 1e9), dailyTarget: num(r.dailyTarget, d.dailyTarget, 0, 1e9), cooldown: Math.round(num(r.cooldown, d.cooldown, 0, 86400)),
+      dailyLoss: num(r.dailyLoss, d.dailyLoss, 0, 1e9), targetKind: oneOf(r.targetKind, TARGET_KINDS, d.targetKind), dailyTarget: num(r.dailyTarget, d.dailyTarget, 0, 1e9), dailyTargetPct: num(r.dailyTargetPct, d.dailyTargetPct, 0, 1000), cooldown: Math.round(num(r.cooldown, d.cooldown, 0, 86400)),
       maxLate: num(r.maxLate, d.maxLate, 1, 60), followGuard: bool(r.followGuard, d.followGuard), followChart: bool(r.followChart, d.followChart), expiry: oneOf(r.expiry, ['candle', 'fixed'], d.expiry), expirySec: Math.round(num(r.expirySec, d.expirySec, 5, 3600)),
     };
     if (out.mtgSteps === 0 && out.recovery === 'fib') out.mtgSteps = 3;                       // the Fibonacci sequence here ends at step 3
@@ -80,6 +81,7 @@
     const r = raw && typeof raw === 'object' ? raw : {};
     return {
       enabled: bool(r.enabled, false), account: oneOf(r.account, ['demo', 'live'], 'demo'), armMinutes: Math.round(num(r.armMinutes, DEFAULT_GLOBAL.armMinutes, 5, 480)), voice: oneOf(r.voice, ['off', 'trades', 'all'], DEFAULT_GLOBAL.voice),
+      voiceLength: oneOf(r.voiceLength, ['short', 'full'], DEFAULT_GLOBAL.voiceLength), voiceName: text(r.voiceName, ''),
       selectors: r.selectors && typeof r.selectors === 'object' ? Object.fromEntries(Object.entries(r.selectors).filter(([k, v]) => typeof k === 'string' && typeof v === 'string').slice(0, 12).map(([k, v]) => [k, v.slice(0, 200)])) : {},
       demo: normalizeAccount(r.demo, 'demo'), live: normalizeAccount(r.live, 'live'),
     };
@@ -121,7 +123,37 @@
    * The words the voice speaks. kind: 'trade' (the bias explanation of a trade just placed), 'result' (win / loss), 'skip' (a signal of your strategy that was not traded), 'stop' (kill switch).
    * Built from the same explanation as the panel, so what you hear is what you can read. voice: 'off' | 'trades' (trades, results, stops) | 'all' (also the skipped signals of your strategy).
    */
-  function speech(kind, o) {
+  /** How an amount is said in a short message: 50, not "50.00". */
+  const said = (x) => String(Math.round(Math.abs(x || 0) * 100) / 100);
+  const spokenPair = (t) => String(t || '').replace(/\(OTC\)|_otc/gi, '').replace(/[\/_]/g, ' ').replace(/\s+/g, ' ').trim();
+  const spokenTime = (sec) => (sec >= 60 && sec % 60 === 0 ? (sec / 60) + (sec === 60 ? ' minute' : ' minutes') : sec + ' seconds');
+  const SHORT_SKIP = { late: 'too late', early: 'too early', expired: 'candle over', payout: 'low payout', busy: 'trade still open', 'max-trades': 'trade limit', 'max-losses': 'loss limit', 'daily-loss': 'loss limit', 'daily-target': 'target reached', guard: 'trading guard', timeframe: 'other timeframe', tier: 'weak signal', 'stake-balance': 'low balance', 'no-balance': 'balance unknown' };
+  /** The key points only, for the short voice. */
+  function shortSpeech(kind, o) {
+    const pair = spokenPair(o.name);
+    if (kind === 'trade') return `${o.side === 'PUT' ? 'Put' : 'Call'}${pair ? ', ' + pair : ''}. Stake ${said(o.stake)}, ${spokenTime(o.sec)}.${o.step ? ' Step ' + o.step + '.' : ''}`;
+    if (kind === 'result') {
+      const today = typeof o.today === 'number' ? ` Today ${o.today < 0 ? 'minus' : 'plus'} ${said(o.today)}.` : '';
+      return (o.status === 'win' ? `Win, plus ${said(o.net)}.` : o.status === 'loss' ? `Loss, minus ${said(o.net)}.` : 'Draw.') + today;
+    }
+    if (kind === 'skip') return `Skipped ${pair}${SHORT_SKIP[o.code] ? ', ' + SHORT_SKIP[o.code] : ''}.`;
+    if (kind === 'stop') { const first = String(o.why || '').split(/(?<=[.!?])\s|: /)[0].slice(0, 90).replace(/[.!?]+$/, ''); return `Bot stopped. ${first}.`; }
+    return '';
+  }
+
+  /** Which of the browser's voices to use: the one picked, else the most human-sounding English one it has (a "Natural" voice, then a Google one). voices: speechSynthesis.getVoices(). */
+  function rankVoices(voices) {
+    const score = (v) => (/natural|neural/i.test(v.name) ? 40 : /online/i.test(v.name) ? 30 : /^google/i.test(v.name) ? 20 : /zira|david|mark/i.test(v.name) ? 0 : 10)
+      + (/female|aria|jenny|neerja|sonia/i.test(v.name) ? 3 : 0) + (/en[-_](IN|GB)/i.test(v.lang) ? 2 : /en[-_]US/i.test(v.lang) ? 1 : 0);
+    return (voices || []).filter((v) => /^en([-_]|$)/i.test(v.lang || '')).map((v, i) => ({ v, i, s: score(v) })).sort((a, b) => b.s - a.s || a.i - b.i).map((x) => x.v);
+  }
+  /** The voices of Kokoro (open source, runs on this computer) offered in Settings; voiceName "kokoro:<id>" picks one. */
+  const KOKORO_VOICES = [['af_heart', 'Heart (woman, US)'], ['am_michael', 'Michael (man, US)'], ['bf_emma', 'Emma (woman, UK)'], ['bm_george', 'George (man, UK)']];
+  const kokoroVoice = (name) => { const m = /^kokoro:(\w+)$/.exec(name || ''); return m && KOKORO_VOICES.some((v) => v[0] === m[1]) ? m[1] : null; };
+  const pickVoice = (voices, wanted) => (voices || []).find((v) => wanted && v.name === wanted) || rankVoices(voices)[0] || null;
+
+  function speech(kind, o, length) {
+    if (length === 'short') return shortSpeech(kind, o);
     const clean = (t) => String(t == null ? '' : t).replace(/[▲▼]/g, '').replace(/\(OTC\)/g, 'OTC').replace(/\s+/g, ' ').trim();
     const cap = (t, n) => { t = clean(t); if (t.length <= n) return t; const cut = t.slice(0, n), at = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('; ')); return (at > n / 2 ? cut.slice(0, at) : cut.replace(/\s+\S*$/, '')) + '.'; };
     if (kind === 'trade') {
@@ -180,8 +212,21 @@
       trades: rows.length, open: rows.filter((t) => t.status === 'open').length, wins, losses, draws: done.length - wins - losses,
       net: Math.round(done.reduce((s, t) => s + (t.net || 0), 0) * 100) / 100, losingStreak: streak, winRate: wins + losses ? wins / (wins + losses) : null,
       lastOpenAt: rows.length ? rows[rows.length - 1].ts : null,
+      startBalance: rows.length && rows[0].bal > 0 ? rows[0].bal : null,          // the balance before the day's first trade
+      openStake: rows.filter((t) => t.status === 'open').reduce((s, t) => s + (t.stake || 0), 0),
     };
   }
+
+  /** The balance the day started with: as it stood before the bot's first trade, else what the balance now says once today's results and open stakes are taken back out. */
+  const dayStart = (today, balance) => (today && today.startBalance) || (balance > 0 ? Math.round((balance - ((today && today.net) || 0) + ((today && today.openStake) || 0)) * 100) / 100 : null);
+  /** The daily profit target as an amount. 0 = no target; null = it is a % and no balance is known yet. */
+  function targetOf(a, today, balance) {
+    if (a.targetKind !== 'percent') return a.dailyTarget || 0;
+    if (!a.dailyTargetPct) return 0;
+    const start = dayStart(today, balance);
+    return start > 0 ? Math.round(start * a.dailyTargetPct) / 100 : null;
+  }
+  const targetText = (a, target) => money(target) + (a.targetKind === 'percent' ? ` (${a.dailyTargetPct}% of the day's starting balance)` : '');
 
   // ------------------------------------------------------------------ recovery after a loss
   // Quotex's Investment box takes whole numbers only (typed 220.49, it shows 220), so every stake is a whole number
@@ -317,7 +362,9 @@
     if (!a.testing && a.maxTrades && t.trades >= a.maxTrades) return SKIP('max-trades', `Daily limit of ${a.maxTrades} trades reached.`, { explain: ex });
     if (!a.testing && a.maxLosses && t.losingStreak >= a.maxLosses) return SKIP('max-losses', `${t.losingStreak} losses in a row (limit ${a.maxLosses}). The bot stays off for today; stop and review.`, { explain: ex });
     if (!a.testing && a.dailyLoss && -t.net >= a.dailyLoss) return SKIP('daily-loss', `Today's loss ${money(-t.net)} reached your limit of ${money(a.dailyLoss)}.`, { explain: ex });
-    if (!a.testing && a.dailyTarget && t.net >= a.dailyTarget) return SKIP('daily-target', `Today's profit ${money(t.net)} reached your target of ${money(a.dailyTarget)}. Keep the win.`, { explain: ex });
+    const target = targetOf(a, t, page.balance);
+    if (!a.testing && target === null && t.net > 0) return SKIP('no-balance', 'The balance is not known, so your profit target in % cannot be checked.', { explain: ex });
+    if (!a.testing && target && t.net >= target) return SKIP('daily-target', `Today's profit ${money(t.net)} reached your target of ${targetText(a, target)}. Keep the win.`, { explain: ex });
     if (a.cooldown && !ev.mtg && t.lastOpenAt && now - t.lastOpenAt < a.cooldown) return SKIP('cooldown', `Cooling down: ${Math.ceil(a.cooldown - (now - t.lastOpenAt))} s until the next trade is allowed.`, { explain: ex });
 
     // stake: what you chose, never above either cap, never below the broker's minimum of 1
@@ -533,16 +580,17 @@
   }
 
   /** Why the bot will place no trade for now, whatever the chart does: one of the day's limits is used up. Null when none is. */
-  function pauseReason(a, today) {
+  function pauseReason(a, today, balance) {
     const t = today || {};
     if (a.testing) return null;
     if (a.maxLosses && t.losingStreak >= a.maxLosses) return `${t.losingStreak} losses in a row, and "Pause after losses" is ${a.maxLosses}. No trades for the rest of today. Set it to 0 (Settings) to remove the pause.`;
     if (a.dailyLoss && -t.net >= a.dailyLoss) return `Today's loss ${money(-t.net)} reached your "Daily loss limit" of ${money(a.dailyLoss)}.`;
-    if (a.dailyTarget && t.net >= a.dailyTarget) return `Today's profit ${money(t.net)} reached your "Daily profit target" of ${money(a.dailyTarget)}.`;
+    const target = targetOf(a, t, balance);
+    if (target && t.net >= target) return `Today's profit ${money(t.net)} reached your "Daily profit target" of ${targetText(a, target)}.`;
     if (a.maxTrades && t.trades >= a.maxTrades) return `Today's ${a.maxTrades} trades are used ("Max trades a day").`;
     return null;
   }
 
-  const api = { pauseReason, expiryPlan, setupState, switchCandidates, noLimit, RECOVERY, FIB, ladderState, recoveryStake, ladderPlan, recoveryName, DEFAULT_ACCOUNT, DEFAULT_GLOBAL, PROOF, MODES, STAKE_KINDS, normalizeAccount, normalizeConfig, breakEven, wilson, recordOf, proofOf, explain, dayKey, todayStats, decide, settle, parseOrders, pct, money, norm, reportDelta, decisionKey, strategyKey, speech };
+  const api = { KOKORO_VOICES, kokoroVoice, TARGET_KINDS, dayStart, targetOf, rankVoices, pickVoice, pauseReason, expiryPlan, setupState, switchCandidates, noLimit, RECOVERY, FIB, ladderState, recoveryStake, ladderPlan, recoveryName, DEFAULT_ACCOUNT, DEFAULT_GLOBAL, PROOF, MODES, STAKE_KINDS, normalizeAccount, normalizeConfig, breakEven, wilson, recordOf, proofOf, explain, dayKey, todayStats, decide, settle, parseOrders, pct, money, norm, reportDelta, decisionKey, strategyKey, speech };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.TZB_CORE = api;
 })(typeof window !== 'undefined' ? window : globalThis);

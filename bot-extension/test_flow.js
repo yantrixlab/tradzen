@@ -80,9 +80,10 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
   assert.strictEqual(t.bot.S.ledger.length, 1); assert.strictEqual(t.bot.S.ledger[0].status, 'open');
   const dec = t.bot.S.decisions[t.bot.S.decisions.length - 1]; assert.strictEqual(dec.action, 'trade'); assert(/Bullish bias/.test(dec.explain) && /break even/.test(dec.explain), 'the explanation is stored with the trade');
   t.bot.onHook(openMsg(ev)); assert.strictEqual(t.bot.S.ledger[0].confirmed, true); assert.strictEqual(t.bot.S.ledger[0].id, '555'); assert.strictEqual(t.bot.S.killed, null);
-  assert(spoken.length === 1 && /^Taking a CALL trade\. Bullish bias/.test(spoken[0]) && /Stake 1\.00 for \d+ seconds\.$/.test(spoken[0]), 'the explanation is spoken when the trade is placed: ' + spoken[0]);
+  assert(spoken.length === 1 && /^Call, USD DZD\. Stake 1, \d+ seconds\.$/.test(spoken[0]), 'the key points are spoken when the trade is placed: ' + spoken[0]);
   t.bot.onHook(closeMsg()); const row = t.bot.S.ledger[0];
-  assert(/^Win\. Plus 0\.83 on /.test(spoken[1]), 'and the result: ' + spoken[1]);
+  assert.strictEqual(spoken[1], 'Win, plus 0.83. Today plus 0.83.', 'and the result');
+  assert(t.bot.S.ledger[0].bal > 0, 'the balance before the trade is kept: a profit target in % counts from it');
   assert.strictEqual(row.status, 'win'); assert.strictEqual(row.net, 0.83);
   assert.strictEqual(t.mem.ledger.length, 1, 'the ledger is saved');
   await t.bot.handleSignal(ev); assert.strictEqual(t.log.buy, 1, 'the same signal is never traded twice');
@@ -106,6 +107,24 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
   await t.bot.loadStrategies(true); assert.deepStrictEqual(Object.keys(t.bot.S.known).sort(), ['7', '9']);
   t.bot.S.ui.tab = 'bot'; t.bot.S.settingsDirty = true; t.bot.render(true);
   t.bot.S.ui.tab = 'set'; t.bot.render(true);
+  {                                                            // the profit target as an amount or as a %, and the voice choices
+    const set = async (sel, value) => { const el = root1().querySelector(sel); el.value = value; el.dispatchEvent(new t.w.Event('change', { bubbles: true })); await sleep(20); };
+    assert(root1().querySelector('[data-k="dailyTarget"]') && !root1().querySelector('[data-k="dailyTargetPct"]'));
+    await set('[data-k="targetKind"]', 'percent'); await set('[data-k="dailyTargetPct"]', '5');
+    assert.strictEqual(t.mem.cfg.demo.targetKind, 'percent'); assert.strictEqual(t.mem.cfg.demo.dailyTargetPct, 5);
+    assert(/on today's starting balance of/.test(root1().textContent), 'what the % comes to is shown');
+    await set('[data-g="voiceLength"]', 'full'); assert.strictEqual(t.mem.cfg.voiceLength, 'full'); await set('[data-g="voiceLength"]', 'short');
+    assert(root1().querySelector('[data-g="voiceName"]'), 'the voice can be chosen');
+    await set('[data-k="dailyTargetPct"]', '0'); await set('[data-k="targetKind"]', 'amount');
+    // Kokoro: the words go to the extension; while it is not ready (no answer here) the browser's voice says them
+    const before = spoken.length, asked = () => t.sent.filter((m) => m.t === 'tts');
+    await set('[data-g="voiceName"]', 'kokoro:af_heart');
+    assert.strictEqual(t.mem.cfg.voiceName, 'kokoro:af_heart'); assert(asked().some((m) => m.cmd === 'load' && m.voice === 'af_heart'), 'loaded ahead of the first trade');
+    assert(/Kokoro/.test(root1().querySelector('[data-voiceline]').textContent));
+    t.bot.voice.say('Win, plus 1.'); await sleep(20);
+    assert(asked().some((m) => m.cmd === 'say' && m.text === 'Win, plus 1.')); assert.strictEqual(spoken[before], 'Win, plus 1.');
+    await set('[data-g="voiceName"]', ''); assert(asked().some((m) => m.cmd === 'close'), 'its memory is given back');
+  }
   assert.strictEqual(root1().querySelector('[data-strat]').tagName, 'SELECT', 'the strategy is chosen from a drop-down'); assert.strictEqual(root1().querySelectorAll('[data-strat] option').length, 3, 'one entry per available strategy, plus None');
   assert.strictEqual(root1().querySelector('[data-strat]').value, '7'); assert(!root1().querySelector('[data-sall]'), 'there is no all strategies switch');
   t.bot.S.ui.tab = 'bot'; t.bot.render(true); assert(!root1().querySelector('[data-strat]'), 'the Bot tab has no strategy list: it is chosen in Settings only');

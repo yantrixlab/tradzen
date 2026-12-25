@@ -132,7 +132,7 @@
   /** Where the recovery run of the chosen account stands (core.ladderState: from the bot's own trades, so a reload does not lose it). */
   const ladderNow = () => C.ladderState(S.ledger, S.cfg.account, acct(), nowS(), S.ui.ladderFrom);
   const todayNow = () => C.todayStats(S.ledger.filter((t) => t.status !== 'unknown'), S.cfg.account, nowS());
-  const paused = () => C.pauseReason(acct(), todayNow());
+  const paused = () => C.pauseReason(acct(), todayNow(), snapshot(false).balance);
   /** Quotex's own ceiling on one trade, once this tab has run into it (kept until the page is reloaded). */
   const ceiling = () => (S.ceiling && S.ceiling.account === S.cfg.account ? S.ceiling.max : null);
   const learnCeiling = (max) => { S.ceiling = { account: S.cfg.account, max }; };
@@ -165,7 +165,7 @@
     // signals that could never be traded here go to the log only: another strategy's, and another timeframe's while this chart is judged on its own
     const aside = d.code === 'strategy' || (d.code === 'timeframe' && !ev.chart && !!(S.judge && S.judge.ok));
     if (!aside) S.current = { ev, d, at: nowS() };
-    if (d.action !== 'trade') { logDecision(ev, d); if (!aside) setStatus('skip', `Skipped ${ev.name || ev.symbol}: ${d.why}`); if (acct().strategies.includes(C.strategyKey(ev))) voice.sayKind('skip', { name: ev.name || ev.symbol, why: d.why }); render(); return; }
+    if (d.action !== 'trade') { logDecision(ev, d); if (!aside) setStatus('skip', `Skipped ${ev.name || ev.symbol}: ${d.why}`); if (acct().strategies.includes(C.strategyKey(ev))) voice.sayKind('skip', { name: ev.name || ev.symbol, why: d.why, code: d.code }); render(); return; }
     setStatus('work', `${d.side} ${ev.name || ev.symbol}: preparing the page…`);
     S.busyExec = true;
     try {
@@ -259,19 +259,62 @@
   }
 
   // ------------------------------------------------------------------ voice
-  /** Say it out loud (the browser's own speech synthesis; nothing is sent anywhere). Chrome only speaks on a page you have clicked at least once since it loaded. */
+  /** Say it out loud: with Kokoro (open source, on this computer: background.js > tts.html) when it is chosen, else with one of the browser's voices (C.pickVoice: the one chosen
+   *  in Settings, else the most human-sounding one). A browser voice marked "online" is made by Google or Microsoft, so the spoken words go to them. While Kokoro is not ready
+   *  the browser's voice stands in. Chrome only lets a browser voice speak on a page you have clicked at least once since it loaded. */
   const voice = {
+    kokoro() { return C.kokoroVoice(S.cfg.voiceName); },
+    /** Ask the Kokoro voice: 'say' | 'load' | 'status'. Its answer (ready, or how far the download is) is kept for the line in Settings. */
+    async ask(cmd, text) {
+      const v = this.kokoro(); if (!v) return null;
+      const r = (await send({ t: 'tts', cmd, voice: v, text })) || { ok: false, state: 'error', err: 'the extension did not answer: reload this page' };
+      S.tts = { ...r, voice: v }; paintVoice();
+      return r;
+    },
+    /** Load it ahead of the first trade when it is chosen; give its memory back when it is not. */
+    warm() {
+      if (this.kokoro() && S.cfg.voice !== 'off') { this.ask('load').catch(() => {}); return; }
+      if (S.tts) { S.tts = null; send({ t: 'tts', cmd: 'close' }); }
+    },
+    list() { try { return (window.speechSynthesis && window.speechSynthesis.getVoices && window.speechSynthesis.getVoices()) || []; } catch (_) { return []; } },
     say(text, force) {
-      if (!text || (S.cfg.voice === 'off' && !force) || !window.speechSynthesis) return false;
+      if (!text || (S.cfg.voice === 'off' && !force)) return false;
+      if (this.kokoro()) { this.ask('say', text).then((r) => { if (!r || !r.ok) this.browserSay(text); }).catch(() => this.browserSay(text)); return true; }
+      return this.browserSay(text);
+    },
+    browserSay(text) {
+      if (!window.speechSynthesis) return false;
       try {
         const ss = window.speechSynthesis;
         if (ss.pending || ss.speaking) { if (ss.pending) ss.cancel(); }          // never a growing queue of old news
-        const u = new window.SpeechSynthesisUtterance(text); u.lang = 'en-US'; u.rate = 1; u.volume = 1;
-        ss.speak(u); return true;
+        const v = C.pickVoice(this.list(), S.cfg.voiceName);
+        // an online voice goes silent part way through a long text, so it gets the sentences one at a time
+        const parts = v && v.localService === false && text.length > 180 ? text.match(/[^.!?]+(?:[.!?]+(?!\s)[^.!?]+)*[.!?]*\s*/g) || [text] : [text];
+        const speak = (words, chosen) => {
+          const u = new window.SpeechSynthesisUtterance(words); u.lang = chosen ? chosen.lang : 'en-US'; u.rate = 1; u.volume = 1;
+          if (chosen) { u.voice = chosen; u.onerror = (e) => { if (!e || !['interrupted', 'canceled', 'not-allowed'].includes(e.error)) speak(words, null); }; }      // no connection: the computer's own voice says it
+          ss.speak(u);
+        };
+        parts.forEach((p) => speak(p.trim(), v));
+        return true;
       } catch (_) { return false; }
     },
-    sayKind(kind, o) { if (kind === 'skip' && S.cfg.voice !== 'all') return; this.say(C.speech(kind, o)); },
+    sayKind(kind, o) { if (kind === 'skip' && S.cfg.voice !== 'all') return; this.say(C.speech(kind, o, S.cfg.voiceLength)); },
   };
+  /** The line under the voice list, written into its own box so the panel is not rebuilt under your mouse while the model downloads. */
+  function voiceLine() {
+    const t = S.tts;
+    if (!voice.kokoro()) return 'A voice marked "online" sounds more human, and the words it speaks are sent to its maker (Google or Microsoft). Click anywhere on the Quotex page once after loading it, or Chrome stays silent.';
+    const state = !t || t.voice !== voice.kokoro() ? 'starting…' : t.state === 'ready' ? 'ready' + (t.ms ? ` (last sentence made in ${(t.ms / 1000).toFixed(1)} s)` : '') : t.state === 'error' ? `not working: ${t.err}. Your browser's voice is used` : `getting ready${typeof t.percent === 'number' && t.percent < 100 ? ', downloading ' + t.percent + '%' : ''}. Your browser's voice is used until then`;
+    return `Kokoro: <b>${esc(state)}</b>. It speaks on this computer, so the words are not sent anywhere. The first time it downloads 92 MB from Hugging Face.`;
+  }
+  let voiceHtml = '';
+  function paintVoice() {
+    const el = root && root.querySelector('[data-voiceline]'); if (!el) return;
+    const h = voiceLine();
+    if (h !== voiceHtml || !el.innerHTML) { voiceHtml = h; el.innerHTML = h; }
+  }
+  try { window.speechSynthesis.addEventListener('voiceschanged', () => { S.settingsDirty = true; render(); }); } catch (_) { /* the list is read again when Settings is drawn */ }
 
   async function fire(ev, plan, refresh, how) {
     if (refresh) {                                                   // after a confirm click: the clock moved, so re-decide and re-set the time
@@ -298,7 +341,7 @@
     const side = plan.d.side, btn = page.button(side);
     if (!btn) return fail(ev, { step: 'button', why: `The ${side === 'CALL' ? 'Buy' : 'Sell'} button was not found.` });
     if (plan.clock) plan.sec = Math.max(1, Math.round(plan.until - nowS()));       // what is left of the candle at the press
-    const entry = { id: 'p' + ev.id, ts: nowS(), account: S.cfg.account, symbol: ev.symbol, name: ev.name, side, stake: plan.stake, payout: plan.d.payout, status: 'open', net: null, sig: ev.id, strategy: ev.strategy,
+    const entry = { id: 'p' + ev.id, ts: nowS(), account: S.cfg.account, symbol: ev.symbol, name: ev.name, side, stake: plan.stake, payout: plan.d.payout, status: 'open', net: null, sig: ev.id, strategy: ev.strategy, bal: snapshot(false).balance,
                     why: plan.d.explain.short + (plan.d.step ? ` · ${C.recoveryName(acct())} step ${plan.d.step}` : ''), expireAt: plan.until || nowS() + plan.sec, confirmed: false };
     if (acct().recovery !== 'off') { Object.assign(entry, { step: plan.d.step, owed: plan.d.owed, base: plan.d.base, noLimit: C.noLimit(acct()) }); S.ladderEv = { sig: ev.id, ev }; }
     S.ledger.push(entry); saveLedger();
@@ -309,7 +352,7 @@
     placedToast(side, plan.stake, plan.sec, S.cfg.account);
     const after = ev.target_t && !ev.early ? Math.max(0, nowS() - ev.target_t) : null;          // how long after the trade candle opened: the figure to watch for late entries
     logDecision(ev, plan.d, { note: `pressed ${side === 'CALL' ? 'Buy' : 'Sell'} at ${plan.stake}${after === null || after > 120 ? '' : `, ${after.toFixed(1)} s after the candle opened`}${how ? ', ' + how : ''}${plan.clock ? `, ends at ${plan.clock}` : ''}` });
-    voice.sayKind('trade', { side, explain: plan.d.explain, stake: plan.stake, sec: plan.sec, step: plan.d.step });
+    voice.sayKind('trade', { side, name: ev.name || ev.symbol, explain: plan.d.explain, stake: plan.stake, sec: plan.sec, step: plan.d.step });
     setStatus('work', `${side} ${ev.name} placed: waiting for the broker to confirm…`);
     setTimeout(() => {
       if (S.pending && S.pending.entry === entry && !entry.confirmed) {
@@ -372,7 +415,7 @@
       if (n.stake === null || Math.abs(n.stake - stake) > 0.005) return bad(`the stake box shows ${n.stake}, expected ${stake}.`);
       const btn = page.button(side); if (!btn) return bad(`the ${label} button was not found on the page.`);
       const base = String(s.pair).replace(/\s*\(OTC\)\s*/i, '').replace(/[^A-Za-z0-9]/g, ''), symbol = base + (/\(OTC\)/i.test(s.pair) ? '_otc' : '');
-      const entry = { id: 'p-test-' + Math.round(nowS()), ts: nowS(), account: 'demo', symbol, name: s.pair, side, stake, payout: n.payout || null, status: 'open', net: null, sig: 'test-' + Math.round(nowS()), strategy: 'Manual button test',
+      const entry = { id: 'p-test-' + Math.round(nowS()), ts: nowS(), account: 'demo', symbol, name: s.pair, side, stake, payout: n.payout || null, status: 'open', net: null, sig: 'test-' + Math.round(nowS()), strategy: 'Manual button test', bal: s.balance,
                       why: 'You pressed "Test the buttons".', expireAt: until || nowS() + (tm.sec || sec), confirmed: false, test: true };
       S.ledger.push(entry); saveLedger(); S.pending = { entry, at: Date.now() };
       closeOldConfirm();
@@ -417,7 +460,7 @@
           S.result = { ...e, until: Date.now() + 12000 };
           fx(o.status === 'win' ? 'win' : o.status === 'loss' ? 'bad' : '');
           toast(o.status === 'win' ? 'up' : o.status === 'loss' ? 'loss' : 'draw', o.status === 'win' ? 'Win ' + (o.net >= 0 ? '+' : '') + C.money(o.net || 0) : o.status === 'loss' ? 'Loss ' + C.money(o.net || 0) : 'Draw: stake returned', e.name || '', 4200);
-          voice.sayKind('result', { status: o.status, net: o.net, name: e.name });
+          voice.sayKind('result', { status: o.status, net: o.net, name: e.name, today: todayNow().net });
           setStatus(o.status === 'win' ? 'win' : o.status === 'loss' ? 'bad' : 'idle', `${o.status.toUpperCase()} ${o.net >= 0 ? '+' : ''}${C.money(o.net || 0)} on ${e.name}`);
           afterSettle(e).catch(() => {});
         }
@@ -984,6 +1027,21 @@
       <h4>Trades</h4><div class="log">${trades.map((t) => `<div class="it"><div class="row"><span>${esc(t.side)} ${esc(t.name)} · ${C.money(t.stake)}</span><b class="${t.status === 'win' ? 'tone-win' : t.status === 'loss' ? 'tone-bad' : ''}">${esc(t.status)}${t.net !== null && t.net !== undefined ? ' ' + (t.net >= 0 ? '+' : '') + C.money(t.net) : ''}</b></div><small>${new Date(t.ts * 1000).toLocaleString()} · ${esc(t.strategy || '')}${t.why ? ' · ' + esc(t.why) : ''}</small></div>`).join('') || '<div class="mut">No trades yet.</div>'}</div>`;
   }
 
+  /** Under the target box: what a % comes to today, and whether the target is being applied at all. */
+  function targetHint(a) {
+    const off = a.testing ? 'not applied while "Keep trading past limits" is on' : '0 = off';
+    if (a.targetKind !== 'percent' || !a.dailyTargetPct) return off;
+    const t = todayNow(), balance = snapshot(false).balance, target = C.targetOf(a, t, balance);
+    return (target === null ? 'worked out once the balance is read' : `= ${C.money(target)} on today's starting balance of ${C.money(C.dayStart(t, balance))}`) + (a.testing ? '; ' + off : '');
+  }
+  function voiceSelect() {
+    const list = C.rankVoices(voice.list()), wanted = S.cfg.voiceName, auto = list[0];
+    const label = (v) => esc(v.name.replace(/^Microsoft /, '').replace(/ - English.*$/, '')) + (v.localService === false ? ' · online' : '');
+    const opt = (value, text) => `<option value="${esc(value)}" ${value === wanted ? 'selected' : ''}>${text}</option>`;
+    return `<select data-g="voiceName"><optgroup label="Kokoro: human-like, on this computer">${C.KOKORO_VOICES.map(([id, name]) => opt('kokoro:' + id, 'Kokoro ' + name)).join('')}</optgroup>`
+      + `<optgroup label="Your browser's voices">${opt('', 'Most natural' + (auto ? ': ' + label(auto) : ''))}${list.map((v) => opt(v.name, label(v))).join('')}</optgroup></select>`;
+  }
+
   function settingsHtml() {
     const kind = S.cfg.account, a = S.cfg[kind];
     const fr = (label, ctl, sub) => `<div class="fr"><span>${label}${sub ? `<small>${sub}</small>` : ''}</span>${ctl}</div>`;
@@ -1020,7 +1078,8 @@
     }
     h += fr('Pause after losses', num('maxLosses', a.maxLosses), 'in a row, 0 = off');
     h += fr('Daily loss limit', num('dailyLoss', a.dailyLoss), '0 = off');
-    h += fr('Daily profit target', num('dailyTarget', a.dailyTarget), '0 = off');
+    h += fr('Profit target type', sel('targetKind', [['amount', 'Fixed amount'], ['percent', '% of balance']], a.targetKind));
+    h += fr(a.targetKind === 'percent' ? 'Daily profit target (%)' : 'Daily profit target', a.targetKind === 'percent' ? num('dailyTargetPct', a.dailyTargetPct) : num('dailyTarget', a.dailyTarget), targetHint(a));
     if (kind === 'demo') h += fr('Keep trading past limits', chk('testing', a.testing), a.testing ? 'on: losses, daily limits, trade count and Trading guard do not pause the bot' : 'for testing on demo');
     h += '</div>';
     h += det('s:more', 'More limits and timing', fr('Max trades a day', num('maxTrades', a.maxTrades), '0 = off') + fr('Seconds between trades', num('cooldown', a.cooldown)) + fr('Latest entry (s)', num('maxLate', a.maxLate), 'after the signal') + fr('Hard cap per trade', num('maxStake', a.maxStake)) + fr('Cap % of balance', num('maxStakePct', a.maxStakePct)) + fr('Obey the Trading guard', chk('followGuard', a.followGuard)), false, 'sec');
@@ -1029,7 +1088,7 @@
     h += det('s:chart', 'Chart and strategy list', fr(`Follow my chart's timeframe`, chk('followChart', a.followChart), `now: ${chartNow() ? tfLabel(chartNow()) : 'unknown'}`) + `<div class="mut sm">Only signals for the timeframe your own Quotex chart is on are traded (15 s, 30 s, 1, 5 and 15 minute signals exist; a 15 s or 30 s chart gets its own fast signals for the pair that is open).</div><button class="btn stop" style="margin-top:6px" data-a="strategies">Refresh the strategy list</button>`, false, 'sec');
     h += det('s:feed', 'Chart data (own feed)', `<div class="mut sm">The bot reads the prices and the candle history your Quotex tab already receives and offers them to your Tradzen server, so it works without the Tradzen Sniffer. If the Sniffer is on the same page it stays quiet. Nothing private is sent: no balance, orders or login.</div><div style="margin-top:6px"><button class="btn ${S.feed && S.feed.on === false ? '' : 'stop'}" data-a="ownfeed" data-v="${S.feed && S.feed.on === false ? 'on' : 'off'}">${S.feed && S.feed.on === false ? 'Switch the own feed on' : 'Switch the own feed off'}</button></div>`, false, 'sec');
     h += det('s:look', 'Look and motion', fr('Animations', `<select data-ui="motion"><option value="full" ${S.ui.motion === 'system' ? '' : 'selected'}>Always on</option><option value="system" ${S.ui.motion === 'system' ? 'selected' : ''}>Follow my system setting</option></select>`, 'progress, scan line, pills') + `<div class="mut sm">If Windows has "Show animations" switched off, Chrome tells pages to hold still: with "Follow my system setting" the panel then stops its decorative motion (the progress bars keep moving).</div>`, false, 'sec');
-    h += det('s:voice', 'Voice', fr('Voice explanation', `<select data-g="voice"><option value="trades" ${S.cfg.voice === 'trades' ? 'selected' : ''}>Trades, results, stops</option><option value="all" ${S.cfg.voice === 'all' ? 'selected' : ''}>Also skipped signals</option><option value="off" ${S.cfg.voice === 'off' ? 'selected' : ''}>Off</option></select>`) + `<div class="mut sm">Speaks the same explanation the panel shows, with your browser's own voice. Click anywhere on the Quotex page once after loading it, or Chrome stays silent.</div><button class="btn stop" style="margin-top:6px" data-a="voice">Test the voice</button>`, false, 'sec');
+    h += det('s:voice', 'Voice', fr('Voice explanation', `<select data-g="voice"><option value="trades" ${S.cfg.voice === 'trades' ? 'selected' : ''}>Trades, results, stops</option><option value="all" ${S.cfg.voice === 'all' ? 'selected' : ''}>Also skipped signals</option><option value="off" ${S.cfg.voice === 'off' ? 'selected' : ''}>Off</option></select>`) + fr('How much it says', `<select data-g="voiceLength"><option value="short" ${S.cfg.voiceLength === 'short' ? 'selected' : ''}>Short: key points</option><option value="full" ${S.cfg.voiceLength === 'full' ? 'selected' : ''}>Full explanation</option></select>`) + fr('Voice', voiceSelect()) + `<div class="mut sm" data-voiceline>${voiceLine()}</div><button class="btn stop" style="margin-top:6px" data-a="voice">Test the voice</button>`, false, 'sec');
     h += det('s:arm', 'Live arming', fr('Stay armed (minutes)', `<input data-g="armMinutes" value="${S.cfg.armMinutes}">`), false, 'sec');
     h += det('s:check', 'Page check', `<button class="btn stop" data-a="check">Check this page now</button>${S.check ? `<div style="margin-top:6px">${S.check.map((r) => `<div class="${r.ok ? 'ok' : 'no'}">${r.ok ? '✓' : '✗'} ${esc(r.label)} <span class="mut">${esc(r.detail || '')}</span></div>`).join('')}</div>` : ''}`, false, 'sec');
     h += det('s:sel', 'Page selectors', `<div class="mut sm">Only if a control is not found: a CSS selector per control; leave empty to find it by its text.</div>${['buy', 'sell', 'stake', 'time', 'pair'].map((k) => fr(k, `<input data-s="${k}" value="${esc(S.cfg.selectors[k] || '')}">`)).join('')}`, false, 'sec');
@@ -1251,7 +1310,11 @@
     }
     else if (a === 'take') { const aw = S.awaiting; if (!aw) return; S.awaiting = null; S.busyExec = true; setStatus('work', 'Placing…'); try { await fire(aw.ev, aw.plan, true); } finally { S.busyExec = false; render(); } }
     else if (a === 'drop') { if (S.awaiting) logDecision(S.awaiting.ev, { action: 'skip', code: 'user-skip', why: 'You skipped it.' }); S.awaiting = null; setStatus('skip', 'Skipped.'); }
-    else if (a === 'voice') { const ok = voice.say('Voice is on. The bot will explain every trade it takes, and its result.', true); if (!ok) setStatus('bad', 'This browser did not start the voice. Click on the Quotex page once and try again.'); }
+    else if (a === 'voice') {
+      const sample = S.cfg.voiceLength === 'short' ? 'Call, EUR USD. Stake 50, 1 minute.' : 'Voice is on. The bot will explain every trade it takes, and its result.';
+      if (voice.kokoro()) { const r = await voice.ask('say', sample); if (!r || !r.ok) setStatus('idle', r && r.state === 'error' ? 'Kokoro did not start: ' + r.err : 'Kokoro is still getting ready. Press "Test the voice" again in a moment.'); }
+      else if (!voice.say(sample, true)) setStatus('bad', 'This browser did not start the voice. Click on the Quotex page once and try again.');
+    }
     else if (a === 'tap') await testTap(v === 'PUT' ? 'PUT' : 'CALL');
     else if (a === 'resetstats') { S.ui.statsFrom = Math.floor(nowS()); store.set({ ui: S.ui }); render(true); }
     else if (a === 'strategies') { await loadStrategies(true); S.settingsDirty = true; render(true); }
@@ -1299,7 +1362,7 @@
     }
     else if (g) { S.cfg = C.normalizeConfig({ ...S.cfg, [g]: el.value }); }
     else if (s) { S.cfg.selectors = { ...S.cfg.selectors, [s]: el.value.trim() }; page = PG.create(document, window, S.cfg.selectors); }
-    await saveCfg(); S.settingsDirty = true; render(true);
+    await saveCfg(); if (g === 'voice' || g === 'voiceName') voice.warm(); S.settingsDirty = true; render(true);
   }
 
   // ------------------------------------------------------------------ start
@@ -1312,6 +1375,8 @@
     setStatus('idle', 'Stopped. Choose the account, check the page, then press Start.');
     try { chrome.storage.onChanged.addListener((ch, area) => { if (area === 'local' && ch.cfg && !S.busyExec) { const nv = C.normalizeConfig(ch.cfg.newValue); if (JSON.stringify(nv) !== JSON.stringify(S.cfg)) { S.cfg = nv; page = PG.create(document, window, S.cfg.selectors); S.settingsDirty = true; render(true); } } }); } catch (_) { /* ignore */ }
     loadStrategies(true).catch(() => {});
+    voice.warm();
+    setInterval(() => { if (voice.kokoro() && S.cfg.voice !== 'off' && (!S.tts || S.tts.state !== 'ready' || S.ui.tab === 'set')) voice.ask('status').catch(() => {}); }, 2000);
     if (v.tzbPreview) showPreview(true);                                        // left open last time
     const frame = () => { try { paintBars(); } catch (_) { /* a frame must never stop the next one */ } requestAnimationFrame(frame); }; requestAnimationFrame(frame);
     (async () => { for (;;) { const t0 = Date.now(); try { await poll(); } catch (_) { /* keep going */ } await new Promise((r) => setTimeout(r, S.cfg.enabled ? Math.max(40, 400 - (Date.now() - t0)) : 1500)); } })();      // one poll after another: while the bot runs the server holds each one until a signal exists
