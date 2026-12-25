@@ -140,8 +140,8 @@
       setValue(i, String(x));
       return await waitFor(() => stakeNow() === shown, 1500, 50) ? shown : null;
     }
-    /** Quotex's time box has two modes: a duration (00:00:15) and a clock time of day (22:31, the moment the trade ends). The bot works in durations. A value with only two parts is the
-     *  clock mode: press the "Switch time" link under the box and wait until the box shows a duration again. */
+    /** Quotex's time box has two modes: a duration (00:00:15) and a clock time of day (22:31, the moment the trade ends). A value with only two parts is the clock mode; the "Switch time"
+     *  link under the box goes from one to the other. setSeconds works in the first, setClock in the second. */
     const switchTime = () => leaves((t) => /^switch\s*time$/i.test(t.trim()), 4).find((el) => visible(el) && inPanel(el)) || null;
     async function ensureDuration() {
       const i = inputs().time;
@@ -168,6 +168,70 @@
       const got = timeNow();
       if (near(got)) return { ok: true, sec: got, snapped: true };
       return { ok: false, why: `The time box shows ${got} s instead of ${sec} s.` };
+    }
+
+    // ---------------------------------------------------------------- clock mode: the box holds the moment the trade ends
+    const timeMode = () => { const i = inputs().time; return i && (i.value.match(/:/g) || []).length === 1 && switchTime() ? 'clock' : 'timer'; };
+    const timeText = () => { const i = inputs().time; return i ? String(i.value).trim() : null; };
+    const DAY = 1440, wrap = (m) => ((m % DAY) + DAY) % DAY, two = (v) => String(v).padStart(2, '0');
+    const nearest = (m) => (wrap(m) > DAY / 2 ? wrap(m) - DAY : wrap(m));
+    let zone = null;                                   // minutes east of UTC of the clock times Quotex shows, once known
+    /** A "UTC+5:30" written on the page, if there is one. */
+    function zoneLabel() {
+      const re = /\bUTC\s?([+\-\u2212])\s?(\d{1,2})(?::?([0-5]\d))?\b/i;
+      const el = leaves((t) => re.test(t), 3).find(visible), m = el && re.exec(txt(el));
+      return m ? (m[1] === '+' ? 1 : -1) * (Number(m[2]) * 60 + Number(m[3] || 0)) : null;
+    }
+    /** From the box itself: it offers a moment a few minutes ahead at most, in a zone a whole number of quarter hours from the browser's. null when what it shows cannot be read that way. */
+    function zoneFromBox(now) {
+      const shown = secondsOf(timeText());             // for "05:34" that is the minute of the day
+      if (shown === null) return null;
+      const local = -new Date(now * 1000).getTimezoneOffset(), ahead = nearest(shown - Math.floor(now / 60) - local), shift = 15 * Math.floor(ahead / 15);
+      return ahead - shift <= 5 ? local + shift : null;
+    }
+    /** The - and + buttons on either side of the time box. */
+    function stepButtons(box) {
+      const r = rect(box), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+      const near = all('button,[role="button"]').concat(leaves((t) => /^[+\-\u2212\u2013]$/.test(t), 30).map((el) => el.closest('button,[role="button"]') || el))
+        .filter((el) => el !== box && !el.contains(box) && visible(el));
+      const side = (sign) => {
+        const found = near.map((el) => { const b = rect(el); return { el, dx: (b.left + b.width / 2 - cx) * sign, dy: Math.abs(b.top + b.height / 2 - cy) }; })
+          .filter((x) => x.dx > 0 && x.dx <= 200 && x.dy <= Math.max(20, r.height / 2 + 5)).sort((a, b) => a.dx - b.dx)[0];
+        return found ? found.el : null;
+      };
+      return { minus: side(-1), plus: side(1) };
+    }
+    async function nudge(btn) { const was = timeText(); press(btn); return !!await waitFor(() => timeText() !== was, 300, 20); }
+    async function ensureClock() {
+      if (!inputs().time) return { ok: false, why: 'The time box was not found.' };
+      if (timeMode() === 'clock') return { ok: true };
+      const sw = switchTime();
+      if (!sw) return { ok: false, why: 'No "Switch time" link was found, so the time box cannot be put in clock mode.' };
+      press(sw.closest('button,[role="button"],a') || sw);
+      return await waitFor(() => timeMode() === 'clock', 1500) ? { ok: true } : { ok: false, why: 'Pressing "Switch time" did not put the time box in clock mode.' };
+    }
+    /** Set the box to the clock time of `until` (seconds since 1970). `now` is the server's clock. */
+    async function setClock(until, now) {
+      const sw = await ensureClock();
+      if (!sw.ok) return sw;
+      let off = zoneLabel();
+      if (off === null) off = zone !== null ? zone : zoneFromBox(now);
+      if (off === null) {                              // the box holds a moment far from now: take it down to the earliest it offers, and read that
+        const { minus } = stepButtons(inputs().time);
+        for (let n = 0; minus && n < 30; n++) if (!await nudge(minus)) break;
+        off = zoneFromBox(now);
+      }
+      if (off === null) return { ok: false, why: `The time box shows ${timeText()}: the bot cannot tell which time zone that is, so it cannot set the candle's closing time.` };
+      zone = off;
+      const minute = wrap(Math.floor(until / 60) + off), want = `${two(Math.floor(minute / 60))}:${two(minute % 60)}`, done = { ok: true, clock: want };
+      if (timeText() === want) return done;
+      setValue(inputs().time, want);
+      if (await waitFor(() => timeText() === want, 250, 30)) return done;
+      for (let n = 0; n < 40 && timeText() !== want; n++) {        // a box that does not take typing: step it with its own buttons
+        const at = secondsOf(timeText()), buttons = stepButtons(inputs().time), btn = at === null ? null : nearest(minute - at) > 0 ? buttons.plus : buttons.minus;
+        if (!btn || !await nudge(btn)) break;
+      }
+      return timeText() === want ? done : { ok: false, why: `The time box shows ${timeText()} instead of ${want} (the candle's closing time).` };
     }
 
     // ---------------------------------------------------------------- the buttons
@@ -201,7 +265,7 @@
         const t = txt(e);
         if (!/asset:/i.test(t) || !/investment:/i.test(t)) continue;
         const m = (re) => { const x = re.exec(t); return x ? x[1].trim() : null; }, type = m(/type:\s*(buy|sell|up|down|call|put)/i), time = m(/time:\s*(\d{1,2}:\d{2}(?::\d{2})?)/i);
-        return { asset: m(/asset:\s*(.+?)\s*type:/i), side: type ? (SIDE_WORDS.CALL.includes(type.toLowerCase()) ? 'CALL' : 'PUT') : null, amount: numberOf(m(/investment:\s*[^\d]{0,4}(\d[\d.,\s]*)/i)),
+        return { time, asset: m(/asset:\s*(.+?)\s*type:/i), side: type ? (SIDE_WORDS.CALL.includes(type.toLowerCase()) ? 'CALL' : 'PUT') : null, amount: numberOf(m(/investment:\s*[^\d]{0,4}(\d[\d.,\s]*)/i)),
                  seconds: time ? secondsOf(time) : null, yes: yes.closest('button,[role="button"]') || yes, no: no.closest('button,[role="button"]') || no };
       }
       return null;
@@ -296,7 +360,7 @@
       return to === path ? null : l.origin + to + l.search;
     }
 
-    return { chartSeconds, chartLabels, account, balance, pair, payout, inputs, stakeNow, timeNow, setStake, stakeCeiling, setSeconds, button, press, tradeConfirm, selectPair, tabs, snapshot, selfTest, otherAccountUrl, sameName };
+    return { chartSeconds, chartLabels, account, balance, pair, payout, inputs, stakeNow, timeNow, timeMode, timeText, setStake, stakeCeiling, setSeconds, setClock, button, press, tradeConfirm, selectPair, tabs, snapshot, selfTest, otherAccountUrl, sameName };
   }
 
   const api = { create, norm };

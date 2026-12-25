@@ -502,6 +502,8 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     assert(/CALL signal/.test(text) && /trade candle/.test(text), text);
     p.bot.S.judge = { ...p.bot.S.judge, dir: 'SKIP', trend: 1, watch: [{ kind: 'fill', what: 'swing', dir: 'CALL', level: 1.05, ref: [open - tf, 1.04, 1.16, 1.03, 1.14], left: 2, cover_min: 0.9, cover_max: 1.15, min_body: 0.5 }] };
     text = meter(); assert(/CALL (waiting|building)/.test(text) && /fills the last swing/.test(text) && /Trend up/.test(text) && /last swing/.test(text), text);
+    p.bot.S.judge = { ...p.bot.S.judge, watch: [{ kind: 'retest', dir: 'PUT', level: 1.2, reach: 1.19, ref: [open - tf, 1.1, 1.15, 1.09, 1.14], got: null, left: 0, cover: 0.7, min_body: 0.4, size: 0.001 }] };
+    text = meter(); assert(/PUT waiting/.test(text) && /old swing low/.test(text) && /Level reached/.test(text), text);
     p.bot.S.judge = { ...p.bot.S.judge, watch: [] }; text = meter(); assert(/Nothing can signal/.test(text) && /Trend up/.test(text), text);
     p.bot.S.judge = { ...p.bot.S.judge, dir: 'SKIP', watch: null }; assert.strictEqual(meter(), '', 'a strategy without zones has no meter');
     assert.strictEqual(p.log.buy, 0, 'the meter never trades');
@@ -668,6 +670,38 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     assert.deepStrictEqual(answers, [wrong ? 'no' : 'yes'], p.bot.S.status.text);
     if (wrong) { assert.strictEqual(p.bot.S.ledger.length, 0); assert(/different trade \(stake 500\)/.test(p.bot.S.status.text), p.bot.S.status.text); await sleep(150); assert.strictEqual(p.bot.S.killed, null); }
     else { await p.confirm(1); assert.strictEqual(p.bot.S.ledger.length, 1); }
+  }
+
+  // ---- clock mode: the box is left in clock mode and set to the time the candle closes; Quotex's confirm box may say that time back
+  {
+    const c = await start({ pageOpts: { clockTime: true } });
+    const close = (Math.floor(NOW() / 60) + 1) * 60, off = -new Date().getTimezoneOffset();
+    const hhmm = (t) => { const m = (((Math.floor(t / 60) + off) % 1440) + 1440) % 1440; return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`; };
+    const t = c.d.getElementById('time'); t.value = hhmm(close + 60); let switched = 0; c.d.getElementById('swt').addEventListener('click', () => switched++);
+    await c.bot.setEnabled(true); await c.bot.handleSignal(signal({ id: 901, target_t: close - 60, expire_t: close }));
+    const late = NOW() - (close - 60) > 8;                                      // (the entry is refused as too late when the test runs late in a minute)
+    if (!late) {
+      assert.strictEqual(t.value, hhmm(close), JSON.stringify(c.bot.S.status)); assert.strictEqual(switched, 0, 'clock mode is kept');
+      assert.strictEqual(c.log.buy, 1); assert.strictEqual(c.bot.S.ledger[0].expireAt, close, 'it ends with the candle');
+    }
+    const d = await start({ pageOpts: { clockTime: true } });                   // the same with an entry that is on time whatever the second is
+    const at = NOW(), end = (Math.floor(at / 60) + 2) * 60; d.d.getElementById('time').value = hhmm(end + 60);
+    const said = [];                                                             // Quotex asks to confirm, naming the clock time
+    d.d.getElementById('buy').addEventListener('click', () => {
+      const box = d.d.createElement('div'); box.setAttribute('data-r', '500,150,300,400');
+      box.innerHTML = `<div><span>Asset:</span><span>${d.d.getElementById('pname').textContent}</span></div><div><span>Type:</span><span>Buy</span></div><div><span>Investment:</span><span>${parseFloat(d.d.getElementById('stake').value).toFixed(2)} $</span></div>`
+        + `<div><span>Time:</span><span>${d.d.getElementById('time').value}</span></div><button class="y">Yes, proceed</button><button class="n">No, go back</button>`;
+      d.d.body.appendChild(box);
+      box.querySelector('.y').addEventListener('click', () => { said.push('yes'); box.remove(); }); box.querySelector('.n').addEventListener('click', () => { said.push('no'); box.remove(); });
+    });
+    await d.bot.setEnabled(true); await d.bot.handleSignal(signal({ id: 902, target_t: at - 1, expire_t: end, tf: 60 }));
+    assert.strictEqual(d.log.buy, 1, JSON.stringify(d.bot.S.status)); assert.strictEqual(d.d.getElementById('time').value, hhmm(end)); assert.strictEqual(d.bot.S.ledger[0].expireAt, end);
+    for (let i = 0; i < 40 && !said.length; i++) await sleep(10);
+    assert.deepStrictEqual(said, ['yes'], d.bot.S.status.text);
+    const e = await start({ pageOpts: { clockTime: true } });                   // "Test the buttons" keeps clock mode too: it ends on a full minute
+    e.d.getElementById('time').value = hhmm(NOW() + 120); e.w.confirm = () => true;
+    assert.strictEqual(await e.bot.testTap('CALL'), true, e.bot.S.status.text); assert.strictEqual(e.log.buy, 1);
+    assert.strictEqual(e.bot.S.ledger[0].expireAt % 60, 0); assert(e.bot.S.ledger[0].expireAt - NOW() >= 29 && /^\d\d:\d\d$/.test(e.d.getElementById('time').value));
   }
 
   console.log('flow tests passed');

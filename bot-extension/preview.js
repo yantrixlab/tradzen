@@ -10,7 +10,7 @@
   'use strict';
   const EVERY = 300;               // ms between redraws; a new pair or timeframe redraws at once
   const TOP_CLEAR = 142;           // px from the top of the window left free for Quotex's header and pair tabs
-  const COL = { bg: '#0f1424', grid: 'rgba(255,255,255,.06)', text: '#8a94a8', up: '#22c55e', dn: '#ef4444', demand: '#22ff55', supply: '#ff1f8f', label: '#ffe600', mark: '#ffe600', line: '#ffffff', price: '#3b9dff' };
+  const COL = { bg: '#0f1424', grid: 'rgba(255,255,255,.06)', text: '#8a94a8', up: '#22c55e', dn: '#ef4444', demand: '#22ff55', supply: '#ff1f8f', label: '#ffe600', mark: '#ffe600', level: '#39ff14', line: '#ffffff', price: '#3b9dff' };
 
   /** Where Quotex's chart is: the page's biggest canvas, running on to the right as far as the trade panel, below the pair tabs. */
   function chartRect(doc, win) {
@@ -95,7 +95,14 @@
       if (b.t < first) continue;
       ctx.beginPath(); ctx.moveTo(X(index(b.from)), Y(b.price)); ctx.lineTo(X(index(b.t)), Y(b.price)); ctx.stroke();
     }
-    ctx.setLineDash([]); ctx.globalAlpha = 0.7;
+    ctx.setLineDash([]); ctx.globalAlpha = 0.9; ctx.strokeStyle = COL.level; ctx.lineWidth = 1.5;
+    for (const v of data.levels || []) {                    // broken swing highs / lows price may come back to
+      if (v.price > hi || v.price < lo) continue;
+      const y = Y(v.price);
+      ctx.beginPath(); ctx.moveTo(X(index(v.t)), y); ctx.lineTo(right, y); ctx.stroke();
+      ctx.fillStyle = COL.level; ctx.fillText('LEVEL', right - 44, y - 8);
+    }
+    ctx.strokeStyle = COL.line; ctx.lineWidth = 1; ctx.globalAlpha = 0.7;
     const zz = zigzag((data.swings || []).filter((s) => s.t >= first));
     if (zz.length > 1) { ctx.beginPath(); zz.forEach((s, i) => (i ? ctx.lineTo(X(index(s.t)), Y(s.price)) : ctx.moveTo(X(index(s.t)), Y(s.price)))); ctx.stroke(); }
     ctx.globalAlpha = 1;
@@ -191,7 +198,7 @@
         if (!on || want !== symbol + '|' + tf) return;                  // the pair changed while the answer was on its way
         if (!res) why = 'the extension did not answer - reload this tab';
         else if (!res.ok) why = res.why || res.err || 'no answer from the server';
-        else { marks = { zones: res.zones, signals: res.signals, swings: res.swings, breaks: res.breaks }; marked = stamp; why = ''; }
+        else { marks = { zones: res.zones, signals: res.signals, swings: res.swings, breaks: res.breaks, levels: res.levels }; marked = stamp; why = ''; }
         if (why) retryAt = Date.now() + 3000;
         paint();
       } finally { busy = false; }

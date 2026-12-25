@@ -1687,7 +1687,7 @@ class Engine:
         for t, o, h, l, c in candles:
             series.put({"t": int(t), "o": o, "h": h, "l": l, "c": c, "n": 1})
         rows = series.bridged_tail(tf)[0][-evaluator.lookback({"indicators": [{"type": "shift"}]}):]          # read the way the strategy reads its own series
-        out = {"zones": [], "signals": [], "swings": [], "breaks": [], "have": len(rows)}
+        out = {"zones": [], "signals": [], "swings": [], "breaks": [], "levels": [], "have": len(rows)}
         if len(rows) < 2:
             return out
         an = shiftzones.analyse(evaluator.build_df(rows))
@@ -1700,6 +1700,9 @@ class Engine:
         out["signals"] = [{"t": t(i), "dir": side} for i, side in sorted(found) if (i, "PUT" if side == "CALL" else "CALL") not in found]
         out["swings"] = [{"t": t(s["i"]), "kind": s["kind"], "price": s["price"]} for s in an["swings"] if s["i"] >= first]
         out["breaks"] = [{"t": t(b["i"]), "from": t(b["from"]), "price": b["price"], "dir": b["dir"]} for b in an["breaks"] if b["i"] >= first]
+        way, last = int(an["trend"][-1]), rows[-1]["c"]          # the broken swing levels the strategy is waiting at, nearest first
+        waiting = sorted((x for x in an["levels"] if x["left"] and x["dir"] == way), key=lambda x: abs(last - x["price"]))[:4]
+        out["levels"] = [{"t": t(x["i"]), "price": x["price"], "dir": x["dir"]} for x in waiting]
         return out
 
     def mychart(self, uid: int, symbol: str | None = None, tf: int | None = None) -> dict:

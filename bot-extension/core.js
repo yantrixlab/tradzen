@@ -19,17 +19,18 @@
   const RECOVERY = ['off', 'mtg', 'fib'];                      // after a loss: same stake / the stake that wins the loss back / the Fibonacci sequence
   const MTG_WHEN = ['next', 'signal'];                         // the recovery trade: at once, same pair and side (the next candle) / with the next signal
   const AIMS = ['loss', 'profit'];                             // MTG: a win gives back what was lost / the loss plus the first stake's normal win
+  const TIME_MODES = ['auto', 'clock', 'timer'];              // Quotex's time box: as it stands / the clock time the trade ends / a duration
   const FIB = [1, 2, 3, 5];                                    // Fibonacci: times the first stake, for the first trade and steps 1 to 3
 
   const DEFAULT_ACCOUNT = {
     demo: {
       mode: 'auto', stakeKind: 'fixed', stake: 1, stakePct: 1, maxStake: 10, maxStakePct: 100, recovery: 'off', mtgSteps: 1, mtgWhen: 'next', mtgAim: 'loss',
-      autoSwitch: false, switchAfter: 3, waitPrice: false, waitSec: 3, earlyEntry: false, earlySec: 1, testing: false, proof: 'off', minSample: 30, minPayout: 70, tiers: 'AB', otc: true, live: true, allow: '', block: '', strategies: [],
+      timeMode: 'auto', autoSwitch: false, switchAfter: 3, waitPrice: false, waitSec: 3, earlyEntry: false, earlySec: 1, testing: false, proof: 'off', minSample: 30, minPayout: 70, tiers: 'AB', otc: true, live: true, allow: '', block: '', strategies: [],
       maxTrades: 50, maxLosses: 5, dailyLoss: 0, dailyTarget: 0, cooldown: 0, maxLate: 8, followGuard: true, followChart: true, expiry: 'candle', expirySec: 60,
     },
     live: {
       mode: 'confirm', stakeKind: 'fixed', stake: 1, stakePct: 1, maxStake: 2, maxStakePct: 2, recovery: 'off', mtgSteps: 1, mtgWhen: 'next', mtgAim: 'loss',
-      autoSwitch: false, switchAfter: 3, waitPrice: false, waitSec: 3, earlyEntry: false, earlySec: 1, testing: false, proof: 'proven', minSample: 100, minPayout: 80, tiers: 'A', otc: true, live: true, allow: '', block: '', strategies: [],
+      timeMode: 'auto', autoSwitch: false, switchAfter: 3, waitPrice: false, waitSec: 3, earlyEntry: false, earlySec: 1, testing: false, proof: 'proven', minSample: 100, minPayout: 80, tiers: 'A', otc: true, live: true, allow: '', block: '', strategies: [],
       maxTrades: 10, maxLosses: 2, dailyLoss: 5, dailyTarget: 0, cooldown: 60, maxLate: 6, followGuard: true, followChart: true, expiry: 'candle', expirySec: 60,
     },
   };
@@ -41,6 +42,16 @@
   const text = (v, d) => (typeof v === 'string' ? v.slice(0, 400) : d);
   const keyList = (v, d) => (Array.isArray(v) ? [...new Set(v.filter((x) => (typeof x === 'string' || typeof x === 'number') && String(x).trim()).map((x) => String(x).trim().slice(0, 60)))].slice(0, 100) : d);
   /** The key of the strategy behind a signal: its id (names can change), else its name. */
+  /** How the end of a trade is to be put into Quotex's time box. In clock mode the box holds the moment it ends (whole minutes), so it ends exactly with its candle. boxMode: what the box
+   *  shows now; sec: the length decide() chose; now: the server's clock. out: { clock: false, why? } = set a duration, or { clock: true, until }. */
+  function expiryPlan(a, ev, boxMode, sec, now) {
+    if (!(a.timeMode === 'clock' || (a.timeMode === 'auto' && boxMode === 'clock'))) return { clock: false };
+    const tf = ev.tf || 60, close = ev.expire_t || (ev.target_t || Math.floor(now / tf) * tf) + tf;
+    const len = a.expiry === 'candle' ? tf : sec, until = close - tf + len;
+    if (len < 60 || until % 60 !== 0 || until <= now) return { clock: false, why: 'Clock mode ends on whole minutes and this trade does not, so the timer is used.' };
+    return { clock: true, until };
+  }
+
   const strategyKey = (ev) => (ev && ev.strategy_id !== undefined && ev.strategy_id !== null ? String(ev.strategy_id) : norm((ev && ev.strategy) || ''));
 
   /** Every stored setting goes through here, so a bad or hand-edited value can never make the bot riskier than its limits say. */
@@ -51,7 +62,7 @@
       stake: num(r.stake, d.stake, 0.01, 100000), stakePct: num(r.stakePct, d.stakePct, 0.01, 100), maxStake: num(r.maxStake, d.maxStake, 0.01, 100000), maxStakePct: num(r.maxStakePct, d.maxStakePct, 0.01, 100),
       recovery: oneOf(r.recovery, RECOVERY, d.recovery), mtgSteps: Math.round(num(r.mtgSteps, d.mtgSteps, 0, 3)),          // 0 = no limit (MTG only)
       mtgWhen: oneOf(r.mtgWhen, MTG_WHEN, d.mtgWhen), mtgAim: oneOf(r.mtgAim, AIMS, d.mtgAim),
-      autoSwitch: bool(r.autoSwitch, d.autoSwitch), switchAfter: Math.round(num(r.switchAfter, d.switchAfter, 1, 20)),
+      timeMode: oneOf(r.timeMode, TIME_MODES, d.timeMode), autoSwitch: bool(r.autoSwitch, d.autoSwitch), switchAfter: Math.round(num(r.switchAfter, d.switchAfter, 1, 20)),
       waitPrice: bool(r.waitPrice, d.waitPrice), waitSec: Math.round(num(r.waitSec, d.waitSec, 1, 20)),
       earlyEntry: bool(r.earlyEntry, d.earlyEntry), earlySec: Math.round(num(r.earlySec, d.earlySec, 1, 3)),
       testing: kind !== 'live' && bool(r.testing, d.testing),                                   // "keep trading past the day limits": demo only, never real money
@@ -410,9 +421,19 @@
 
   // ------------------------------------------------------------------ the candle that is running: how much of the rule it meets
   /** The two set-ups that are not "a zone answered": kind 'break' (a weak bounce failed: a firm, not huge candle through the zone) and 'fill' (the last candle, or the whole last
-   *  swing, taken back by candles of the OTHER colour than the trade). */
+   *  swing, taken back by candles of the OTHER colour than the trade), and 'retest' (a broken swing level come back to and answered). */
   function otherSetup(w, { o, h, l, c }) {
     const call = w.dir === 'CALL', rng = h - l, body = Math.abs(c - o), eps = 1e-9;
+    if (w.kind === 'retest') {
+      const colour = call ? c > o : c < o, touched = w.reach === null || w.reach === undefined || (call ? l <= w.reach + eps : h >= w.reach - eps), held = call ? c >= w.level - eps : c <= w.level + eps;
+      const got = w.got ? [Math.min(w.got[0], l), Math.max(w.got[1], h)] : [l, h], whole = Math.max(w.ref[2] - w.ref[3], 1e-12);
+      const covers = Math.max(0, (Math.min(got[1], w.ref[2]) - Math.max(got[0], w.ref[3])) / whole), covered = covers >= w.cover - 1e-6;
+      const strong = rng > 0 && body >= w.min_body * rng - eps && body >= w.size - eps, ready = colour && touched && held && covered && strong;
+      const score = ready ? 100 : colour && touched ? Math.min(95, Math.round(35 + 35 * Math.min(1, covers / w.cover) + (strong ? 15 : 0) + (held ? 10 : 0))) : touched ? 25 : 10;
+      return { stage: ready ? 'ready' : colour && touched ? 'building' : 'waiting', dir: w.dir, score, item: w, covers, touched, held, strong,
+        checks: [{ k: 'zone', label: 'Level reached', ok: touched }, { k: 'colour', label: call ? 'Green candle' : 'Red candle', ok: colour },
+          { k: 'cover', label: `Takes back ${Math.floor(covers * 100)}% of ${Math.round(w.cover * 100)}%`, ok: colour && covered }, { k: 'body', label: 'Strong body', ok: colour && strong }] };
+    }
     if (w.kind === 'break') {
       const colour = call ? c > o : c < o, big = rng > 0 && body >= w.min_body * rng - eps && body >= w.size - eps, calm = rng <= w.max_range + eps, ready = colour && big && calm;
       const score = ready ? 100 : colour ? Math.min(95, Math.round(30 + 35 * Math.min(1, rng > 0 ? body / rng / w.min_body : 0) + 30 * Math.min(1, w.size > 0 ? body / w.size : 1) - (calm ? 0 : 30))) : 10;
@@ -436,7 +457,7 @@
   function setupState(watch, candle) {
     const list = Array.isArray(watch) ? watch : [], out = [];
     for (const w of candle ? list : []) {
-      if (w.kind === 'break' || w.kind === 'fill') { out.push(otherSetup(w, candle)); continue; }
+      if (w.kind && w.kind !== 'zone') { out.push(otherSetup(w, candle)); continue; }
       if (w.level === null || w.level === undefined) continue;
       const call = w.dir === 'CALL', { o, h, l, c } = candle, rng = h - l, body = Math.abs(c - o), back = call ? h - Math.max(o, c) : Math.min(o, c) - l;
       const colour = call ? c > o : c < o, beyond = call ? c > w.level : c < w.level;
@@ -486,6 +507,6 @@
     return null;
   }
 
-  const api = { pauseReason, setupState, switchCandidates, noLimit, RECOVERY, FIB, ladderState, recoveryStake, ladderPlan, recoveryName, DEFAULT_ACCOUNT, DEFAULT_GLOBAL, PROOF, MODES, STAKE_KINDS, normalizeAccount, normalizeConfig, breakEven, wilson, recordOf, proofOf, explain, dayKey, todayStats, decide, settle, parseOrders, pct, money, norm, reportDelta, decisionKey, strategyKey, speech };
+  const api = { pauseReason, expiryPlan, setupState, switchCandidates, noLimit, RECOVERY, FIB, ladderState, recoveryStake, ladderPlan, recoveryName, DEFAULT_ACCOUNT, DEFAULT_GLOBAL, PROOF, MODES, STAKE_KINDS, normalizeAccount, normalizeConfig, breakEven, wilson, recordOf, proofOf, explain, dayKey, todayStats, decide, settle, parseOrders, pct, money, norm, reportDelta, decisionKey, strategyKey, speech };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.TZB_CORE = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -33,7 +33,7 @@ While the bot runs, each time a candle of the chart on screen closes it asks you
 ## The setup meter and the entry
 A zone signals when a candle of its colour closes past the last candle of the other colour (strong body, small wick back), **or** when the wicks of one or more candles of its colour together cover 70% of that candle, however small their bodies. The candle to beat only has to **touch** the zone (a wick is enough), and the **first** candle that answers it signals on its own if it is firm (body half of its range or more, not tiny, little wick pointing back), without engulfing. If one of your day limits is used up (**Pause after losses**, daily loss, profit target, max trades), the panel says **NOT TRADING** and why. For testing, the **demo** account has **Keep trading past limits** (Settings, or the button on that notice): losses in a row, daily loss, profit target, trade count and the Trading guard no longer pause the bot. The real account has no such switch. While it is on, a **No limit** run whose next stake is more than the balance is given up and the next signal starts from the first stake (otherwise the bot waits and keeps the run).
 
-**Trend first:** the trend is the last change of the major structure. In an up-trend the bot buys demand and leaves supply alone (mirrored in a down-trend), unless the zone is the far end of a whole move and is met for the first time. Three more signals, all with the trend: a weak, mostly-wick bounce from a zone followed at once by a firm candle the other way; a pullback that fills 90% of the last candle after 4 or more candles one way; and a firm candle that completes the filling of a whole run of 3 or more.
+**Trend first:** the trend is the last change of the major structure. In an up-trend the bot buys demand and leaves supply alone (mirrored in a down-trend), unless the zone is the far end of a whole move and is met for the first time. Three more signals, all with the trend: a weak, mostly-wick bounce from a zone followed at once by a firm candle the other way; a pullback that fills 90% of the last candle after 4 or more candles one way; and a firm candle that completes the filling of a whole run of 3 or more. A fourth, also with the trend: a swing low (high) that a close has gone through is a **level**; when price comes back to it, short of any zone, a firm red (green) candle that takes back 70% of the last green (red) one is the signal. The preview draws these levels as bright green lines.
 
 With **Structure Shift Zones**, the Bot tab shows a **Setup meter** while a candle is running: the candle to beat, the running (signal) candle and the trade candle, the price to close past, and how much of the rule is met (colour, close past the level, body, wick). The percentage is **not a chance of winning**. It needs the server of the same version (it sends the watch list with each chart check).
 
@@ -51,6 +51,15 @@ Some accounts ask for a confirmation after Buy / Sell. The bot presses **Yes, pr
 ## Entering before the close
 
 Settings → **Enter before the close** (off by default, zone strategies only). Waiting for the signal candle to close costs a second or two of the trade candle. With this on, the bot places the trade **1, 2 or 3 seconds before** the close, once the running candle meets the rule and the server agrees it would signal if it closed as it stands. The trade lasts one candle, so it also ends that much before the trade candle does. The candle can still turn in the last moment; a trade already placed is not taken back. **Marginal entry** does not apply to these trades.
+
+## Clock mode and timer mode
+
+Quotex's time box can hold a duration (00:01:00) or the clock time the trade ends (05:34); "Switch time" goes between them. Settings -> **Time box**:
+- **As Quotex shows it** (default): the bot leaves the box in the mode you chose.
+- **Clock: ends with the candle**: the bot sets the time the candle closes, so the trade ends exactly with it.
+- **Timer: a duration**: the bot sets the number of seconds; Quotex rounds it to a length it offers.
+
+Trades shorter than a minute (15 s and 30 s charts) always use the timer. If the box cannot be set to the closing time, no trade is placed and the status says why.
 
 ## Quotex's own maximum per trade
 

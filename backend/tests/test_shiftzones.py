@@ -250,6 +250,22 @@ def test_a_bounce_that_is_all_wick_and_then_a_firm_candle_goes_through_the_zone(
         assert tip >= 0.45 * (wh - wl) - 1e-9 and wl <= x["hi"] and wh >= x["lo"], x
 
 
+def test_a_broken_swing_low_come_back_to_and_answered_is_a_put():
+    down = chart(14, 12, 12.8, 11, per=6)                               # a swing low at 12, closed under, price away at 11
+    back = [candle(11.0, 11.45), candle(11.45, 11.96)]                   # up again to the level
+    red = [candle(11.96, 11.4)]                                         # and sellers take it back
+    only = {"fill_run": 99, "swing_run": 99}
+    assert shiftzones.trend(frame(down)) == -1
+    assert signals(down + back + red, **only)[-1] == (len(down) + 2, "PUT"), signals(down + back + red, **only)
+    assert signals(mirror(down + back + red), **only)[-1] == (len(down) + 2, "CALL")
+    assert (len(down) + 2, "PUT") not in signals(down + back + [candle(11.96, 11.82)], **only)            # too little of the green one taken back
+    assert (len(down) + 1, "PUT") not in signals(down + [candle(11.0, 11.3), candle(11.3, 10.9)], **only)  # price never got back to the level
+    w = [x for x in shiftzones.watch(frame(down + back)) if x["kind"] == "retest"]
+    assert [x["dir"] for x in w] == ["PUT"] and abs(w[0]["level"] - 11.97) < 0.05, w
+    again = down + back + red + [candle(11.35, 11.9)] + [candle(11.96, 11.4)]
+    assert (len(again) - 1, "PUT") not in signals(again, **only)                                        # a level is answered once
+
+
 def test_nothing_looks_into_the_future_and_live_agrees_with_the_backtest():
     cs = walk(1500, 7)
     full = every(cs)
@@ -290,6 +306,13 @@ def test_the_watch_list_says_what_the_running_candle_has_to_do():
                 call = x["dir"] == "CALL"
                 if x["kind"] == "break":
                     if (c > o if call else c < o) and abs(c - o) >= x["min_body"] * (h - l) and x["size"] <= abs(c - o) and h - l <= x["max_range"]:
+                        got.add(x["dir"])
+                    continue
+                if x["kind"] == "retest":
+                    d, (rh, rl) = (1 if call else -1), (x["ref"][2], x["ref"][3])
+                    lo, hi = (l, h) if x["got"] is None else (min(x["got"][0], l), max(x["got"][1], h))
+                    if ((c - o) * d > 0 and (c - x["level"]) * d >= 0 and abs(c - o) >= x["min_body"] * (h - l) and abs(c - o) >= x["size"]
+                            and (x["reach"] is None or (l <= x["reach"] if call else h >= x["reach"])) and min(hi, rh) - max(lo, rl) >= x["cover"] * max(rh - rl, 1e-12)):
                         got.add(x["dir"])
                     continue
                 if x["kind"] == "fill":

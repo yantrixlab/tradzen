@@ -364,6 +364,32 @@ assert.deepStrictEqual(C.parseOrders('balance/update', { liveBalance: 5 }), []);
   assert.strictEqual(at({ ...fill, what: 'swing', min_body: 0.5 }, 10.04, 10.21, 9.8, 10.01).stage, 'building', 'a swing needs a firm candle');
 }
 
+// a broken swing low come back to
+{
+  const w = { kind: 'retest', dir: 'PUT', lo: null, hi: null, level: 10.0, reach: 9.99, ref: [0, 9.8, 9.97, 9.78, 9.95], got: null, left: 0, cover: 0.7, min_body: 0.4, size: 0.04 };
+  const at = (o, h, l, c, x = w) => C.setupState([x], { o, h, l, c });
+  assert.deepStrictEqual([at(9.95, 9.995, 9.8, 9.82).stage, at(9.95, 9.995, 9.8, 9.82).dir, at(9.95, 9.995, 9.8, 9.82).score], ['ready', 'PUT', 100]);
+  assert.strictEqual(at(9.95, 9.97, 9.8, 9.82).stage, 'waiting', 'short of the level');
+  assert.strictEqual(at(9.95, 9.995, 9.9, 9.91).stage, 'building', 'takes back too little');
+  assert.strictEqual(at(9.95, 10.06, 9.8, 10.02).stage, 'waiting', 'a green candle');
+  assert.strictEqual(at(10.05, 10.06, 9.8, 10.01).stage, 'building', 'red, but it closed through the level');
+  assert.strictEqual(at(9.95, 9.96, 9.8, 9.82, { ...w, reach: null }).stage, 'ready', 'the level was reached by an earlier candle');
+}
+
+// clock mode: the trade ends exactly with its candle
+{
+  const a = (o) => C.normalizeAccount(o, 'demo'), open = 1_800_000_000, ev = { tf: 60, target_t: open, expire_t: open + 60 };
+  assert.strictEqual(a({}).timeMode, 'auto'); assert.strictEqual(a({ timeMode: 'nonsense' }).timeMode, 'auto');
+  assert.deepStrictEqual(C.expiryPlan(a({}), ev, 'clock', 58, open + 2), { clock: true, until: open + 60 }, 'auto follows the box');
+  assert.deepStrictEqual(C.expiryPlan(a({}), ev, 'timer', 58, open + 2), { clock: false });
+  assert.deepStrictEqual(C.expiryPlan(a({ timeMode: 'clock' }), ev, 'timer', 58, open + 2), { clock: true, until: open + 60 });
+  assert.deepStrictEqual(C.expiryPlan(a({ timeMode: 'timer' }), ev, 'clock', 58, open + 2), { clock: false });
+  assert.strictEqual(C.expiryPlan(a({}), { ...ev, tf: 15, expire_t: open + 15 }, 'clock', 13, open + 2).clock, false, 'a 15 s candle has no clock time');
+  assert.strictEqual(C.expiryPlan(a({}), { tf: 300, target_t: open, expire_t: open + 300 }, 'clock', 298, open + 2).until, open + 300);
+  assert.strictEqual(C.expiryPlan(a({ expiry: 'fixed', expirySec: 120 }), ev, 'clock', 120, open + 2).until, open + 120, 'a fixed length counts from the candle open');
+  assert.strictEqual(C.expiryPlan(a({}), { tf: 60, target_t: open + 60, expire_t: open + 120 }, 'clock', 60, open + 59).until, open + 120, 'entered early: the NEXT candle closes it');
+}
+
 // entering before the close: the setting, and a trade one whole candle long
 {
   assert.deepStrictEqual([C.normalizeAccount({}, 'demo').earlyEntry, C.normalizeAccount({}, 'demo').earlySec, C.normalizeAccount({ earlySec: 9 }, 'demo').earlySec], [false, 1, 3]);

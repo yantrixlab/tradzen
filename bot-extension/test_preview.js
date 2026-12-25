@@ -31,6 +31,11 @@ const yellow = r.calls.filter((c) => c[0] === 'strokeRect' && c[2].stroke === '#
 assert.strictEqual(yellow.length, 1, 'the signal candle is boxed in yellow');
 assert(r.texts().includes(data.forming.c.toFixed(3)) || r.texts().some((t) => String(t).startsWith('10.05')), 'the last price is the running candle: ' + r.texts().join());
 
+// ---- swing levels price may come back to are drawn as lines
+r = recorder();
+P.draw(r.ctx, { ...data, levels: [{ t: candles[30].t, price: 10.05, dir: -1 }, { t: candles[30].t, price: 99, dir: -1 }] }, 1200, 600);
+assert.strictEqual(r.texts().filter((x) => x === 'LEVEL').length, 1, 'one line on the chart, the far one left out');
+
 // ---- a narrow chart shows the newest candles only
 r = recorder();
 const small = P.draw(r.ctx, data, 300, 300);

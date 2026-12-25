@@ -233,9 +233,19 @@
       st = await page.setStake(d.stake);
     }
     if (!st.ok) return { ok: false, step: 'stake', why: st.why };
-    const sec = d.expirySec, tm = await page.setSeconds(sec);
+    const tm = await setTime(ev, d);
     if (!tm.ok) return { ok: false, step: 'time', why: tm.why };
-    return { ok: true, d, stake: d.stake, sec: tm.sec || sec };
+    return { ok: true, d, stake: d.stake, sec: tm.sec, clock: tm.clock, until: tm.until };
+  }
+  /** The time box: the clock time the trade ends (clock mode), else its length. */
+  async function setTime(ev, d) {
+    const a = acct(), how = C.expiryPlan(a, ev, page.timeMode(), d.expirySec, nowS());
+    if (how.clock) {
+      const r = await page.setClock(how.until, nowS());
+      return r.ok ? { ok: true, clock: r.clock, until: how.until, sec: Math.max(1, Math.round(how.until - nowS())) } : r;
+    }
+    const r = await page.setSeconds(d.expirySec);
+    return r.ok ? { ok: true, sec: r.sec || d.expirySec } : r;
   }
 
   function readiness(ev, plan) {
@@ -243,7 +253,8 @@
     if (s.account !== S.cfg.account) return `The page is on the ${(s.account || 'unknown').toUpperCase()} account, the bot is set to ${S.cfg.account.toUpperCase()}.`;
     if (!page.sameName(s.pair, ev.name || ev.symbol)) return `The chart shows ${s.pair || 'no pair'}, not ${ev.name}.`;
     if (s.stake === null || Math.abs(s.stake - plan.stake) > 0.005) return `The stake box shows ${s.stake}, expected ${plan.stake}.`;
-    if (s.seconds !== plan.sec) return `The time box shows ${s.seconds} s, expected ${plan.sec} s.`;
+    if (plan.clock) { if (page.timeText() !== plan.clock) return `The time box shows ${page.timeText()}, expected ${plan.clock}.`; }
+    else if (s.seconds !== plan.sec) return `The time box shows ${s.seconds} s, expected ${plan.sec} s.`;
     return null;
   }
 
@@ -271,8 +282,8 @@
       if (!a.ok && a.max) { learnCeiling(a.max); const again = await prepare(ev); if (!again.ok) return fail(ev, again); plan = again; }
       else {
         if (!a.ok) return fail(ev, { step: 'stake', why: a.why });
-        const b = await page.setSeconds(plan.sec); if (!b.ok) return fail(ev, { step: 'time', why: b.why });
-        plan.sec = b.sec || plan.sec;
+        const b = await setTime(ev, d); if (!b.ok) return fail(ev, { step: 'time', why: b.why });
+        Object.assign(plan, { sec: b.sec, clock: b.clock, until: b.until });
       }
     }
     if (nowS() - (ev.target_t || nowS()) > acct().maxLate) return fail(ev, { step: 'late', why: `Too slow: more than ${acct().maxLate} s passed since the entry moment.` });
@@ -286,17 +297,18 @@
     if (ev.early && !stillReady(ev)) return fail(ev, { step: 'decision', why: 'The signal candle turned before it closed: no trade.' });
     const side = plan.d.side, btn = page.button(side);
     if (!btn) return fail(ev, { step: 'button', why: `The ${side === 'CALL' ? 'Buy' : 'Sell'} button was not found.` });
+    if (plan.clock) plan.sec = Math.max(1, Math.round(plan.until - nowS()));       // what is left of the candle at the press
     const entry = { id: 'p' + ev.id, ts: nowS(), account: S.cfg.account, symbol: ev.symbol, name: ev.name, side, stake: plan.stake, payout: plan.d.payout, status: 'open', net: null, sig: ev.id, strategy: ev.strategy,
-                    why: plan.d.explain.short + (plan.d.step ? ` · ${C.recoveryName(acct())} step ${plan.d.step}` : ''), expireAt: nowS() + plan.sec, confirmed: false };
+                    why: plan.d.explain.short + (plan.d.step ? ` · ${C.recoveryName(acct())} step ${plan.d.step}` : ''), expireAt: plan.until || nowS() + plan.sec, confirmed: false };
     if (acct().recovery !== 'off') { Object.assign(entry, { step: plan.d.step, owed: plan.d.owed, base: plan.d.base, noLimit: C.noLimit(acct()) }); S.ladderEv = { sig: ev.id, ev }; }
     S.ledger.push(entry); saveLedger();
     S.pending = { entry, at: Date.now() };
     closeOldConfirm();
     page.press(btn);
-    answerConfirm(entry, plan.sec).catch(() => {});
+    answerConfirm(entry, plan).catch(() => {});
     placedToast(side, plan.stake, plan.sec, S.cfg.account);
     const after = ev.target_t && !ev.early ? Math.max(0, nowS() - ev.target_t) : null;          // how long after the trade candle opened: the figure to watch for late entries
-    logDecision(ev, plan.d, { note: `pressed ${side === 'CALL' ? 'Buy' : 'Sell'} at ${plan.stake}${after === null || after > 120 ? '' : `, ${after.toFixed(1)} s after the candle opened`}${how ? ', ' + how : ''}` });
+    logDecision(ev, plan.d, { note: `pressed ${side === 'CALL' ? 'Buy' : 'Sell'} at ${plan.stake}${after === null || after > 120 ? '' : `, ${after.toFixed(1)} s after the candle opened`}${how ? ', ' + how : ''}${plan.clock ? `, ends at ${plan.clock}` : ''}` });
     voice.sayKind('trade', { side, explain: plan.d.explain, stake: plan.stake, sec: plan.sec, step: plan.d.step });
     setStatus('work', `${side} ${ev.name} placed: waiting for the broker to confirm…`);
     setTimeout(() => {
@@ -311,14 +323,14 @@
   function closeOldConfirm() { const old = page.tradeConfirm(); if (old) page.press(old.no); }
   /** Quotex can ask "Do you confirm this trade?" after Buy / Sell (on by default on some accounts), and the trade waits for Yes. Yes is pressed only for the trade the bot has
    *  just pressed for: the same pair, side, stake and time. Anything else is turned down and the bot says what differed. */
-  async function answerConfirm(entry, sec) {
+  async function answerConfirm(entry, plan) {
     const until = Date.now() + 3000;
     while (Date.now() < until && S.pending && S.pending.entry === entry && !entry.confirmed) {
       await sleep(30);                                   // (first: whoever pressed has to finish saying so)
       const box = page.tradeConfirm();
       if (box) {
         const differs = !page.sameName(box.asset, entry.name) ? `pair ${box.asset}` : box.side !== entry.side ? 'side' : !(Math.abs(box.amount - entry.stake) < 0.005) ? `stake ${box.amount}`
-          : box.seconds !== sec ? `time ${box.seconds} s` : null;
+          : !sameTime(box, plan) ? `time ${plan.clock ? box.time : box.seconds + ' s'}` : null;
         if (!differs) { page.press(box.yes); return; }
         page.press(box.no);
         S.pending = null; S.ledger.splice(S.ledger.indexOf(entry), 1); saveLedger();
@@ -328,6 +340,8 @@
     }
   }
 
+  /** The time on Quotex's confirm box against what was set: in clock mode it may be said as the clock time or as what is left of it. */
+  const sameTime = (box, plan) => (!plan.clock ? box.seconds === plan.sec : box.time === plan.clock || (String(box.time).split(':').length === 3 && Math.abs(box.seconds - (plan.until - nowS())) <= 5));
   function fail(ev, p) {
     S.failures = (S.failures || 0) + 1;
     logDecision(ev, { action: 'skip', code: 'failed-' + (p.step || 'x'), why: p.why, explain: p.d && p.d.explain }, { note: 'not placed' });
@@ -346,23 +360,24 @@
     if (S.ledger.some((t) => t.status === 'open' && t.expireAt > nowS() - 5)) return bad('a trade is still open. Wait until it has finished.');
     if (s.account !== 'demo') return bad('this works on the DEMO account only, and this page is on ' + (s.account ? s.account.toUpperCase() : 'an unknown account') + '.');
     if (!s.pair) return bad('no pair was found on the page.');
-    const sec = 15, stake = Math.max(1, Math.floor(Math.min(a.stake, a.maxStake, s.balance || 1e9) + 1e-6));
-    if (!window.confirm(`Test tap: place ONE real trade on the DEMO account?\n\n${label.toUpperCase()} on ${s.pair}, stake ${C.money(stake)}, ${sec} seconds.\nIt uses demo money only.`)) return false;
+    const clock = a.timeMode === 'clock' || (a.timeMode === 'auto' && page.timeMode() === 'clock'), until = clock ? Math.ceil((nowS() + 30) / 60) * 60 : 0;
+    const sec = clock ? Math.round(until - nowS()) : 15, stake = Math.max(1, Math.floor(Math.min(a.stake, a.maxStake, s.balance || 1e9) + 1e-6));
+    if (!window.confirm(`Test tap: place ONE real trade on the DEMO account?\n\n${label.toUpperCase()} on ${s.pair}, stake ${C.money(stake)}, ${clock ? 'ending on the next full minute' : sec + ' seconds'}.\nIt uses demo money only.`)) return false;
     S.busyExec = true; setStatus('work', `Test tap: preparing ${label} on ${s.pair}…`); render(true);
     try {
       const st = await page.setStake(stake); if (!st.ok) return bad('could not set the stake: ' + st.why);
-      const tm = await page.setSeconds(sec); if (!tm.ok) return bad('could not set the time: ' + tm.why);
+      const tm = clock ? await page.setClock(until, nowS()) : await page.setSeconds(sec); if (!tm.ok) return bad('could not set the time: ' + tm.why);
       const n = snapshot();
       if (n.account !== 'demo') return bad('the page is no longer on the DEMO account.');
       if (n.stake === null || Math.abs(n.stake - stake) > 0.005) return bad(`the stake box shows ${n.stake}, expected ${stake}.`);
       const btn = page.button(side); if (!btn) return bad(`the ${label} button was not found on the page.`);
       const base = String(s.pair).replace(/\s*\(OTC\)\s*/i, '').replace(/[^A-Za-z0-9]/g, ''), symbol = base + (/\(OTC\)/i.test(s.pair) ? '_otc' : '');
       const entry = { id: 'p-test-' + Math.round(nowS()), ts: nowS(), account: 'demo', symbol, name: s.pair, side, stake, payout: n.payout || null, status: 'open', net: null, sig: 'test-' + Math.round(nowS()), strategy: 'Manual button test',
-                      why: 'You pressed "Test the buttons".', expireAt: nowS() + (tm.sec || sec), confirmed: false, test: true };
+                      why: 'You pressed "Test the buttons".', expireAt: until || nowS() + (tm.sec || sec), confirmed: false, test: true };
       S.ledger.push(entry); saveLedger(); S.pending = { entry, at: Date.now() };
       closeOldConfirm();
       page.press(btn);
-      answerConfirm(entry, tm.sec || sec).catch(() => {});
+      answerConfirm(entry, { sec: tm.sec || sec, clock: tm.clock, until }).catch(() => {});
       placedToast(side, stake, tm.sec || sec, 'demo');
       setStatus('work', `Test tap: pressed ${label} on ${s.pair}. Waiting for Quotex to confirm…`);
       setTimeout(() => {
@@ -987,6 +1002,7 @@
     h += fr('Switch pair if no setup', chk('autoSwitch', a.autoSwitch), 'goes through your open pair tabs');
     if (a.autoSwitch) h += fr('Switch after', sel('switchAfter', [[1, '1 candle'], [2, '2 candles'], [3, '3 candles'], [5, '5 candles'], [10, '10 candles']], a.switchAfter), 'without a setup');
     h += fr('Trade length', lenOpts);
+    h += fr('Time box', sel('timeMode', [['auto', 'As Quotex shows it'], ['clock', 'Clock: ends with the candle'], ['timer', 'Timer: a duration']], a.timeMode), 'under 1 minute is always a timer');
     h += fr('Enter before the close', chk('earlyEntry', a.earlyEntry), a.earlyEntry ? 'the trade goes in as the signal candle is closing (zone strategies)' : 'off: waits for the candle to close');
     if (a.earlyEntry) h += fr('How early', sel('earlySec', [[1, '1 second'], [2, '2 seconds'], [3, '3 seconds']], a.earlySec), 'the candle can still turn in that moment');
     h += fr('Marginal entry', chk('waitPrice', a.waitPrice), a.waitPrice ? 'waits for a better price, then takes it anyway' : 'off: enters as the candle opens');
@@ -1046,7 +1062,7 @@
     const trend = j.trend > 0 ? 'Trend up: it buys, and sells only a strong supply zone.' : j.trend < 0 ? 'Trend down: it sells, and buys only a strong demand zone.' : '';
     if (s.stage === 'none') return card('', 'none', 'Nothing can signal', `${trend} Watching the next candle.`.trim(), rem);
     if (s.stage === 'zone') return card(up ? 'up' : 'dn', 'zone', `At a ${up ? 'demand' : 'supply'} zone`, `Waiting for a ${up ? 'red' : 'green'} candle to touch ${price(w.lo)} – ${price(w.hi)}.`, rem);
-    if (w.kind === 'break' || w.kind === 'fill') return otherCard(j, s, live, rem, stop, trend);
+    if (w.kind && w.kind !== 'zone') return otherCard(j, s, live, rem, stop, trend);
     const level = price(w.level), word = up ? 'above' : 'below';
     const title = s.stage === 'both' ? 'Both sides at once: no signal' : `${up ? '▲ CALL' : '▼ PUT'} ${s.stage === 'ready' ? 'ready' : s.stage === 'building' ? 'building' : 'waiting'}`;
     const byWick = s.reach !== null && s.reach !== undefined && !s.covered ? ` Or the wick reaches ${price(s.reach)}.` : '';
@@ -1059,18 +1075,21 @@
     return card(up ? 'up' : 'dn', s.stage, title, need, rem, picture({ dir: s.dir, beat: w.ref && { o: w.ref[1], h: w.ref[2], l: w.ref[3], c: w.ref[4] }, beatName: s.first ? 'touched' : 'to beat', signal: live, zone: w, level: s.first ? null : w.level }) + chips +
       `<div class="mt-f">How much of your rule this candle meets now. Not a chance of winning.${w.left ? ` ${w.left} more candle${w.left === 1 ? '' : 's'} after this one may still do it.` : ''}</div>`, s.score);
   }
-  /** The meter for a weak bounce about to fail, or a candle / swing about to be filled. */
+  /** The meter for a weak bounce about to fail, a candle / swing about to be filled, or a swing level come back to. */
   function otherCard(j, s, live, rem, stop, trend) {
-    const w = s.item, up = s.dir === 'CALL', brk = w.kind === 'break', what = w.what === 'swing' ? 'swing' : 'candle';
+    const w = s.item, up = s.dir === 'CALL', brk = w.kind === 'break', retest = w.kind === 'retest', what = w.what === 'swing' ? 'swing' : 'candle';
     const title = s.stage === 'both' ? 'Both sides at once: no signal' : `${up ? '▲ CALL' : '▼ PUT'} ${s.stage === 'ready' ? 'ready' : s.stage === 'building' ? 'building' : 'waiting'}`;
+    const colour = up ? 'green' : 'red', swing = up ? 'swing high' : 'swing low';
     const need = s.stage === 'both' ? 'Strength both ways is indecision.'
-      : s.stage === 'ready' ? (stop ? 'Ready, but the bot is paused and will not trade it.' : `${brk ? 'The weak bounce is failing' : 'The last ' + what + ' is filled'}. If it closes like this, the bot ${up ? 'buys' : 'sells'} at the next open.`)
+      : s.stage === 'ready' ? (stop ? 'Ready, but the bot is paused and will not trade it.' : `${brk ? 'The weak bounce is failing' : retest ? 'The old ' + swing + ' held' : 'The last ' + what + ' is filled'}. If it closes like this, the bot ${up ? 'buys' : 'sells'} at the next open.`)
+      : retest ? (s.touched ? `At the old ${swing} ${price(w.level)}: needs a firm ${colour} candle that takes back ${Math.round(w.cover * 100)}% of the last ${up ? 'red' : 'green'} one.`
+        : `Needs to come back ${up ? 'down' : 'up'} to the old ${swing} ${price(w.level)}, then a firm ${colour} candle.`)
       : brk ? `The bounce from ${up ? 'supply' : 'demand'} was weak. Needs a firm ${up ? 'green' : 'red'} candle now.`
       : s.far ? `Gone too far past the last ${what}: no longer a pullback.`
       : `${up ? 'Up' : 'Down'}-trend: a ${up ? 'red' : 'green'} candle reaching ${price(w.level)} fills the last ${what}.`;
     const chips = `<div class="mt-ch">${s.checks.map((c) => `<span class="${c.ok ? 'ok' : ''}">${c.ok ? '✓' : '○'} ${esc(c.label)}</span>`).join('')}</div>`;
     return card(up ? 'up' : 'dn', s.stage, title, need, rem,
-      picture({ dir: s.dir, beat: { o: w.ref[1], h: w.ref[2], l: w.ref[3], c: w.ref[4] }, beatName: brk ? 'weak bounce' : 'last ' + what, signal: live, zone: brk ? w : null, level: brk ? null : w.level }) + chips +
+      picture({ dir: s.dir, beat: { o: w.ref[1], h: w.ref[2], l: w.ref[3], c: w.ref[4] }, beatName: brk ? 'weak bounce' : retest ? `last ${up ? 'red' : 'green'}` : 'last ' + what, signal: live, zone: brk ? w : null, level: brk ? null : w.level }) + chips +
       `<div class="mt-f">How much of your rule this candle meets now. Not a chance of winning. ${esc(trend)}</div>`, s.score);
   }
   const price = (v) => +(+v).toFixed(v >= 100 ? 3 : 5);

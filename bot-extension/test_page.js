@@ -51,6 +51,31 @@ const { build } = require('./test_fixture.js');
     assert.deepStrictEqual(await c.page.setSeconds(58), { ok: true, sec: 58 }); assert.strictEqual(pressed, 1); assert.strictEqual(t.value, '00:00:58');
     assert.deepStrictEqual(await c.page.setSeconds(30), { ok: true, sec: 30 }); assert.strictEqual(pressed, 1, 'already a duration: the switch is not pressed again');
     const stuck = build({ clockTime: true }); const r = await stuck.page.setSeconds(58); assert.strictEqual(r.ok, false); assert(/clock time/.test(r.why), r.why); }
+  // clock mode: the box is set to the time the candle closes, in whatever time zone Quotex shows
+  { const now = 1_800_000_000 + 2, until = 1_800_000_060, local = -new Date(now * 1000).getTimezoneOffset();
+    const hhmm = (t, off) => { const m = (((Math.floor(t / 60) + off) % 1440) + 1440) % 1440; return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`; };
+    for (const off of [local, local + 30, local - 90]) {
+      const c = build({ clockTime: true }), t = c.d.getElementById('time'); t.value = hhmm(now + 120, off);
+      assert.strictEqual(c.page.timeMode(), 'clock');
+      assert.deepStrictEqual(await c.page.setClock(until, now), { ok: true, clock: hhmm(until, off) }); assert.strictEqual(t.value, hhmm(until, off));
+    }
+    // from a duration: "Switch time" is pressed, then the closing time goes in
+    { const c = build(), t = c.d.getElementById('time'); c.d.getElementById('swt').addEventListener('click', () => { t.value = hhmm(now + 90, local); });
+      assert.strictEqual(c.page.timeMode(), 'timer'); assert.deepStrictEqual(await c.page.setClock(until, now), { ok: true, clock: hhmm(until, local) }); }
+    // a box that ignores typing is stepped with its own - and + buttons
+    { const c = build({ clockTime: true }), t = c.d.getElementById('time'); let held = hhmm(now + 300, local);
+      const move = (by) => { const [h, m] = held.split(':').map(Number), x = (h * 60 + m + by + 1440) % 1440; held = `${String(Math.floor(x / 60)).padStart(2, '0')}:${String(x % 60).padStart(2, '0')}`; t.value = held; };
+      t.value = held; t.addEventListener('change', () => { t.value = held; });
+      for (const [id, x, by] of [['less', 1060, -1], ['more', 1210, 1]]) { const b = c.d.createElement('button'); b.id = id; b.setAttribute('data-r', `${x},170,30,30`); b.addEventListener('click', () => move(by)); t.parentElement.insertBefore(b, t); }
+      assert.deepStrictEqual(await c.page.setClock(until, now), { ok: true, clock: hhmm(until, local) }); }
+    // a box that can be neither typed into nor stepped: the step FAILS
+    { const c = build({ clockTime: true }), t = c.d.getElementById('time'), stuck = hhmm(now + 120, local); t.value = stuck; t.addEventListener('change', () => { t.value = stuck; });
+      const r = await c.page.setClock(until, now); assert.strictEqual(r.ok, false); assert(/instead of/.test(r.why), r.why); }
+    // the zone written on the page wins
+    { const c = build({ clockTime: true }), label = c.d.createElement('div'); label.setAttribute('data-r', '10,700,120,20'); label.textContent = '12:00:00 UTC+3:00'; c.d.body.appendChild(label);
+      assert.deepStrictEqual(await c.page.setClock(until, now), { ok: true, clock: hhmm(until, 180) }); }
+  }
+
   d.getElementById('stake').addEventListener('change', (e) => { e.target.value = '1 $'; });          // a box that refuses the value: the step must FAIL, not pretend
   const bad = await page.setStake(7); assert.strictEqual(bad.ok, false); assert(/shows 1/.test(bad.why));
 
