@@ -82,11 +82,28 @@ function boot(extra = {}) {
   await h.wait();
   const acc = h.items().filter((i) => i.k === 'a');
   assert.deepStrictEqual(acc, [{ k: 'a', u: '123456' }], 'the first number is taken at once, a different one needs to repeat');
-  // never any order, balance, login or e-mail
+  // your own orders and balance: the whitelisted fields only; never a login, an e-mail, a name or the account number inside them
   h.text('42["s_authorization",{"session":"SECRETSECRET"}]');
   await h.wait();
   const all = JSON.stringify(h.items());
-  assert(!/SECRET|me@example|9000|100\.5|someone else|"o"|"b"/.test(all), 'no balance, order, session or e-mail leaves the tap: ' + all.slice(0, 200));
+  assert(!/SECRET|me@example|someone else/.test(all), 'no session, name or e-mail leaves the tap: ' + all.slice(0, 200));
+  const bal = h.items().find((i) => i.k === 'b');
+  assert.deepStrictEqual([bal.n, bal.dir, bal.d.liveBalance, bal.d.demoBalance, 'uid' in bal.d, 'email' in bal.d], ['s_balance/update', 'in', 100.5, 9000, false, false]);
+  const order = h.items().find((i) => i.k === 'o');
+  assert.deepStrictEqual([order.n, order.d.id, order.d.asset, order.d.amount, 'uid' in order.d], ['s_orders/open', 77, 'EURUSD_otc', 5, false]);
+
+  // payouts, trader sentiment and the socket opening / closing (the server takes these from the price feed only)
+  h.posted.length = 0;
+  const inst = (id, sym) => [id, sym, sym.slice(0, 6), 'currency', 0, 86, 0, 0, 0, 0, 0, 0, 0, 0, true];
+  h.bin('instruments/list', [inst(1, 'EURUSD_otc'), inst(2, 'GBPJPY_otc'), inst(3, 'NZDJPY')]);
+  h.bin('depth/change', [['EURUSD_otc', 61]]);
+  h.ws.emit('close', { code: 1006 });
+  await h.wait();
+  const list = h.items().find((i) => i.k === 'i').list;
+  assert.deepStrictEqual(list[0], ['EURUSD_otc', 'EURUSD', 'currency', 86, true]); assert.strictEqual(list.length, 3);
+  assert.deepStrictEqual(h.items().find((i) => i.k === 's').d, [['EURUSD_otc', 61]]);
+  assert(h.items().some((i) => i.k === 'ev' && i.e === 'ws-close' && i.d === 1006));
+  assert.deepStrictEqual([h.win.__tzf._currencyFromText('₹1,397.03'), h.win.__tzf._currencyFromText('$ 25'), h.win.__tzf._currencyFromText('EUR/USD')], ['₹', '$', null]);
 
   // outgoing frames are passed through untouched
   h.ws.sent.length = 0; h.ws.send('42["whatever",{}]'); assert.deepStrictEqual(h.ws.sent.slice(), ['42["whatever",{}]']);

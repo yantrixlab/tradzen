@@ -45,10 +45,10 @@ const sha = (u) => crypto.createHash('sha256').update('tradzen-qx-v1:' + u).dige
   assert.strictEqual(b.run('feedStatus().mode'), 'own');
   assert.strictEqual(b.run('feedStatus().sniffer'), true);
 
-  // 2. switched off in the settings
+  // 2. the own feed switched off in the settings: no market data at all (the request is still made, for the alerts)
   b = boot(answerOn(), { ownFeed: false });
-  await b.in([tk('EURUSD_otc')]);
-  assert.strictEqual(b.sent.length, 0, 'off means off');
+  await b.in([tk('EURUSD_otc'), hist('EURUSD_otc'), { k: 'sel', asset: 'EURUSD_otc', period: 60 }]);
+  assert.deepStrictEqual(b.sent.flatMap((q) => q.body.items), [], 'off means off');
 
   // 2b. a link problem names the Tradzen user and both account endings
   b = boot(answerOn({ qx: { state: 'mismatch', hint: '771' }, as: { username: 'yantrixlab', role: 'trader' } }));
@@ -130,5 +130,51 @@ const sha = (u) => crypto.createHash('sha256').update('tradzen-qx-v1:' + u).dige
   b = boot((n2, body) => ({ ok: true, seq: 1, feeder: true }));
   await b.in([tk('EURUSD_otc')]);
   assert.strictEqual(b.run('feedStatus().mode'), 'feeder');
+  // ... and from then on every price goes in full, with the payouts and the sentiment; the page is told to stop cutting prices down
+  b.tick(1100);
+  await b.in([tk('EURUSD_otc', 3), tk('GBPJPY_otc', 3), { k: 'i', list: [['EURUSD_otc', 'EUR/USD', 'currency', 86, true]] }, { k: 's', d: [['EURUSD_otc', 60]] }, hist('NZDJPY_otc')]);
+  const all = b.sent.slice(1).flatMap((q) => q.body.items);
+  assert.strictEqual(all.filter((i) => i.k === 't').flatMap((i) => i.d).length, 6, 'all six ticks');
+  assert(['i', 's', 'h'].every((k) => all.some((i) => i.k === k)), JSON.stringify(all.map((i) => i.k)));
+  assert(b.told.some(([, m]) => m.tzfWant === null), 'the page tap sends everything');
+
+  // 12. your own orders and balance wait until the Quotex account of the tab is known, then go once
+  const order = { k: 'o', n: 's_orders/open', dir: 'in', d: { id: 7 }, ts: 1 }, bal = { k: 'b', n: 's_balance/update', dir: 'in', d: { demoBalance: 5 }, ts: 1 };
+  b = boot(answerOn());
+  await b.in([order, bal]);
+  assert.deepStrictEqual(b.sent.flatMap((q) => q.body.items), [], 'held: the server has not said whether it ties accounts');
+  await b.in([{ k: 'a', u: '555111' }]);
+  assert.deepStrictEqual(b.sent.flatMap((q) => q.body.items).map((i) => i.k), ['o', 'b']);
+  // ... a failed request keeps them for the next one
+  let down = true;
+  b = boot((n2, body) => (down ? new Error('down') : answerOn()(n2, body)));
+  await b.in([{ k: 'a', u: '555111' }, order]);
+  down = false; b.tick(1600); await b.in([tk('EURUSD_otc')]);
+  assert(b.sent[b.sent.length - 1].body.items.some((i) => i.k === 'o'), 'sent after the server came back');
+  // ... and switched off in the popup they are not sent
+  b = boot(answerOn(), { sendTrades: false });
+  await b.in([{ k: 'a', u: '555111' }, order, bal]);
+  assert(!b.sent.some((q) => q.body.items.some((i) => i.k === 'o' || i.k === 'b')));
+  // ... nor to the wrong account
+  b = boot(answerOn({ qx: { state: 'mismatch', hint: '771' } }));
+  await b.in([order]);
+  await b.in([{ k: 'ev', e: 'visibility' }]);
+  b.tick(1600); await b.in([order]);
+  assert(!b.sent.some((q) => q.body.items.some((i) => i.k === 'o')));
+
+  // 13. alerts: the request asks after the last event seen, at least every 1.5 s, and hands new events on
+  const got = [];
+  b = boot(answerOn({ seq: 41, now: 1_800_000_000, events: [{ kind: 'signal', id: 1 }] }));
+  b.ctx.alertsHandle = async (events, tab, skew) => { got.push([events.length, tab, Math.round(skew)]); };
+  await b.in([tk('EURUSD_otc')]);
+  assert.strictEqual(b.sent[0].body.after_seq, null);
+  b.tick(1600); await b.in([]);
+  assert.strictEqual(b.sent.length, 2, 'a quiet page is still asked for alerts');
+  assert.strictEqual(b.sent[1].body.after_seq, 41);
+  assert.deepStrictEqual(got[0].slice(0, 2), [1, 7]);
+  assert.deepStrictEqual(JSON.parse(b.run('JSON.stringify([chrome.storage.session.d.who, chrome.storage.session.d.backend.ok])')), [null, true]);
+  // signed in as someone else: nothing learned from the old sign-in is kept
+  b.run('feedReset()');
+  assert.deepStrictEqual(JSON.parse(b.run('JSON.stringify([feedSt.seq, feedSt.feeder, feedSt.needsLink, feedSt.contrib])')), [null, null, null, null]);
   console.log('feed tests passed');
 })().catch((e) => { console.error(e); process.exit(1); });

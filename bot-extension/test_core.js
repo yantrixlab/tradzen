@@ -375,6 +375,10 @@ assert.deepStrictEqual(C.parseOrders('balance/update', { liveBalance: 5 }), []);
   assert.strictEqual(st([zone({ level: null, ref: null })], 10, 10.1, 9.9, 10).stage, 'zone');
   assert.strictEqual(st([], 10, 10.1, 9.9, 10).stage, 'none');
   assert.strictEqual(C.setupState([zone()], null).stage, 'none', 'no running candle yet');
+  { const w = zone(), up = w.dir === 'CALL';      // a close past `flip` turns the trend: that side is no longer offered
+    const bar = { o: 10, h: 10.3, l: 9.9, c: 10.2 };
+    assert.strictEqual(C.setupState([{ ...w, flip: up ? 10.25 : 10.15 }], bar).stage, 'none', 'the candle is past the turning price');
+    assert.notStrictEqual(C.setupState([{ ...w, flip: up ? -1e9 : 1e9 }], bar).stage, 'none', 'short of it, as before'); }
   assert.deepStrictEqual([C.normalizeAccount({}, 'demo').waitPrice, C.normalizeAccount({ waitSec: 99 }, 'demo').waitSec, C.normalizeAccount({}, 'live').waitSec], [false, 20, 3]);
 }
 

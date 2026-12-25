@@ -290,7 +290,7 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     assert(/the chart feed sent 2 history items.*none of them for this pair/.test(txt()), txt().slice(-700)); t.bot.S.histSeen = null; 
     // the bot's own price feed line (it works without the Sniffer)
     const feedLine = (f) => { t.bot.S.feed = f; t.bot.render(true); return (txt().match(/Own price feed:[^]*?(?=Signal feed:)/) || [''])[0]; };
-    assert(/the Tradzen Sniffer is on this page too/.test(feedLine({ on: true, mode: 'own', ok: true, requests: 3, live: 'on', hold: [], contrib: 'on', rows: 5, rowsNew: 5, queued: 0, sniffer: true })));
+    assert(/the old Tradzen extension is on this page too: remove it/.test(feedLine({ on: true, mode: 'own', ok: true, requests: 3, live: 'on', hold: [], contrib: 'on', rows: 5, rowsNew: 5, queued: 0, sniffer: true })));
     assert(/switched off/.test(feedLine({ on: false, mode: 'off' })));
     assert(/did not answer \(HTTP 401/.test(feedLine({ on: true, mode: 'own', ok: false, err: 'HTTP 401', requests: 2 })));
     assert(/nothing sent yet/.test(feedLine({ on: true, mode: 'own', ok: null, requests: 0 })));
@@ -372,6 +372,22 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     assert.strictEqual(p.log.buy, 3, '2 steps and no more');
     assert.strictEqual(p.page.stakeNow(), 100, 'the box goes back to the first stake');
     assert.strictEqual(p.bot.S.rx.n, 1, 'recovery trades are not counted as signals');
+  }
+  {                                                              // the trend has turned down since the CALL: the loss is not repeated as another CALL
+    const p = await rig({ recovery: 'mtg', mtgSteps: 2 });
+    let way = 1;
+    p.w.TZB_BOOK.candles = () => [{ t: Math.floor(NOW()) - 120, o: 10, h: 10.2, l: 9.9, c: 10.1, ok: true }];      // the chart this tab holds
+    p.w.TZB_BOOK.now = () => NOW();
+    p.state.judge = () => ({ ok: true, judged: { supported: true, dir: 'SKIP', trend: way, watch: [] } });
+    p.bot.handleSignal(signal({ id: 905 })); await p.confirm(1);
+    await p.close(false); await p.confirm(2);                      // still an up-trend: the CALL is repeated as before
+    way = -1;
+    const asked = p.sent.filter((m) => m.t === 'chart').length;
+    await p.close(false); await sleep(120);
+    assert(p.sent.filter((m) => m.t === 'chart').length > asked, 'the server was asked about the trend');
+    assert.strictEqual(p.log.buy, 2, 'no third CALL against a down-trend');
+    assert(/the trend is now down, so no CALL again/.test(p.bot.S.status.text), p.bot.S.status.text);
+    assert.strictEqual(p.page.stakeNow(), 240, 'the run is kept: the next signal gets the recovery stake');
   }
   {
     const p = await rig({ recovery: 'mtg', mtgSteps: 1, mtgWhen: 'signal' });

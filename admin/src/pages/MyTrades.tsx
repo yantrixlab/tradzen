@@ -191,7 +191,7 @@ export default function MyTrades() {
 
   return (
     <>
-      <PageTitle title="My trades" sub="The trades you place on Quotex and how they ended. Read from the order messages your Quotex tab already receives - this app never places, changes or cancels a trade." />
+      <PageTitle title="My trades" sub="The trades you place on Quotex and how they ended. Read from the order messages your Quotex tab already receives - this page only records them; it never places, changes or cancels a trade." />
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <div className="flex gap-1" role="group" aria-label="Account">
           {[['all', 'All accounts'], ['real', 'Real'], ['demo', 'Demo']].map(([k, l]) => (

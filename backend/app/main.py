@@ -1630,7 +1630,7 @@ NO_CACHE = {"Cache-Control": "no-cache, must-revalidate"}
 LANDING_FILE = ROOT / "static" / "landing" / "index.html"
 
 # ---- the extension, packaged for this server (a download button on the landing page and in the admin panel)
-EXT_DIR = Path(os.getenv("QXS_EXTENSION_DIR") or (ROOT.parent / "extension"))
+EXT_DIR = Path(os.getenv("QXS_EXTENSION_DIR") or (ROOT.parent / "bot-extension"))
 _ext_cache: dict[str, bytes] = {}
 
 

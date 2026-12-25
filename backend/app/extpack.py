@@ -1,4 +1,4 @@
-"""The Chrome extension packaged for one server: the same code `deploy/package_extension.py` has always built, as a function, so the server itself can hand it to users
+"""The Chrome extension (Tradzen Bot, the folder bot-extension/) packaged for one server: the same code `deploy/package_extension.py` has always built, as a function, so the server itself can hand it to users
 (a download button on the landing page and in the admin panel).
 
 The build for https://signals.example.com:
@@ -70,15 +70,11 @@ def build_files(src: Path, origin: str) -> dict[str, bytes]:
     put("sidepanel.js", _sub(text("sidepanel.js"), "const DEFAULT_URL = 'http://127.0.0.1:8787';", f"const DEFAULT_URL = '{origin}';", "side panel DEFAULT_URL"))
     t = text("popup.html")
     t = _sub(t, 'placeholder="http://127.0.0.1:8787"', f'placeholder="{origin}"', "server placeholder")
-    t = _sub(t, 'id="panel">Open signal panel</button>', 'id="panel">Open live board</button>', "side panel button")        # the hosted build opens the live board in a tab (popup.js)
-    t = _sub(t, "Send market data to the local backend", "Send my trades to the server", "forward label")
     put("popup.html", t)
 
     mf = json.loads(text("manifest.json"))
     mf["host_permissions"] = [f"{origin}/*"]
     mf.pop("optional_host_permissions", None)
-    mf["name"] = "Tradzen"
-    mf["description"] = "Read-only helper for your own logged-in Quotex tab: shows your signals as on-page alerts with sound and keeps your trade history. Never trades, clicks or logs in."
     put("manifest.json", json.dumps(mf, indent=2) + "\n")
     return files
 

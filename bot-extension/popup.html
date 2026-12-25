@@ -1,40 +1,181 @@
 <!doctype html>
-<html><head><meta charset="utf-8"><title>Tradzen Bot</title>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Tradzen Bot</title>
 <style>
-  :root{--line:rgba(255,255,255,.09);--mut:#8a94a8;--acc:#8b7bff;--up:#2ecc8f;--dn:#ff5c64;--am:#f5b942;--ease:cubic-bezier(.2,.8,.2,1)}
-  *{box-sizing:border-box;font-family:Inter,"Segoe UI Variable","Segoe UI",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
-  html{background:#0b0e15}
-  body{margin:0;width:348px;font-size:13px;line-height:1.45;color:#e8ebf2;background:radial-gradient(420px 220px at 0% -10%,rgba(139,123,255,.22),transparent 70%),#0b0e15}
-  @keyframes rise{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
-  @keyframes spin{to{transform:rotate(360deg)}}
-  @keyframes ping{0%{box-shadow:0 0 0 0 var(--c,rgba(46,204,143,.55))}75%,100%{box-shadow:0 0 0 7px transparent}}
-  .p{padding:16px}.p>*{animation:rise .45s var(--ease) both}.p>*:nth-child(2){animation-delay:.05s}.p>*:nth-child(3){animation-delay:.1s}.p>*:nth-child(4){animation-delay:.15s}.p>*:nth-child(5){animation-delay:.2s}.p>*:nth-child(6){animation-delay:.25s}.p>*:nth-child(7){animation-delay:.3s}
-  .top{display:flex;align-items:center;gap:10px}
-  .logo{display:grid;place-items:center;width:34px;height:34px;border-radius:11px;font-size:17px;background:linear-gradient(135deg,var(--acc),#5b8cff);box-shadow:0 6px 20px rgba(139,123,255,.45)}
-  h1{font-size:16px;margin:0;letter-spacing:-.015em}#ver{color:var(--mut);font-weight:500;font-size:11px;margin-left:4px}
-  .st{margin-left:auto;display:flex;align-items:center;gap:6px;padding:4px 9px;border-radius:999px;font-size:10.5px;font-weight:700;letter-spacing:.04em;color:var(--mut);border:1px solid var(--line);background:rgba(255,255,255,.04);transition:all .3s}
-  .st i{width:7px;height:7px;border-radius:50%;background:#4a5366;transition:background .3s}
-  .st.ok{color:var(--up);border-color:rgba(46,204,143,.35);background:rgba(46,204,143,.08)}.st.ok i{background:var(--up);animation:ping 1.8s ease-out infinite}
-  .st.no{color:var(--dn);border-color:rgba(255,92,100,.35);background:rgba(255,92,100,.08)}.st.no i{background:var(--dn)}
-  .lead{color:var(--mut);margin:12px 0 4px}
-  label{display:block;margin:12px 0 5px;color:#b3bccd;font-weight:600;font-size:12px}
-  input{width:100%;background:rgba(0,0,0,.3);color:#e8ebf2;border:1px solid var(--line);border-radius:11px;padding:10px 12px;font-size:13px;transition:border-color .2s,box-shadow .2s,background .2s}
-  input::placeholder{color:#5d6679}input:hover{border-color:rgba(255,255,255,.16)}input:focus{outline:none;border-color:var(--acc);box-shadow:0 0 0 3px rgba(139,123,255,.22);background:rgba(0,0,0,.4)}
-  button{position:relative;margin-top:16px;width:100%;padding:11px;border:0;border-radius:12px;color:#fff;font-weight:700;font-size:13.5px;cursor:pointer;letter-spacing:.01em;
-    background:linear-gradient(180deg,#27b97a,#1b9462);box-shadow:0 8px 22px rgba(39,185,122,.28);transition:transform .15s var(--ease),filter .2s,box-shadow .25s}
-  button:hover{filter:brightness(1.1);transform:translateY(-1px);box-shadow:0 12px 26px rgba(39,185,122,.34)}button:active{transform:scale(.98)}button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
-  button.busy{pointer-events:none;color:transparent}button.busy::after{content:"";position:absolute;inset:0;margin:auto;width:17px;height:17px;border-radius:50%;border:2px solid rgba(255,255,255,.35);border-top-color:#fff;animation:spin .7s linear infinite}
-  #msg{margin-top:12px;min-height:20px;padding:0;font-weight:600;border-radius:10px;transition:all .3s}
-  #msg.ok,#msg.no{padding:8px 11px;animation:rise .3s var(--ease) both}#msg.ok{color:var(--up);background:rgba(46,204,143,.09);border:1px solid rgba(46,204,143,.3)}#msg.no{color:#ff9aa0;background:rgba(255,92,100,.09);border:1px solid rgba(255,92,100,.3)}
-  .warn{margin-top:14px;padding:10px 12px;border:1px solid rgba(245,185,66,.3);background:rgba(245,185,66,.08);color:#f5d68a;border-radius:12px;font-size:12px;line-height:1.5}
-  @media (prefers-reduced-motion:reduce){*{animation-duration:.001s!important;transition-duration:.001s!important}}
-</style></head>
-<body><div class="p">
-  <div class="top"><div class="logo">⚡</div><h1>Tradzen Bot<span id="ver"></span></h1><span class="st" id="st"><i></i><span id="stt">NOT CHECKED</span></span></div>
-  <p class="lead">Connects the bot to your Tradzen server for signals. The bot panel itself appears on your Quotex tab.</p>
-  <div><label for="url">Tradzen server address</label><input id="url" placeholder="http://127.0.0.1:8787" autocomplete="off" spellcheck="false"></div>
-  <div><label for="tok">Access token (My account page)</label><input id="tok" type="password" placeholder="leave empty on a local server" autocomplete="off"></div>
-  <button id="save">Save and test</button>
-  <div id="msg" role="status" aria-live="polite"></div>
-  <div class="warn">Automated trading carries a real risk of loss, and your broker's terms may not allow it. Start on the demo account, and read what the panel says before arming real-money trading.</div>
-</div><script src="popup.js"></script></body></html>
+  :root {
+    --bg:#0a0e1f; --panel:#111830; --panel2:#0d1328; --line:#1f2848; --fg:#e8eaf6; --mut:#8a93b5; --acc:#8b5cf6; --acc2:#6d3fe0;
+    --ok:#22c55e; --bad:#f43f5e; --warn:#f59e0b; --r:12px;
+  }
+  * { box-sizing:border-box; }
+  [hidden] { display:none !important; }
+  body { margin:0; width:400px; min-height:420px; font:13px/1.45 Inter, system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--fg); }
+  .mut { color:var(--mut); } .ok { color:var(--ok); } .bad { color:var(--bad); } .warn { color:var(--warn); }
+  b { font-weight:600; }
+
+  header { display:flex; align-items:center; gap:10px; padding:14px 16px 10px; }
+  .logo { width:30px; height:30px; border-radius:9px; background:linear-gradient(135deg,var(--acc),var(--acc2)); display:grid; place-items:center; box-shadow:0 4px 14px #8b5cf655; }
+  .logo svg { width:16px; height:16px; fill:#fff; }
+  header h1 { font-size:15px; margin:0; letter-spacing:.2px; }
+  header .ver { font-size:11px; color:var(--mut); }
+  .pill { margin-left:auto; display:inline-flex; align-items:center; gap:6px; font-size:11px; font-weight:600; padding:4px 10px; border-radius:999px; background:#ffffff0d; border:1px solid var(--line); }
+  .pill i { width:7px; height:7px; border-radius:50%; background:var(--mut); display:block; }
+  .pill.live { color:var(--ok); border-color:#22c55e55; background:#22c55e14; } .pill.live i { background:var(--ok); box-shadow:0 0 8px var(--ok); }
+  .pill.off { color:var(--bad); border-color:#f43f5e55; background:#f43f5e14; } .pill.off i { background:var(--bad); }
+
+  nav { display:flex; gap:2px; padding:0 12px; border-bottom:1px solid var(--line); }
+  nav button { flex:1; background:none; border:0; color:var(--mut); font:inherit; font-weight:600; padding:9px 4px; cursor:pointer; border-bottom:2px solid transparent; margin-bottom:-1px; }
+  nav button:hover { color:var(--fg); }
+  nav button.on { color:var(--fg); border-bottom-color:var(--acc); }
+  .tab { display:none; padding:14px 16px 16px; } .tab.on { display:block; }
+
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:var(--r); padding:12px 14px; margin-bottom:10px; }
+  .card h2 { margin:0 0 8px; font-size:10.5px; font-weight:700; text-transform:uppercase; letter-spacing:.08em; color:var(--mut); }
+  .stat { display:flex; align-items:center; gap:12px; }
+  .stat .ic { width:34px; height:34px; border-radius:10px; background:#8b5cf622; display:grid; place-items:center; flex:none; font-size:16px; }
+  .stat .ic.ok { background:#22c55e22; } .stat .ic.bad { background:#f43f5e22; } .stat .ic.warn { background:#f59e0b22; }
+  .stat .t { font-weight:600; } .stat .s { color:var(--mut); font-size:12px; word-break:break-all; }
+  .stat + .stat { margin-top:12px; padding-top:12px; border-top:1px solid var(--line); }
+
+  .banner { border-radius:var(--r); padding:10px 12px; margin-bottom:10px; font-size:12.5px; border:1px solid; }
+  .banner.bad { background:#f43f5e14; border-color:#f43f5e66; color:#fda4af; } .banner.warn { background:#f59e0b14; border-color:#f59e0b66; color:#fcd34d; }
+  .banner b { color:var(--fg); }
+
+  .row { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:7px 0; }
+  .row + .row { border-top:1px solid var(--line); }
+  .row label { cursor:pointer; flex:1; }
+  .row small { display:block; color:var(--mut); font-size:11.5px; }
+
+  /* switch */
+  input.sw { appearance:none; -webkit-appearance:none; width:34px; height:20px; border-radius:999px; background:#2a3358; position:relative; cursor:pointer; flex:none; transition:.15s; margin:0; }
+  input.sw::after { content:""; position:absolute; top:2px; left:2px; width:16px; height:16px; border-radius:50%; background:#fff; transition:.15s; }
+  input.sw:checked { background:var(--acc); } input.sw:checked::after { left:16px; }
+
+  input[type=text], input[type=password], select { width:100%; background:var(--panel2); color:var(--fg); border:1px solid var(--line); border-radius:9px; padding:8px 10px; font:inherit; outline:none; }
+  input[type=text]:focus, input[type=password]:focus, select:focus { border-color:var(--acc); box-shadow:0 0 0 3px #8b5cf633; }
+  select { width:auto; max-width:200px; padding:6px 8px; }
+  input[type=range] { accent-color:var(--acc); width:150px; }
+  .field { margin-bottom:9px; } .field > span { display:block; font-size:11.5px; color:var(--mut); margin-bottom:4px; }
+
+  button.btn { background:var(--acc); color:#fff; border:0; border-radius:9px; padding:8px 14px; font:inherit; font-weight:600; cursor:pointer; transition:.12s; }
+  button.btn:hover { background:var(--acc2); } button.btn:disabled { opacity:.5; cursor:default; }
+  button.btn.sec { background:#1b2444; color:var(--fg); border:1px solid var(--line); } button.btn.sec:hover { background:#232d54; }
+  button.btn.block { width:100%; } .btns { display:flex; gap:8px; flex-wrap:wrap; margin-top:10px; }
+  a.link, button.link { background:none; border:0; color:#a78bfa; cursor:pointer; padding:0; font:inherit; text-decoration:underline; }
+  .msg { margin-top:8px; font-size:12px; min-height:16px; }
+
+  table { width:100%; border-collapse:collapse; font-size:11.5px; }
+  th, td { text-align:left; padding:3px 4px; font-variant-numeric:tabular-nums; } th { color:var(--mut); font-weight:500; }
+  .scroll { max-height:140px; overflow:auto; }
+  details > summary { cursor:pointer; color:var(--mut); font-size:12px; margin:6px 0; }
+  .foot { color:var(--mut); font-size:11px; text-align:center; padding:2px 16px 14px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="logo"><svg viewBox="0 0 24 24"><path d="M13 2 4 14h6l-1 8 9-12h-6z"/></svg></div>
+  <div><h1>Tradzen Bot</h1><div class="ver" id="ver"></div></div>
+  <span id="status" class="pill"><i></i><span>waiting…</span></span>
+</header>
+
+<nav>
+  <button data-tab="home" class="on">Overview</button>
+  <button data-tab="alerts">Alerts</button>
+  <button data-tab="conn">Connection</button>
+  <button data-tab="diag">Diagnostics</button>
+</nav>
+
+<!-- ============================================================ overview -->
+<section class="tab on" id="tab-home">
+  <div id="banner"></div>
+  <div class="card">
+    <div class="stat"><div class="ic" id="i-srv">☁</div><div><div class="t" id="t-srv">Not connected</div><div class="s" id="s-srv">Sign in under Connection.</div></div></div>
+    <div class="stat"><div class="ic" id="i-acct">◎</div><div><div class="t" id="t-acct">Quotex account</div><div class="s" id="s-acct">Waiting for your Quotex tab…</div></div></div>
+    <div class="stat"><div class="ic" id="i-role">⚡</div><div><div class="t" id="t-role">Alerts</div><div class="s" id="s-role">Signals and your own trades.</div></div></div>
+    <div class="stat" id="r-cd" hidden><div class="ic" id="i-cd">▤</div><div><div class="t" id="t-cd">Shared candles</div><div class="s" id="s-cd">Waiting for your Quotex page…</div></div></div>
+    <div class="stat" id="r-lf" hidden><div class="ic" id="i-lf">≈</div><div><div class="t" id="t-lf">Live prices</div><div class="s" id="s-lf">Waiting for prices from your Quotex page…</div></div></div>
+  </div>
+  <div class="card" id="c-want" hidden>
+    <h2>Help fill the shared candles</h2>
+    <div id="want-list"></div>
+    <div class="mut" style="margin-top:6px">Open the pair on Quotex and scroll its chart back over that time: your page loads the history and it is added for everybody. Candles the server already has are never changed.</div>
+  </div>
+  <div class="card">
+    <h2>Quick settings</h2>
+    <div class="row"><label for="q-alerts">Alert cards on the Quotex page</label><input class="sw" type="checkbox" id="q-alerts"></div>
+    <div class="row"><label for="q-sound">Sound for new signals</label><input class="sw" type="checkbox" id="q-sound"></div>
+  </div>
+  <div class="btns" style="margin-top:0">
+    <button class="btn" id="tab">Open Tradzen</button>
+    <button class="btn sec" id="panel">Open live board</button>
+    <button class="btn sec" id="t-alert">Send test alert</button>
+  </div>
+</section>
+
+<!-- ============================================================ alerts -->
+<section class="tab" id="tab-alerts">
+  <div class="card">
+    <h2>What to show</h2>
+    <div class="row"><label for="s-alerts">Alert cards<small>On the Quotex page</small></label><input class="sw" type="checkbox" id="s-alerts"></div>
+    <div class="row"><label for="s-sound">Sound for new signals</label><input class="sw" type="checkbox" id="s-sound"></div>
+    <div class="row"><label for="s-rsound">Win / loss sound<small>When a signal settles</small></label><input class="sw" type="checkbox" id="s-rsound"></div>
+    <div class="row"><label for="s-guard">Trading guard alerts<small>Daily target, loss limit, overtrading</small></label><input class="sw" type="checkbox" id="s-guard"></div>
+    <div class="row"><label for="s-sessions">Live session alerts<small>Heads-ups, signals and results of the host's session</small></label><input class="sw" type="checkbox" id="s-sessions"></div>
+    <div class="row"><label for="s-desktop">Desktop notifications<small>When the Quotex tab is not in front</small></label><input class="sw" type="checkbox" id="s-desktop"></div>
+  </div>
+  <div class="card">
+    <h2>Look and sound</h2>
+    <div class="row"><span>Signals</span><select id="s-tiers"><option value="AB">Tier A + B (more signals)</option><option value="A">Tier A only (strict)</option></select></div>
+    <div class="row"><span>Card position</span><select id="s-pos"><option value="bottom-left">Bottom left</option><option value="bottom-right">Bottom right</option><option value="top-center">Top centre</option><option value="top-right">Top right</option></select></div>
+    <div class="row"><span>Volume</span><input type="range" id="s-vol" min="0" max="1" step="0.05"></div>
+    <div class="btns"><button class="btn sec" id="t-call">▲ sound</button><button class="btn sec" id="t-put">▼ sound</button><button class="btn sec" id="t-win">win</button></div>
+  </div>
+</section>
+
+<!-- ============================================================ connection -->
+<section class="tab" id="tab-conn">
+  <div class="card" id="c-in">
+    <h2>Sign in</h2>
+    <div class="field"><span>Server</span><input type="text" id="c-url" placeholder="http://127.0.0.1:8787" spellcheck="false" autocomplete="off"></div>
+    <div class="field"><span>Username</span><input type="text" id="l-user" autocomplete="username" spellcheck="false"></div>
+    <div class="field"><span>Password</span><input type="password" id="l-pass" autocomplete="current-password"></div>
+    <div class="row" id="l-feed-row" style="border:0;padding-top:2px"><label for="l-feed">This browser is the price feed<small>Admins only: the tab that streams Quotex prices for everyone</small></label><input class="sw" type="checkbox" id="l-feed"></div>
+    <button class="btn block" id="l-go">Sign in</button>
+    <div class="msg" id="l-msg"></div>
+    <p class="mut" style="margin:6px 0 0;font-size:11.5px">Use the same username and password as on the website. Only your own Quotex account can send your trades.</p>
+  </div>
+  <div class="card" id="c-out" hidden>
+    <h2>Signed in</h2>
+    <div class="stat"><div class="ic ok">✓</div><div><div class="t" id="o-who">–</div><div class="s" id="o-srv">–</div></div></div>
+    <div class="btns"><button class="btn sec" id="l-out">Sign out of this browser</button></div>
+    <div class="msg mut" id="o-msg"></div>
+  </div>
+  <div class="card">
+    <h2>Data</h2>
+    <div class="row"><label for="fwd">Send my trades and balance<small>For your Trades page, the Trading guard and Money management</small></label><input class="sw" type="checkbox" id="fwd" checked></div>
+      <div class="row"><label for="feed">Send chart data<small>Prices and candle history from your chart; the server makes signals from them</small></label><input class="sw" type="checkbox" id="feed" checked></div>
+    <div id="backend" class="mut" style="margin-top:4px;font-size:12px">–</div>
+  </div>
+  <details>
+    <summary>Use an access token instead</summary>
+    <div class="card">
+      <div class="field"><span>Access token</span><input type="password" id="c-token" placeholder="qxs_… (from My account on the website)" autocomplete="off" spellcheck="false"></div>
+      <button class="btn sec" id="c-save">Save and test</button><span id="c-msg" class="mut"></span>
+    </div>
+  </details>
+</section>
+
+<!-- ============================================================ diagnostics -->
+<section class="tab" id="tab-diag">
+  <div class="card"><h2>Feed</h2><div id="d-feed" class="mut">Nothing sent yet: open your Quotex tab.</div></div>
+  <div class="card"><h2>Pairs streaming (<span id="acount">0</span>)</h2><div id="d-pairs" class="mut">-</div></div>
+  <div class="card"><h2>Quotex account detection</h2><div id="acct-diag" class="mut">-</div></div>
+  <p class="mut" style="font-size:11.5px">The bot's own log, page check and test buttons are in the panel on the Quotex page.</p>
+</section>
+
+<div class="foot">Automated trading carries a real risk of loss, and your broker's terms may not allow it. The bot is off until you switch it on in the panel on the Quotex page.</div>
+<script src="sound.js"></script>
+<script src="popup.js"></script>
+</body>
+</html>

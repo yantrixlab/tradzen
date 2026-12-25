@@ -1,7 +1,7 @@
 // Tradzen Bot - background worker. It does the things a page script cannot: talk to your Tradzen server (signals, trading guard, money-management advice), and keep the
 // switches that must not survive a browser restart (live arming, the kill switch) in session storage, which Chrome wipes when the browser closes.
 const DEFAULT_BACKEND = 'http://127.0.0.1:8787';
-importScripts('feed.js');                         // the bot's own price and chart-history feed (no Tradzen Sniffer needed)
+importScripts('alerts.js', 'feed.js');             // on-page alerts and sounds; prices, chart history, your orders and balance
 const SIGNAL_MAX_AGE = 120;                       // seconds: older signals are never handed to the page
 let skew = 0, skewKnown = false, lastStatusCheck = 0, lastOk = null, lastErr = '';
 
@@ -103,23 +103,25 @@ async function poll(m) {
 }
 
 /** The Kokoro voice runs in an offscreen document of the extension (tts.html), opened when it is first needed. cmd: 'say' | 'load' | 'status', or 'close' to free its memory. */
-let voiceMaking = null;
 async function tts(m) {
   try {
-    const open = (await chrome.runtime.getContexts({ contextTypes: ['OFFSCREEN_DOCUMENT'] })).length > 0;
-    if (m.cmd === 'close') { if (open) await chrome.offscreen.closeDocument(); return { ok: true }; }
-    if (!open) {
-      voiceMaking = voiceMaking || chrome.offscreen.createDocument({ url: 'tts.html', reasons: ['WORKERS'], justification: 'Runs the Kokoro speech model in a worker and plays the voice' }).finally(() => { voiceMaking = null; });
-      await voiceMaking;
-    }
+    if (m.cmd === 'close') { if (await offscreenOpen()) await chrome.offscreen.closeDocument(); return { ok: true }; }
+    await ensureOffscreen();
     return (await chrome.runtime.sendMessage({ to: 'tts', cmd: m.cmd, text: m.text, voice: m.voice })) || { ok: false, state: 'error', err: 'the voice did not answer' };
   } catch (e) { return { ok: false, state: 'error', err: String((e && e.message) || e) }; }
 }
 
 chrome.runtime.onMessage.addListener((m, sender, reply) => {
+  if (m && m.__qxsOpenPanel) {              // "Join the session" on an alert: the live board beside this tab (called at once, while it still counts as your click)
+    if (sender && sender.tab) Promise.resolve().then(() => chrome.sidePanel.open({ tabId: sender.tab.id })).catch(() => {});
+    return false;
+  }
+  if (m && m.__qxsTest) { alertTest(m.tabId).catch(() => {}); return false; }
   (async () => {
     switch (m && m.t) {
-      case 'feed': if (sender && sender.tab) feedIn(m.items, sender.tab.id, !!m.sniffer).catch(() => {}); return reply({ ok: true });          // a batch from the page tap: sent on in the background
+      case 'feed':                                        // a batch from the page tap: sent on in the background
+        if (sender && sender.tab) feedIn(m.items, sender.tab.id, !!m.sniffer).then(() => feedBadge(sender.tab.id)).catch(() => {});
+        return reply({ ok: true });
       case 'feed-get': await feedLoad(); return reply(feedStatus());
       case 'feed-set': await chrome.storage.local.set({ ownFeed: !!m.on }); feedSt.on = !!m.on; return reply(feedStatus());
       case 'poll': return reply(await poll(m));
@@ -141,6 +143,16 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
   })().catch((e) => reply({ ok: false, err: String((e && e.message) || e) }));
   return true;
 });
+
+/** The number on the toolbar icon: how many pairs are streaming prices on that tab. */
+let badge = '';
+function feedBadge(tabId) {
+  const n = String(feedStatus().seen.length || '');
+  if (tabId + ':' + n === badge || !chrome.action.setBadgeText) return;
+  badge = tabId + ':' + n;
+  chrome.action.setBadgeBackgroundColor({ color: '#16a34a', tabId });
+  chrome.action.setBadgeText({ text: n, tabId });
+}
 
 // a new browser session always starts on the demo account, stopped, with live locked (the arming itself lives in session storage and is already gone)
 chrome.runtime.onStartup.addListener(async () => {

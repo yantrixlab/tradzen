@@ -11,6 +11,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 
+import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
 from app import evaluator, shiftzones, spec as spec_mod  # noqa: E402
@@ -204,16 +205,13 @@ def every(cs):
 def test_the_trend_of_the_major_structure_decides_which_zones_are_traded():
     up = chart(10, 12, 11, 14, per=8)
     assert shiftzones.trend(frame(up)) == 1 and shiftzones.trend(frame(mirror(up))) == -1
-    z = {"kind": "supply", "from": "origin", "visits": 0}
-    assert not shiftzones._allowed(z, 1) and shiftzones._allowed(z, -1) and shiftzones._allowed(z, 0)
-    assert shiftzones._allowed({**z, "from": "extreme"}, 1) and not shiftzones._allowed({**z, "from": "extreme", "visits": 1}, 1)
-    cs = walk(1500, 7)
-    an = shiftzones.analyse(frame(cs))
-    ways, atr = an["trend"], an["atr"]
-    against = [(i, z) for z in an["zones"] for i in z["confirms"] if (1 if z["kind"] == "demand" else -1) == -ways[i - 1]]
-    assert against                                                                  # zones are traded both ways ...
-    weak = [(i, z["from"]) for i, z in against if not (abs(cs[i][3] - cs[i][0]) >= 0.6 * (cs[i][1] - cs[i][2]) - 1e-9 and abs(cs[i][3] - cs[i][0]) >= 0.8 * atr[i - 1] - 1e-9)]
-    assert all(why == "extreme" for _, why in weak), weak                            # ... but against the trend only a very strong answer, or the far end of a leg
+    for seed in (3, 7, 11):                                                        # no trade of any kind against the trend as it stands at the signal candle's close
+        cs = walk(1500, seed)
+        an = shiftzones.analyse(frame(cs))
+        ways = an["trend"]
+        found = [(i, 1 if z["kind"] == "demand" else -1) for z in an["zones"] for i in z["confirms"]] + [(x["i"], x["dir"]) for x in an["extra"]]
+        assert any(d > 0 for _, d in found) and any(d < 0 for _, d in found)
+        assert not [(i, d) for i, d in found if ways[i] == -d or ways[i - 1] == -d]
 
 
 def test_a_break_of_structure_turns_the_trend_long_before_the_top_of_the_fall():
@@ -271,7 +269,15 @@ def test_the_whole_last_swing_filled_by_a_strong_candle_is_a_trade_with_it():
     assert (len(run), "CALL") not in signals(run + back[:1], **only)                    # not filled yet
 
 
-def test_a_swing_with_one_small_pause_in_it_filled_is_a_trade_and_so_is_the_firm_candle_after_it():
+def test_a_candle_taking_back_a_swing_through_its_last_pullback_is_a_break_not_a_trade_with_the_old_trend():
+    start = chart(10, 12, 11, 14, per=8) + [candle(14.0, 13.8)]
+    cs = start + [candle(13.8, 14.1), candle(14.1, 14.4), candle(14.4, 14.7), candle(14.7, 14.55), candle(14.55, 14.85), candle(14.85, 13.85)]
+    assert shiftzones.trend(frame(cs[:-1])) == 1 and shiftzones.trend(frame(cs)) == -1
+    assert (len(cs) - 1, "CALL") not in signals(cs, fill_run=99, swing_run=3, swing_depth=1e9)
+
+
+def test_a_swing_with_one_small_pause_in_it_filled_is_a_trade_and_so_is_the_firm_candle_after_it(monkeypatch):
+    monkeypatch.setattr(shiftzones, "_trend", lambda o, h, l, c, *a, **k: np.full(len(c), 1 if c[7] > o[0] else -1))      # the shape alone, the trend held
     start = chart(10, 12, 11, 14, per=8) + [candle(14.0, 13.8)]
     run = start + [candle(13.8, 14.1), candle(14.1, 14.4), candle(14.4, 14.7), candle(14.7, 14.55), candle(14.55, 14.85)]     # a swing up with one small red pause in it
     fill = candle(14.85, 13.85)                                                        # one red candle takes the whole swing back
@@ -289,22 +295,39 @@ def test_a_swing_with_one_small_pause_in_it_filled_is_a_trade_and_so_is_the_firm
     assert (len(deep) - 1, "CALL") not in signals(deep, **only)
 
 
+def test_the_low_of_the_last_one_candle_pullback_before_the_top_is_the_level_to_break():
+    up = chart(10, 12, 11, 14, per=8)                                                  # an up-trend ...
+    last = [candle(14.0, 13.6), candle(13.6, 14.8)]                                    # ... one red candle back, and the push to the top
+    fall = [candle(14.8, 14.2), candle(14.2, 13.7)]                                    # falling, still above that pullback's low (13.57)
+    assert shiftzones.trend(frame(up + last + fall)) == 1
+    broke = up + last + fall + [candle(13.7, 13.4)]                                    # a close under it: the structure is broken, far above the last big low
+    assert shiftzones.trend(frame(broke)) == -1 and shiftzones.trend(frame(mirror(broke))) == 1
+    back = broke + [candle(13.4, 14.0), candle(14.0, 13.6), candle(13.6, 14.3)]       # a bounce to 14.03 and the buyers close past it again
+    assert shiftzones.trend(frame(back)) == 1 and shiftzones.trend(frame(mirror(back))) == -1
+    assert not [x for x in every(back + [candle(14.3, 14.6)]) if x[0] >= len(back) - 1 and x[1] == "PUT"]
+    on = broke + [candle(13.4, 13.8), candle(13.8, 13.2), candle(13.2, 12.8)]
+    assert not [x for x in every(on) if x[0] >= len(broke) - 1 and x[1] == "CALL"], every(on)
+    assert not [x for x in every(mirror(on)) if x[0] >= len(broke) - 1 and x[1] == "PUT"]
+
+
 def test_price_climbing_back_to_the_top_of_a_fall_is_a_put_however_the_fall_went():
     way = chart(16, 12, 13, 10, per=8)                                                 # a down-trend
     top = [candle(10.0, 10.6), candle(10.6, 11.2)]                                     # a swing high at 11.2
     fall = [candle(11.2, 10.5), candle(10.5, 10.53), candle(10.53, 9.95), candle(9.95, 9.98), candle(9.98, 9.6)]   # down to 9.6, with two green pauses in it
     climb = [candle(9.6, 10.0), candle(10.0, 10.4), candle(10.4, 10.2), candle(10.2, 10.7)]
-    last = candle(10.7, 11.25)                                                         # and this one gets back to the top
+    last = candle(10.7, 11.18)                                                         # and this one gets back to the top, not through it
     only = {"fill_run": 99, "swing_run": 99}
     cs = way + top + fall + climb + [last]
     assert shiftzones.trend(frame(cs[:-1])) == -1
     at = len(cs) - 1
     swung = lambda rows: [(x["i"], x["dir"]) for x in shiftzones.analyse(frame(rows), **only)["extra"] if x["why"] == "swing"]
     assert (at, -1) in swung(cs) and (at, 1) in swung(mirror(cs)), swung(cs)
+    broke = way + top + fall + climb + [candle(10.7, 11.4)]                            # closing through the top turns the trend up: no PUT from that candle
+    assert shiftzones.trend(frame(broke)) == 1 and (at, -1) not in swung(broke) and (at, 1) not in swung(mirror(broke))
     assert not any(i >= len(way + top + fall) for i, _ in swung(cs[:-1])), "not there yet"
     w = [x for x in shiftzones.watch(frame(cs[:-1]), **only) if x.get("what") == "swing"]
     assert [x["dir"] for x in w] == ["PUT"] and w[0]["level"] <= 11.25 and w[0]["cover_max"] > 5, w
-    assert (at + 1, -1) not in swung(cs + [candle(11.25, 10.9), candle(10.9, 11.3)]), "a swing is filled once"
+    assert (at + 1, -1) not in swung(cs + [candle(11.18, 10.9), candle(10.9, 11.2)]), "a swing is filled once"
 
 
 def test_a_bounce_that_is_all_wick_and_then_a_firm_candle_goes_through_the_zone():
@@ -322,7 +345,14 @@ def test_a_bounce_that_is_all_wick_and_then_a_firm_candle_goes_through_the_zone(
         assert tip >= 0.45 * (wh - wl) - 1e-9 and wl <= x["hi"] and wh >= x["lo"], x
 
 
-def test_a_bounce_from_a_zone_taken_back_by_one_firm_candle_is_a_trade_the_other_way():
+def test_a_bounce_taken_back_is_not_traded_against_the_trend():
+    cs = SETUP + [(11.2, 11.27, 11.18, 11.25), (11.25, 11.33, 11.22, 11.31), (11.31, 11.32, 11.04, 11.06)]
+    assert shiftzones.trend(frame(cs)) == 1 and (len(cs) - 1, "PUT") not in signals(cs) and (len(cs) - 1, "CALL") not in signals(mirror(cs))
+    assert not [x for x in shiftzones.watch(frame(cs[:-1])) if x["dir"] == "PUT"]
+
+
+def test_a_bounce_from_a_zone_taken_back_by_one_firm_candle_is_a_trade_the_other_way(monkeypatch):
+    monkeypatch.setattr(shiftzones, "_trend", lambda o, h, l, c, *a, **k: np.zeros(len(c), dtype=int))      # no trend: only the shape is looked at
     bounce = [(11.2, 11.27, 11.18, 11.25), (11.25, 11.33, 11.22, 11.31)]              # two small green candles from the demand zone
     red = (11.31, 11.32, 11.04, 11.06)                                              # and one red candle takes back all they won
     cs = SETUP + bounce + [red]
@@ -409,6 +439,8 @@ def test_the_watch_list_says_what_the_running_candle_has_to_do():
             got = set()
             for x in shiftzones.watch(frame(cs[:i])):
                 call = x["dir"] == "CALL"
+                if x.get("flip") is not None and (c < x["flip"] if call else c > x["flip"]):
+                    continue
                 if x["kind"] == "follow":
                     if c > o if call else c < o:
                         got.add(x["dir"])
@@ -449,8 +481,6 @@ def test_the_watch_list_says_what_the_running_candle_has_to_do():
                         got.add(x["dir"])
                     continue
                 if x["level"] is None:
-                    continue
-                if x["against"] and not (abs(c - o) >= x["against"]["body"] * (h - l) and abs(c - o) >= x["against"]["size"]):
                     continue
                 back = h - max(o, c) if call else min(o, c) - l
                 past = (c > x["level"]) if call else (c < x["level"])

@@ -78,7 +78,7 @@
 
 <main>
 <div class="hero"><div class="wrap">
-  <span class="pill">Built for Quotex traders · read-only · invite-only</span>
+  <span class="pill">Built for Quotex traders · invite-only</span>
   <h1>Signals you can <em>check</em>, not just believe</h1>
   <p class="lead">Live alerts on your Quotex tab, a journal of your real trades, a guard against overtrading and a public record for every strategy - wins, losses and the ones that do not beat break-even.</p>
   <div class="cta"><a class="btn primary big" href="/admin">Sign in</a>{{GET_EXTENSION}}{{REQUEST_ACCESS}}</div>
@@ -87,7 +87,7 @@
 
 <section id="features"><div class="wrap">
   <h2>Everything in one place</h2>
-  <p class="sub">A Chrome extension reads your own Quotex tab; the dashboard turns it into decisions you can review.</p>
+  <p class="sub">A Chrome extension works with your own Quotex tab; the dashboard turns it into decisions you can review.</p>
   <div class="grid">
     <div class="card"><div class="ico">⚡</div><h3>Live signal alerts</h3><p>A card and a sound on your Quotex page the moment a strategy you follow signals, with its direction, strength, expiry and its own record next to it.</p></div>
     <div class="card"><div class="ico">$</div><h3>My trades</h3><p>Every real trade you place, with profit and loss per day and pair, your balance in your own currency, and a one-step martingale view of what it did to your account.</p></div>
@@ -103,7 +103,7 @@
   <p class="sub">Set up in a few minutes.</p>
   <div class="steps">
     <div class="step"><h3>Get an account</h3><p>The team creates your login and a plan. You choose your own password on first sign-in.</p></div>
-    <div class="step"><h3>Add the extension</h3><p>Install the Chrome extension and paste your personal access token. It only watches your Quotex tab.</p></div>
+    <div class="step"><h3>Add the extension</h3><p>Install the Chrome extension and sign in. It watches your Quotex tab; the trading bot inside it stays off until you press Start.</p></div>
     <div class="step"><h3>Trade with context</h3><p>Receive alerts, see your journal fill in, and let the guard keep you inside your own limits.</p></div>
   </div>
 </div></section>
@@ -130,11 +130,11 @@
 </div></section>
 
 <section class="alt"><div class="wrap split">
-  <div class="card" style="font-size:15px"><div class="ico">🔒</div><h3>Private by design</h3><p>Your trades, balance, guard settings and learned style live in a database of their own that no other user can read. The extension only observes - it never trades, clicks, or sees your Quotex password.</p></div>
+  <div class="card" style="font-size:15px"><div class="ico">🔒</div><h3>Private by design</h3><p>Your trades, balance, guard settings and learned style live in a database of their own that no other user can read. The extension never sees your Quotex password, and it places no trade unless you start its bot.</p></div>
   <div>
     <h2>Built to stay in your control</h2>
     <ul class="tick">
-      <li><b>Read-only.</b> Tradzen never places or changes a trade for you.</li>
+      <li><b>You decide who presses the button.</b> Alerts never place a trade. The optional bot does so only after you press Start.</li>
       <li><b>Your data is yours.</b> Per-user storage, revocable access tokens, sign-out everywhere.</li>
       <li><b>You decide what to follow.</b> Receive only the strategies you add, or switch any of them off.</li>
     </ul>
@@ -145,10 +145,10 @@
   <h2>Questions</h2>
   <p class="sub">Short, straight answers.</p>
   <details><summary>Do the signals make money?</summary><p>No one can promise that, and we do not. Many strategies do not beat break-even, and the dashboard shows it. Use the records to decide what to follow, and never risk money you cannot afford to lose.</p></details>
-  <details><summary>Does Tradzen place trades for me?</summary><p>No. It is read-only: it observes your own Quotex tab to show alerts and keep your journal. You place every trade yourself.</p></details>
-  <details><summary>Is it safe to install?</summary><p>The extension only runs on Quotex pages, sends prices (or just your own trades) to your Tradzen account over HTTPS, and never reads your Quotex login. You can revoke its access token any time on your account page.</p></details>
+  <details><summary>Does Tradzen place trades for me?</summary><p>Only if you switch its bot on. Without it you place every trade yourself. The bot presses Buy or Sell on your own Quotex tab: it starts stopped, and real-money trading stays locked until you unlock it. Your broker&#39;s terms may not allow automated trading, and you can lose money with it.</p></details>
+  <details><summary>Is it safe to install?</summary><p>The extension only runs on Quotex pages, sends prices, your own trades and your balance to your Tradzen account over HTTPS, and never reads your Quotex login. You can revoke its access token any time on your account page.</p></details>
   <details><summary>How do I get access?</summary><p>Accounts are created by the team. {{HOW_TO_ACCESS}}</p></details>
-  <details><summary>How do I install the Chrome extension?</summary><p>Download it with the button at the top of this page, unzip the file, open <b>chrome://extensions</b> in Chrome, switch on <b>Developer mode</b>, click <b>Load unpacked</b> and choose the unzipped folder. Then click the Tradzen icon, open <b>Connection</b>, sign in with your account and reload your Quotex tab. It only reads your own Quotex tab and never trades or clicks.</p></details>
+  <details><summary>How do I install the Chrome extension?</summary><p>Download it with the button at the top of this page, unzip the file, open <b>chrome://extensions</b> in Chrome, switch on <b>Developer mode</b>, click <b>Load unpacked</b> and choose the unzipped folder. Then click the Tradzen Bot icon, open <b>Connection</b>, sign in with your account and reload your Quotex tab. If you have the older Tradzen extension, remove it first. The bot stays off until you press Start in its panel on the Quotex page.</p></details>
   <details><summary>Which browser do I need?</summary><p>Google Chrome (or a Chromium browser) on a computer, with your Quotex tab open while you trade.</p></details>
   <details><summary>Is it available in my country?</summary><p>Binary and digital options services are restricted or banned in some countries. Check the rules that apply to you before you use any trading tool.</p></details>
 </div></section>

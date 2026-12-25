@@ -1,16 +1,16 @@
 /* Tradzen Bot - MAIN-world market-data tap (the bot's OWN price and chart-history capture, so it does not need the Tradzen Sniffer).
  *
  * It rides on the one WebSocket wrapper bot-hook.js already installs (a second wrapper would decode every frame twice): bot-hook.js hands each decoded event to the taps
- * registered in window.__tzbTaps, and this file is one of them. It only LISTENS. What it passes on is public market data - live prices, the candles of the chart that is open,
- * which pair/timeframe is on screen - and the Quotex account NUMBER, which goes no further than this extension's own relay and background worker (the worker turns it into a
- * SHA-256 and only that leaves the browser, exactly as the Tradzen Sniffer does, so the server can tell your Quotex account is the one linked to your Tradzen account).
- * Never a session, a token, an e-mail, a balance or an order. Nothing is sent TO Quotex from here.
+ * registered in window.__tzbTaps, and this file is one of them. It only LISTENS. What it passes on: public market data (live prices, the candles of the chart that is open,
+ * which pair/timeframe is on screen, payouts, trader sentiment); YOUR OWN orders and balance, cut down to a short whitelist of fields, for your Trades page, Trading guard and
+ * Money management; and the Quotex account NUMBER, which goes no further than this extension's own background worker (it turns it into a SHA-256 and only that leaves the
+ * browser, so the server can tell your Quotex account is the one linked to your Tradzen account). Never a session, a token or an e-mail. Nothing is sent TO Quotex from here.
  *
  * EVERY tick and the raw history of each chart are handed to the relay: the candle book (book.js) builds the chart's candles from them, so none is missing. The relay is what
  * cuts the prices down before they go to the server. Batches are handed over on a microtask, not a timer (Chrome throttles timers in background tabs to once a minute, which would
  * deliver prices in late bursts).
  *
- * When the Tradzen Sniffer is on the same page (it sets window.__qxsInstalled) the batches are marked `sniffer`, and the background worker leaves the feeding to it.
+ * When the old Tradzen extension is still on the same page (it sets window.__qxsInstalled) the batches are marked `sniffer`, and the popup says to remove it.
  */
 (() => {
   'use strict';
@@ -144,16 +144,61 @@
     }
   }
 
+  // ---------------------------------------------------------------- your own orders and balance: a short whitelist of fields, never an id of you, an e-mail or a session
+  const ORDER_RE = /order|deal|pending|ticket|trader\/history/i, BAL_RE = /balance/i;
+  const ORDER_KEYS = new Set(['id', 'ticket', 'asset', 'amount', 'time', 'action', 'command', 'openTime', 'closeTime', 'openTimestamp', 'closeTimestamp',
+    'openPrice', 'closePrice', 'profit', 'percentProfit', 'profitPercent', 'status', 'isDemo', 'requestId', 'optionType', 'deals', 'result', 'win',
+    'expiration', 'closeReason', 'direction', 'type', 'currency', 'code', 'symbol', 'currencySymbol', 'accountBalance']);
+  const BAL_KEYS = new Set(['liveBalance', 'demoBalance', 'balance', 'isDemo', 'currency', 'code', 'symbol', 'currencySymbol', 'iso']);
+  function orderSafe(v, d = 0) {
+    if (d > 4) return null;
+    if (Array.isArray(v)) return v.slice(0, 60).map((x) => orderSafe(x, d + 1));
+    if (v && typeof v === 'object') {
+      const o = {};
+      for (const k of Object.keys(v)) {
+        if (!ORDER_KEYS.has(k)) continue;
+        const x = v[k];
+        o[k] = x && typeof x === 'object' ? orderSafe(x, d + 1) : typeof x === 'string' ? x.slice(0, 40) : x;
+      }
+      o.__keys = Object.keys(v).slice(0, 40);          // field NAMES only, so the server's parser can be corrected from what Quotex really sends
+      return o;
+    }
+    return typeof v === 'string' ? v.slice(0, 40) : v;
+  }
+  function balSafe(v, d = 0) {
+    if (d > 3) return null;
+    if (v && typeof v === 'object' && !Array.isArray(v)) {
+      const o = {};
+      for (const k of Object.keys(v)) if (BAL_KEYS.has(k)) o[k] = v[k] && typeof v[k] === 'object' ? balSafe(v[k], d + 1) : typeof v[k] === 'string' ? v[k].slice(0, 12) : v[k];
+      o.__keys = Object.keys(v).slice(0, 40);
+      return o;
+    }
+    return typeof v === 'number' ? v : null;
+  }
+
+  // ---------------------------------------------------------------- payouts and open pairs, trader sentiment (the server takes these from the price feed only)
+  const looksLikeInstruments = (p) => Array.isArray(p) && p.length >= 3 && p.every((r) => Array.isArray(r) && r.length >= 10 && typeof r[1] === 'string' && typeof r[2] === 'string')
+    && /^[A-Za-z0-9_/.\-]+$/.test(p[0][1]);
+  const instrumentsOut = (rows) => push({ k: 'i', list: rows.map((r) => [r[1], String(r[2]).replace(/\n/g, ''), r[3], r[5], !!r[14]]) });          // symbol, name, category, payout, open
+  const isSentiment = (name, p) => name === 'depth/change' && Array.isArray(p) && p.length > 0 && p.every((r) => Array.isArray(r) && typeof r[0] === 'string' && typeof r[1] === 'number');
+
   // ---------------------------------------------------------------- the tap
   const AUTH_EVENT_RE = /(authori|login|session|token|ssid)/i;
+  const note = (e, d) => push({ k: 'ev', e, d, ts: Date.now() / 1000 });
   function onEvent(dir, name, args) {
+    if (dir === 'sys') { note(name, args && args[0]); return; }                  // the socket opened / closed
     if (AUTH_EVENT_RE.test(name)) return;
     if (dir === 'in') for (const arg of args) noteUid(name, arg);
     for (const arg of args) {
       const ticks = dir === 'in' ? extractTicks(arg) : [];
-      if (ticks.length) ticksOut(ticks);
-      else if (dir === 'in') history(arg);
-      else if (name === 'instruments/update' && arg && typeof arg.asset === 'string') push({ k: 'sel', asset: arg.asset, period: arg.period });          // which pair / timeframe is on screen
+      if (ticks.length) { ticksOut(ticks); continue; }
+      if (ORDER_RE.test(name)) push({ k: 'o', n: name, dir, d: orderSafe(arg), ts: Date.now() / 1000 });
+      if (BAL_RE.test(name)) push({ k: 'b', n: name, dir, d: balSafe(arg), ts: Date.now() / 1000 });
+      if (dir === 'in') {
+        if (looksLikeInstruments(arg)) instrumentsOut(arg);
+        else if (isSentiment(name, arg)) push({ k: 's', d: arg.map((r) => [r[0], r[1]]) });
+        else history(arg);
+      } else if (name === 'instruments/update' && arg && typeof arg.asset === 'string') push({ k: 'sel', asset: arg.asset, period: arg.period });          // which pair / timeframe is on screen
     }
   }
   taps.push(onEvent);
@@ -165,7 +210,50 @@
       if (e.data.__tzfReady) { ready = true; flush(); }
     });
   }
+  // ---- the currency the Quotex page itself shows next to the balance (top bar). Balance messages carry no currency and orders can be old trades in an earlier one, so only the
+  // page knows. Only the symbol is read (from a short text such as "₹1,397.03"), never a name or an id.
+  const SYM = 'R\\$|Rs\\.?|RM|Rp|zł|Kč|[₹€£¥₽₺₦₴₸฿₫₱৳₪₩$]';
+  const MONEY_BEFORE = new RegExp('^(' + SYM + ')\\s?-?\\d[\\d,.\\s]*$'), MONEY_AFTER = new RegExp('^-?\\d[\\d,.\\s]*\\s?(' + SYM + ')$');
+  function currencyFromText(t) {
+    if (typeof t !== 'string') return null;
+    t = t.replace(/[\s\u00a0]+/g, ' ').trim();
+    if (t.length < 2 || t.length > 24 || !/\d/.test(t)) return null;
+    const m = MONEY_BEFORE.exec(t) || MONEY_AFTER.exec(t);
+    return m ? m[1].replace(/\.$/, '') : null;
+  }
+  const pageCur = { sym: null, sent: 0 };
+  function scanCurrency() {
+    try {
+      const d = root.document, body = d && d.body;
+      if (!body || typeof d.createTreeWalker !== 'function') return;
+      const w = d.createTreeWalker(body, 4 /* NodeFilter.SHOW_TEXT */);
+      let n, seen = 0, found = null;
+      while ((n = w.nextNode()) && seen < 4000) {
+        seen++;
+        const raw = n.nodeValue, el = n.parentElement;
+        if (!raw || raw.length > 24 || !el) continue;
+        let sym = currencyFromText(raw);
+        if (!sym && el.textContent && el.textContent.length <= 24) sym = currencyFromText(el.textContent);          // the sign and the number in two elements
+        if (!sym && el.parentElement && el.parentElement.textContent && el.parentElement.textContent.length <= 24) sym = currencyFromText(el.parentElement.textContent);
+        if (!sym) continue;
+        const r = el.getBoundingClientRect();
+        if (r.height > 0 && r.top >= 0 && r.top < 110) { found = sym; break; }                                     // the balance sits in the top bar; amounts further down are single trades
+      }
+      const now = Date.now();
+      if (found && (found !== pageCur.sym || now - pageCur.sent > 120000)) {
+        pageCur.sym = found; pageCur.sent = now;
+        push({ k: 'b', n: 'page:currency', dir: 'in', d: { currency: { symbol: found }, page: true }, ts: now / 1000 });
+      }
+    } catch (_) { /* a page that changes under us: try again next time */ }
+  }
+  if (root.document && root.top === root && typeof root.setInterval === 'function') root.setInterval(scanCurrency, 4000);
+  const doc = root.document;
+  if (doc && typeof doc.addEventListener === 'function') {          // explains feed pauses (tab hidden, or frozen by Chrome's Memory Saver)
+    doc.addEventListener('visibilitychange', () => note('visibility', doc.visibilityState));
+    for (const what of ['freeze', 'resume']) doc.addEventListener(what, () => note(what));
+  }
+
   push({ k: 'ev', e: 'hook-start' });                               // a new page load: the background forgets the account of this tab until it is seen again
   if (typeof root.postMessage === 'function') root.postMessage({ __tzfPing: 1 }, '*');           // in case the relay loaded first
-  root.__tzf = { drain: () => feed.splice(0), _candlesFromTicks: candlesFromTicks, setReady: () => { ready = true; } };
+  root.__tzf = { drain: () => feed.splice(0), _candlesFromTicks: candlesFromTicks, _currencyFromText: currencyFromText, setReady: () => { ready = true; } };
 })();

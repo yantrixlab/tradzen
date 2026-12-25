@@ -91,6 +91,7 @@
       super(...args);
       try {
         const sock = { pendingin: null, pendingout: null };
+        for (const what of ['open', 'close', 'error']) this.addEventListener(what, (e) => { for (const tap of taps) { try { tap('sys', 'ws-' + what, [e && e.code]); } catch (_) { /* a tap must never break the page */ } } });
         this.addEventListener('message', (e) => onFrame(sock, e.data, 'in'));
         const origSend = this.send;
         this.send = function (d) { try { onFrame(sock, d, 'out'); } catch (_) { /* never break the page */ } return origSend.apply(this, arguments); };

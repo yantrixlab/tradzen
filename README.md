@@ -1,6 +1,6 @@
 # Tradzen
 
-Read-only browser extension (`extension/`) → local backend (`backend/`) → signals + dashboard. See `PLAN.md` for the full plan.
+Browser extension (`bot-extension/`) → local backend (`backend/`) → signals + dashboard. See `PLAN.md` for the full plan.
 
 ## Run it
 1. **Backend** (PowerShell, in `backend/`):

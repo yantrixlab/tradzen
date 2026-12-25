@@ -140,9 +140,9 @@ function GetExtensionCard() {
           <li>Unzip the downloaded file to a folder you will keep.</li>
           <li>In Chrome open <code>chrome://extensions</code> and switch on <b>Developer mode</b>.</li>
           <li>Click <b>Load unpacked</b> and choose that folder.</li>
-          <li>Click the Tradzen icon, open <b>Connection</b> and sign in with your Tradzen username and password. Reload your Quotex tab.</li>
+          <li>Click the Tradzen Bot icon, open <b>Connection</b> and sign in with your Tradzen username and password. Reload your Quotex tab.</li>
         </ol>
-        <p className="note">It already points at this server. It only reads your own Quotex tab: it never trades, clicks or logs in. To update, download it again, replace the folder's files and press reload on <code>chrome://extensions</code>.</p>
+        <p className="note">It already points at this server. It sends your chart data, trades and balance, and shows alerts. Its trading bot is off until you press <b>Start</b> in the panel on your Quotex page. If you have the older Tradzen extension, remove it. To update, download it again, replace the folder's files and press reload on <code>chrome://extensions</code>.</p>
       </div>
     </Card>
   );

@@ -261,7 +261,7 @@ export default function MoneyManagement() {
         </Card>
       </div>
 
-      <p className="note mt-4">Advice for stake sizing only: Tradzen never places, changes or cancels a trade. No stake plan removes the loss built into trading below break-even ({pct(edge.break_even)} at a {pct(edge.payout, 0)} payout) - it only decides how big each bet is.</p>
+      <p className="note mt-4">Advice for stake sizing only: this page never places, changes or cancels a trade. No stake plan removes the loss built into trading below break-even ({pct(edge.break_even)} at a {pct(edge.payout, 0)} payout) - it only decides how big each bet is.</p>
     </>
   );
 }

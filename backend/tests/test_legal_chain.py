@@ -115,13 +115,13 @@ def test_evm_payments_use_the_right_contract_and_decimals():
 def test_the_legal_texts_have_templates_a_version_and_can_be_edited():
     db = open_db(Path(tempfile.mkdtemp()) / "t.db")
     p = legal.public(db)
-    assert p["version"] == 1 and p["edited"] is False and [s["key"] for s in p["sections"]] == ["terms", "risk", "refund"]
+    assert p["version"] == legal.TEMPLATE_VERSION == 2 and p["edited"] is False and [s["key"] for s in p["sections"]] == ["terms", "risk", "refund"]
     assert all(len(s["text"]) > 200 for s in p["sections"]) and "not legal advice" in legal.__doc__
     p2 = legal.save(db, {"terms": "My terms.", "risk": "", "refund": "7 days."})
-    assert p2["version"] == 2 and p2["edited"] is True and p2["sections"][0]["text"] == "My terms."
+    assert p2["version"] == 3 and p2["edited"] is True and p2["sections"][0]["text"] == "My terms."
     assert p2["sections"][1]["text"] == legal.DEFAULTS["risk"], "an empty text goes back to the template"
-    assert legal.save(db, {"terms": "My terms.", "risk": "", "refund": "7 days."})["version"] == 2, "saving the same words does not raise the version"
-    assert legal.save(db, {"terms": "My terms, changed.", "risk": "", "refund": "7 days."})["version"] == 3
+    assert legal.save(db, {"terms": "My terms.", "risk": "", "refund": "7 days."})["version"] == 3, "saving the same words does not raise the version"
+    assert legal.save(db, {"terms": "My terms, changed.", "risk": "", "refund": "7 days."})["version"] == 4
     try:
         legal.save(db, {"terms": "x" * (legal.MAX_LEN + 1)})
         raise AssertionError("an enormous text must be refused")
@@ -134,7 +134,7 @@ def test_the_terms_must_be_accepted_and_the_version_is_recorded_and_the_chain_ch
     cc.Fetcher = lambda *a, **k: FakeFetcher(tron=tron_event())                    # no network in a test: the default fetcher is replaced
     anon, adm = _client(main), _client(main)
     pub = anon.get("/api/public/legal")
-    assert pub.status_code == 200 and pub.json()["version"] == 1 and len(pub.json()["sections"]) == 3, "readable before signing in"
+    assert pub.status_code == 200 and pub.json()["version"] == 2 and len(pub.json()["sections"]) == 3, "readable before signing in"
     assert adm.post("/api/auth/login", json={"username": ADMIN, "password": ADMIN_PW}).status_code == 200
     assert adm.put("/api/platform-admin/settings", json={"lock": False, "free_pairs": [], "signup_open": True}, headers=H).status_code == 200
 
@@ -143,10 +143,10 @@ def test_the_terms_must_be_accepted_and_the_version_is_recorded_and_the_chain_ch
     assert anon.post("/api/auth/register", json=body, headers=H).status_code == 400
     assert anon.post("/api/auth/register", json={**body, "accept_terms": False}, headers=H).status_code == 400
     saved = adm.put("/api/pay-admin/legal", json={"terms": "Edited terms.", "risk": "", "refund": ""}, headers=H).json()
-    assert saved["version"] == 2
+    assert saved["version"] == 3
     assert anon.post("/api/auth/register", json={**body, "accept_terms": True}, headers=H).status_code == 200
     row = main.engine.db.execute("SELECT terms_version, terms_at FROM users WHERE username='newbie'").fetchone()
-    assert row[0] == 2 and row[1] > 0, "the version the person agreed to is stored"
+    assert row[0] == 3 and row[1] > 0, "the version the person agreed to is stored"
     assert anon.get("/api/public/legal").json()["sections"][0]["text"] == "Edited terms."
     assert anon.put("/api/pay-admin/legal", json={"terms": "x"}, headers=H).status_code == 403 and anon.get("/api/pay-admin/legal").status_code == 403, "the new trader (signed in by sign-up) cannot edit the texts"
     assert _client(main).put("/api/pay-admin/legal", json={"terms": "x"}, headers=H).status_code == 401
@@ -161,7 +161,7 @@ def test_the_terms_must_be_accepted_and_the_version_is_recorded_and_the_chain_ch
     assert anon.post("/api/pay/orders", json=order, headers=H).status_code == 400, "no tick, no order"
     assert anon.post("/api/pay/orders", json={**order, "accept_terms": False}, headers=H).status_code == 400
     o = anon.post("/api/pay/orders", json={**order, "accept_terms": True}, headers=H)
-    assert o.status_code == 200 and o.json()["terms_version"] == 2, o.text
+    assert o.status_code == 200 and o.json()["terms_version"] == 3, o.text
 
     # the advisory check: admin only, stored on the order, never approves
     oid = o.json()["id"]

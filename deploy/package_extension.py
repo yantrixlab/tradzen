@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "backend"))
 from app import extpack  # noqa: E402
 
-SRC = ROOT / "extension"
+SRC = ROOT / "bot-extension"
 
 
 def build(url: str, out_dir: Path) -> Path:

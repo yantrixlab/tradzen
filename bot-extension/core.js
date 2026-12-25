@@ -568,6 +568,7 @@
   function setupState(watch, candle) {
     const list = Array.isArray(watch) ? watch : [], out = [];
     for (const w of candle ? list : []) {
+      if (typeof w.flip === 'number' && (w.dir === 'CALL' ? candle.c < w.flip : candle.c > w.flip)) continue;       // closing here turns the trend: this side is no longer traded
       if (w.kind && w.kind !== 'zone') { out.push(otherSetup(w, candle)); continue; }
       if (w.level === null || w.level === undefined) continue;
       const call = w.dir === 'CALL', { o, h, l, c } = candle, rng = h - l, body = Math.abs(c - o), back = call ? h - Math.max(o, c) : Math.min(o, c) - l;
@@ -585,7 +586,7 @@
       const reach = edge !== null && (call ? edge <= w.ref[2] + 1e-9 : edge >= w.ref[3] - 1e-9) ? edge : null;
       // the first answer to the touch need not close past anything: a firm body that is not small, and little wick pointing back
       const first = !!w.first, big = rng > 0 && body >= w.reject_body * rng && body >= w.size - 1e-12, rejected = first && colour && big && clean;
-      // a zone against the trend asks for a very strong candle on top of all that
+      // (an older server still lists zones against the trend, which ask for a very strong candle on top of all that)
       const forceful = !w.against || (rng > 0 && body >= w.against.body * rng - 1e-9 && body >= w.against.size - 1e-9);
       const ready = colour && (solid || covered || rejected) && forceful;
       const byClose = progress * 55 + (colour ? 15 + (strong ? 15 : 0) + (clean ? 15 : 0) : 0);

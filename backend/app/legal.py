@@ -11,6 +11,7 @@ import time
 from .control import get_setting, set_setting
 
 KEY = "legal.texts"
+TEMPLATE_VERSION = 2                  # raise it when a template text below changes: people who accept are recorded against the wording they saw (2: the trading bot, terms 1)
 VERSION_KEY = "legal.version"
 MAX_LEN = 20000
 SECTIONS = [("terms", "Terms of use"), ("risk", "Risk warning"), ("refund", "Refund policy")]
@@ -18,7 +19,7 @@ SECTIONS = [("terms", "Terms of use"), ("risk", "Risk warning"), ("refund", "Ref
 DEFAULTS = {
     "terms": """These are the terms for using this service. By creating an account or paying for a plan you agree to them.
 
-1. What this service is. It shows charts, market data and analysis tools. It does not place trades for you, does not manage your money and gives no personal advice. Nothing here is a recommendation to buy or sell anything.
+1. What this service is. It shows charts, market data and analysis tools. It does not place trades for you unless you switch on the trading bot in its browser extension, which then presses Buy or Sell on your own broker page at your own risk. It does not manage your money and gives no personal advice. Nothing here is a recommendation to buy or sell anything.
 
 2. Your account. Keep your password private. One paid plan is for one person; sharing it, or reselling access, can lead to the account being closed without a refund.
 
@@ -54,7 +55,7 @@ def _stored(db) -> dict:
 
 
 def version(db) -> int:
-    return int(get_setting(db, VERSION_KEY, 1) or 1)
+    return int(get_setting(db, VERSION_KEY, TEMPLATE_VERSION) or TEMPLATE_VERSION)
 
 
 def texts(db) -> dict:

@@ -57,7 +57,8 @@
   });
   try {
     chrome.runtime.onMessage.addListener((m) => {
-      if (m && Array.isArray(m.tzfWant)) want = new Set(m.tzfWant.filter((s) => typeof s === 'string').slice(0, 60));
+      if (m && m.tzfWant === null) want = null;                  // this browser is the price feed: every price goes
+      else if (m && Array.isArray(m.tzfWant)) want = new Set(m.tzfWant.filter((s) => typeof s === 'string').slice(0, 60));
     });
   } catch (_) { /* ignore */ }
   window.postMessage({ __tzfReady: 1 }, '*');
