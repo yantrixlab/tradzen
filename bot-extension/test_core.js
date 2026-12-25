@@ -364,6 +364,17 @@ assert.deepStrictEqual(C.parseOrders('balance/update', { liveBalance: 5 }), []);
   assert.strictEqual(at({ ...fill, what: 'swing', min_body: 0.5 }, 10.04, 10.21, 9.8, 10.01).stage, 'building', 'a swing needs a firm candle');
 }
 
+// a breakout candle covered again while the old high holds
+{
+  const w = { kind: 'held', dir: 'CALL', lo: null, hi: null, level: 10.0, levels: [10.0], tol: 0.02, ref: [0, 9.9, 10.42, 9.88, 10.4], got: null, counter: true, left: 1, cover: 0.7, wick: 0.3 };
+  const at = (o, h, l, c, x = w) => C.setupState([x], { o, h, l, c });
+  assert.deepStrictEqual([at(10.4, 10.41, 9.99, 10.2).stage, at(10.4, 10.41, 9.99, 10.2).dir, at(10.4, 10.41, 9.99, 10.2).score], ['ready', 'CALL', 100]);
+  assert.strictEqual(at(10.4, 10.41, 10.2, 10.3).stage, 'building', 'too little covered, the old high not tapped');
+  assert.strictEqual(at(10.4, 10.41, 9.99, 10.0).stage, 'building', 'no rejection wick');
+  assert.strictEqual(at(10.2, 10.45, 9.99, 10.4).stage, 'waiting', 'the first pullback candle has to be the other colour');
+  assert.strictEqual(at(10.2, 10.3, 10.0, 10.25, { ...w, counter: false, got: [9.99, 10.4] }).stage, 'ready', 'a second one may be either');
+}
+
 // a bounce from a zone taken back whole
 {
   const w = { kind: 'take', dir: 'PUT', lo: 10, hi: 10.2, level: 10.1, ref: [0, 10.1, 10.25, 10.05, 10.22], left: 0, min_body: 0.6, size: 0.1, max_range: 0.5 };

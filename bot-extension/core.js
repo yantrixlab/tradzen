@@ -420,7 +420,7 @@
   }
 
   // ------------------------------------------------------------------ the candle that is running: how much of the rule it meets
-  /** The set-ups that are not "a zone answered": kind 'take' (a bounce from a zone taken back whole by one firm candle), 'break' (a weak bounce failed: a firm, not huge candle through the zone), 'fill'(the last candle, or the whole last
+  /** The set-ups that are not "a zone answered": kind 'held' (a breakout candle covered again while the old level holds), 'take' (a bounce from a zone taken back whole by one firm candle), 'break' (a weak bounce failed: a firm, not huge candle through the zone), 'fill'(the last candle, or the whole last
    *  swing, taken back by candles of the OTHER colour than the trade), and 'retest' (a broken swing level come back to and answered). */
   function otherSetup(w, { o, h, l, c }) {
     const call = w.dir === 'CALL', rng = h - l, body = Math.abs(c - o), eps = 1e-9;
@@ -433,6 +433,18 @@
       return { stage: ready ? 'ready' : colour && touched ? 'building' : 'waiting', dir: w.dir, score, item: w, covers, touched, held, strong,
         checks: [{ k: 'zone', label: 'Level reached', ok: touched }, { k: 'colour', label: call ? 'Green candle' : 'Red candle', ok: colour },
           { k: 'cover', label: `Takes back ${Math.floor(covers * 100)}% of ${Math.round(w.cover * 100)}%`, ok: colour && covered }, { k: 'body', label: 'Strong body', ok: colour && strong }] };
+    }
+    if (w.kind === 'held') {
+      const colour = !w.counter || (call ? c < o : c > o), lo = w.got ? Math.min(w.got[0], l) : l, hi = w.got ? Math.max(w.got[1], h) : h, whole = Math.max(w.ref[2] - w.ref[3], 1e-12);
+      const covers = Math.max(0, (Math.min(hi, w.ref[2]) - Math.max(lo, w.ref[3])) / whole), covered = covers >= w.cover - 1e-6;
+      const tail = call ? Math.min(o, c) - l : h - Math.max(o, c), wick = rng > 0 && tail >= w.wick * rng - eps;
+      const reached = call ? lo : hi, tapped = (p) => (call ? reached <= p + w.tol + eps : reached >= p - w.tol - eps), kept = (p) => (call ? c >= p - eps : c <= p + eps);
+      const touched = w.levels.some(tapped), held = w.levels.some((p) => tapped(p) && kept(p)), ready = colour && covered && wick && held;
+      const score = ready ? 100 : colour ? Math.min(95, Math.round(20 + 40 * Math.min(1, covers / w.cover) + (held ? 20 : touched ? 10 : 0) + (wick ? 15 : 0))) : 10;
+      return { stage: ready ? 'ready' : colour ? 'building' : 'waiting', dir: w.dir, score, item: w, covers, covered, touched, held, wick,
+        checks: [...(w.counter ? [{ k: 'colour', label: call ? 'Red candle' : 'Green candle', ok: colour }] : []),
+          { k: 'cover', label: `Covers ${Math.floor(covers * 100)}% of ${Math.round(w.cover * 100)}%`, ok: colour && covered },
+          { k: 'zone', label: `Old ${call ? 'high' : 'low'} tapped and held`, ok: colour && held }, { k: 'wick', label: 'Rejection wick', ok: colour && wick }] };
     }
     if (w.kind === 'take') {
       const colour = call ? c > o : c < o, past = call ? c > w.level : c < w.level, big = rng > 0 && body >= w.min_body * rng - eps && body >= w.size - eps, calm = rng <= w.max_range + eps, ready = colour && past && big && calm;

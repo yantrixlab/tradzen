@@ -278,6 +278,25 @@ def test_a_bounce_from_a_zone_taken_back_by_one_firm_candle_is_a_trade_the_other
     assert [x["dir"] for x in w] == ["PUT"] and abs(w[0]["level"] - 11.2) < 1e-9 and w[0]["ref"][4] == 11.31, w
 
 
+def test_a_breakout_covered_again_that_holds_above_the_old_high_is_a_call():
+    base = chart(10, 12, 11, 11.9)                                                  # an earlier high at 12
+    base = chart(8, 10.5, 10, per=8) + base
+    break_out = candle(11.9, 12.6)                                                  # a firm green candle closes past it
+    red = (12.6, 12.63, 12.3, 12.4)                                                 # covers a third of it: nothing yet
+    green = (12.4, 12.52, 12.0, 12.5)                                               # green, a long lower wick down to the old high: now most of it is covered
+    cs = base + [break_out, red, green]
+    held = lambda rows: [(x["i"], x["dir"]) for x in shiftzones.analyse(frame(rows))["extra"] if x["why"] == "held" and x["i"] >= len(base)]
+    assert held(cs) == [(len(cs) - 1, 1)], held(cs)
+    assert held(mirror(cs)) == [(len(cs) - 1, -1)]
+    deep = (12.6, 12.62, 12.0, 12.35)                                               # one red candle does it all by itself, and closes above the old high
+    assert held(base + [break_out, deep]) == [(len(base) + 1, 1)]
+    assert held(base + [break_out, (12.6, 12.62, 11.7, 11.8)]) == []                # closed back under the old high
+    assert held(base + [break_out, (12.6, 12.62, 12.0, 12.02)]) == []               # no rejection wick
+    assert held(base + [break_out, red]) == []
+    w = [x for x in shiftzones.watch(frame(base + [break_out, red])) if x["kind"] == "held"]
+    assert [x["dir"] for x in w] == ["CALL"] and w[0]["counter"] is False and w[0]["ref"][0] == rows_of(cs)[len(base)]["t"], w
+
+
 def test_a_broken_swing_low_come_back_to_and_answered_is_a_put():
     down = chart(14, 12, 12.8, 11, per=6)                               # a swing low at 12, closed under, price away at 11
     back = [candle(11.0, 11.45), candle(11.45, 11.96)]                   # up again to the level
@@ -334,6 +353,14 @@ def test_the_watch_list_says_what_the_running_candle_has_to_do():
                 call = x["dir"] == "CALL"
                 if x["kind"] == "break":
                     if (c > o if call else c < o) and abs(c - o) >= x["min_body"] * (h - l) and x["size"] <= abs(c - o) and h - l <= x["max_range"]:
+                        got.add(x["dir"])
+                    continue
+                if x["kind"] == "held":
+                    d, (rh, rl) = (1 if call else -1), (x["ref"][2], x["ref"][3])
+                    lo, hi = (l, h) if x["got"] is None else (min(x["got"][0], l), max(x["got"][1], h))
+                    tail = min(o, c) - l if call else h - max(o, c)
+                    if ((not x["counter"] or (c < o if call else c > o)) and min(hi, rh) - max(lo, rl) >= x["cover"] * (rh - rl) and tail >= x["wick"] * max(h - l, 1e-12)
+                            and any(((lo if call else hi) - p) * d <= x["tol"] and (c - p) * d >= 0 for p in x["levels"])):
                         got.add(x["dir"])
                     continue
                 if x["kind"] == "take":

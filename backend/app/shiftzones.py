@@ -34,6 +34,10 @@ THE BOUNCE TAKEN BACK  the other side showing its strength at a zone: one to thr
 other way closes past the first one's open, so all they won is gone: PUT at demand, CALL at supply. With the trend, or with no trend, the firm candle needs `break_body` of its
 range and `break_atr` ATR; against the trend (a PUT at demand in an up-trend) `against_body` and `against_atr`. No bigger than `break_max_atr` ATR (exhaustion).
 
+THE BREAKOUT THAT HELD  only with the trend. In an up-trend a firm green candle closes past a swing high (a single-candle one counts); one or two candles (the first red) then
+cover `cover` of it, wicks included, tap the old high (within `retest_tol` ATR) and the last one closes back above it with a lower wick of `held_wick` of its range: CALL,
+whatever its colour. Mirrored in a down-trend: PUT.
+
 FOUR MORE SETUPS, all only with the trend:
   THE FAILED BOUNCE at a zone, a candle of the zone's colour that is mostly a wick (`weak_wick` of its range thrown back) and straight after it a firm candle the other way (body
                  `break_body` of its range and `break_atr` ATR, but no bigger than `break_max_atr` ATR: a huge candle is exhaustion). At demand that is a PUT: the buyers were
@@ -65,7 +69,7 @@ import pandas as pd
 from . import indicators as ind
 
 FIELDS = ["call", "put", "dz_lo", "dz_hi", "sz_lo", "sz_hi"]
-DEFAULTS = {"swing": 3, "max_age": 200, "brk_atr": 0.05, "leave_atr": 0.4, "turn_atr": 0.15, "confirm_within": 4, "min_body": 0.4, "max_wick": 0.45, "cover": 0.7, "reject_body": 0.5, "reject_atr": 0.25, "trend_swing": 5, "against_body": 0.6, "against_atr": 0.8, "weak_wick": 0.45, "break_body": 0.6, "break_atr": 0.5, "break_max_atr": 2.5, "fill_run": 4, "fill_min": 0.9, "fill_max": 1.15, "fill_body": 0.2, "swing_run": 3, "swing_pull": 5, "swing_body": 0.5, "retest_tol": 0.1, "retest_age": 100, "retest_gap": 2, "base_atr": 0.5, "depart_atr": 1.2, "min_zone_atr": 0.8, "max_zone_atr": 2.5, "atr_n": 14}
+DEFAULTS = {"swing": 3, "max_age": 200, "brk_atr": 0.05, "leave_atr": 0.4, "turn_atr": 0.15, "confirm_within": 4, "min_body": 0.4, "max_wick": 0.45, "cover": 0.7, "reject_body": 0.5, "reject_atr": 0.25, "trend_swing": 5, "against_body": 0.6, "against_atr": 0.8, "weak_wick": 0.45, "break_body": 0.6, "break_atr": 0.5, "break_max_atr": 2.5, "fill_run": 4, "fill_min": 0.9, "fill_max": 1.15, "fill_body": 0.2, "swing_run": 3, "swing_pull": 5, "swing_body": 0.5, "retest_tol": 0.1, "retest_age": 100, "retest_gap": 2, "held_wick": 0.3, "base_atr": 0.5, "depart_atr": 1.2, "min_zone_atr": 0.8, "max_zone_atr": 2.5, "atr_n": 14}
 
 
 def _trend(h: np.ndarray, l: np.ndarray, c: np.ndarray, k: int) -> np.ndarray:
@@ -123,6 +127,32 @@ def _answer(o, h, l, c, i: int, z: dict, tol: float) -> int | None:
     return j if z["lo"] <= h[j:i].max() <= z["hi"] + tol else None
 
 
+def _passed(o, h, l, c, g: int, way: int, swings: list[dict], age: int, body: float, size: float) -> list[float]:
+    """The swing highs (`way` +1; lows for -1) that candle `g` itself closed past, from at or behind its open. [] unless `g` is a firm candle of that colour: a body of
+    `body` of its range and at least `size` (price)."""
+    grown = abs(c[g] - o[g])
+    if (c[g] - o[g]) * way <= 0 or grown < body * (h[g] - l[g]) or grown < size:
+        return []
+    kind = "high" if way > 0 else "low"
+    found = {x["price"] for x in swings if x["kind"] == kind and g - age <= x["i"] < g and (x["price"] - o[g]) * way >= 0 and (c[g] - x["price"]) * way > 0}
+    return sorted(found, reverse=way > 0)
+
+
+def _held(o, h, l, c, i: int, g: int, way: int, levels: list[float], tol: float, cover: float, wick: float) -> bool:
+    """Has candle `i` made the pullback from candle `g` HOLD: the candles since `g` (the first of them the other colour) cover `cover` of it, wicks included, they
+    reach one of `levels` (within `tol`), and candle `i` closes back on the right side of it with a rejection wick of `wick` of its range?"""
+    if (c[g + 1] - o[g + 1]) * way >= 0:
+        return False
+    lo, hi = l[g + 1:i + 1].min(), h[g + 1:i + 1].max()
+    if min(hi, h[g]) - max(lo, l[g]) < cover * (h[g] - l[g]):
+        return False
+    tail = min(o[i], c[i]) - l[i] if way > 0 else h[i] - max(o[i], c[i])
+    if tail < wick * max(h[i] - l[i], 1e-12):
+        return False
+    reached = lo if way > 0 else hi
+    return any((reached - p) * way <= tol and (c[i] - p) * way >= 0 for p in levels)
+
+
 def _fills(o, h, l, c, atr, i: int, way: int, run: int, body_atr: float) -> list[tuple[int, int]]:
     """The set-ups candle `i` could complete for a FILLED LAST CANDLE with the trend: [(e, m)] = the run's last candle and how many candles (1 or 2, `i` the last) pull back."""
     out = []
@@ -167,7 +197,7 @@ def analyse(df: pd.DataFrame, swing: int = 3, max_age: int = 200, brk_atr: float
             trend_swing: int = 5, weak_wick: float = 0.45, break_body: float = 0.6, break_atr: float = 0.5, break_max_atr: float = 2.5, fill_run: int = 4, fill_min: float = 0.9,
             fill_max: float = 1.15, fill_body: float = 0.2, swing_run: int = 3, swing_pull: int = 5, swing_body: float = 0.5,
             retest_tol: float = 0.1, retest_age: int = 100, retest_gap: int = 2,
-            against_body: float = 0.6, against_atr: float = 0.8) -> dict:
+            against_body: float = 0.6, against_atr: float = 0.8, held_wick: float = 0.3) -> dict:
     """Everything the rule sees on `df`: {"zones": [...], "swings": [...], "breaks": [...], "atr": array}. Candle positions are row numbers."""
     o, h, l, c = (df[k].to_numpy(float) for k in ("open", "high", "low", "close"))
     n, k, max_age = len(c), max(1, int(swing)), int(max_age)
@@ -271,6 +301,17 @@ def analyse(df: pd.DataFrame, swing: int = 3, max_age: int = 200, brk_atr: float
             earlier = (c[e] - c[i - 1]) * way_before / whole if m > 1 else 0.0
             if fill_min <= took <= fill_max and earlier < fill_min:
                 extra.append({"i": i, "dir": way_before, "why": "swing"})
+
+        for m in (1, 2):                                             # the breakout candle covered again and the old level holding
+            g, d = i - m, way_before
+            if not d or g < 1:
+                continue
+            passed = _passed(o, h, l, c, g, d, swings, int(retest_age), reject_body, break_atr * a[g])
+            if not passed or not _held(o, h, l, c, i, g, d, passed, retest_tol * a[i - 1], cover, held_wick):
+                continue
+            if m == 2 and _held(o, h, l, c, i - 1, g, d, passed, retest_tol * a[i - 2], cover, held_wick):
+                continue                                             # the first pullback candle had already done it
+            extra.append({"i": i, "dir": d, "why": "held"})
 
         still: list[dict] = []
         answered: set[int] = set()
@@ -393,7 +434,9 @@ def watch(df: pd.DataFrame, within: float = 1.0, **params) -> list[dict]:
     more candles may still do it after this one. `first` = no candle of the zone's colour has answered yet, so a body of `reject_body` of its range and at least `size` (price),
     with no more than `max_wick` pointing back, is enough by itself. level None = price is within `within` ATR of the zone and no candle of the other colour has reached it yet.
 
-    `against` (a zone against the trend) = the candle must ALSO have a body of `body` of its range and at least `size` (price). Items with kind 'fill', 'break', 'take' and 'retest' are the other setups.
+    `against` (a zone against the trend) = the candle must ALSO have a body of `body` of its range and at least `size` (price). Items with kind 'fill', 'break', 'take', 'held' and 'retest' are the other setups.
+    'held': the running candle makes a pullback hold if the candles since `ref` (the breakout; `got` = what an earlier one reached) cover `cover` of it, reach one of `levels`
+    (within `tol`), and it closes back past that level with a rejection wick of `wick` of its range; `counter` = it must also be the other colour than the trade.
     'take': the running candle takes a bounce back if it closes past `level` (the bounce's first open) with that body and no bigger than `max_range`; `ref` = the bounce as one candle. 'retest':`level` = the broken swing, `reach` = the price the candle still has to get to (None if it is
     there already), `ref` = the last candle of the other colour, `got` = the ground the candles since it have covered."""
     if not len(df):
@@ -422,6 +465,18 @@ def watch(df: pd.DataFrame, within: float = 1.0, **params) -> list[dict]:
             out.append({"kind": "fill", "what": "swing", "dir": "CALL" if way > 0 else "PUT", "lo": None, "hi": None, "level": float(c[e] - way * cfg["fill_min"] * whole),
                         "ref": [int(df["t"].iloc[s0]), float(o[s0]), float(h[s0:e + 1].max()), float(l[s0:e + 1].min()), float(c[e])],           # the run as one candle
                         "left": int(cfg["swing_pull"]) - m, "cover_min": cfg["fill_min"], "cover_max": cfg["fill_max"], "min_body": cfg["swing_body"]})
+    for m in (1, 2):
+        g = i - m
+        if not way or g < 1:
+            continue
+        passed = _passed(o, h, l, c, g, way, an["swings"], int(cfg["retest_age"]), cfg["reject_body"], cfg["break_atr"] * an["atr"][g])
+        tol = float(cfg["retest_tol"] * atr)
+        if not passed or (m == 2 and ((c[g + 1] - o[g + 1]) * way >= 0 or _held(o, h, l, c, i - 1, g, way, passed, cfg["retest_tol"] * an["atr"][i - 2], cfg["cover"], cfg["held_wick"]))):
+            continue
+        near = min(passed, key=lambda p: abs(close - p))
+        out.append({"kind": "held", "dir": "CALL" if way > 0 else "PUT", "lo": None, "hi": None, "level": float(near), "levels": [float(p) for p in passed], "tol": tol,
+                    "ref": candle(g), "got": None if m == 1 else [float(l[i - 1]), float(h[i - 1])], "counter": m == 1, "left": 2 - m,
+                    "cover": cfg["cover"], "wick": cfg["held_wick"]})
     for x in an["levels"]:
         d, p = x["dir"], x["price"]
         if d != way or not x["left"] or i - x["i"] > cfg["retest_age"]:
