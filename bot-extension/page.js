@@ -9,6 +9,7 @@
   'use strict';
 
   const SIDE_WORDS = { CALL: ['buy', 'up', 'call', 'higher'], PUT: ['sell', 'down', 'put', 'lower'] };
+  const PAIRS_MAX = 400;                 // places naming a pair that a page may hold before the one looked for (open tabs, lists, the trade history)
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 
@@ -27,7 +28,8 @@
     const inPanel = (el) => rect(el).left >= panelLeft();
     const all = (q) => Array.from(doc.querySelectorAll(q));
     const custom = (key) => { if (!sel[key]) return null; try { return all(sel[key]).find(visible) || null; } catch (_) { return null; } };
-    /** elements whose OWN text passes `test`: a walk over text nodes, which costs no layout (measuring every element of a busy page every second would stutter the chart). */
+    /** elements whose OWN text passes `test`: a walk over text nodes, which costs no layout (measuring every element of a busy page every second would stutter the chart).
+     *  `max` is how many are collected BEFORE the caller looks at where they are, so a search for pair names needs room for MANY: every open tab is one, and the tabs come first. */
     function leaves(test, max = 60) {
       const out = [], body = doc.body;
       if (!body) return out;
@@ -77,8 +79,9 @@
     function pair() {
       const c = custom('pair');
       if (c) return { name: txt(c), payoutHeader: null, via: 'selector' };
-      for (const el of leaves((t) => /[A-Za-z]{3}\s?\/\s?[A-Za-z]{3}|\(OTC\)/i.test(t), 20)) {
-        if (!visible(el) || !inPanel(el) || rect(el).top > 260) continue;
+      let left = null;                                                  // (the panel's edge is worked out once, not for every name)
+      for (const el of leaves((t) => /[A-Za-z]{3}\s?\/\s?[A-Za-z]{3}|\(OTC\)/i.test(t), PAIRS_MAX)) {
+        if (!visible(el) || rect(el).top > 260 || rect(el).left < (left === null ? (left = panelLeft()) : left)) continue;
         const t = around(el, PAIR_FULL, 40), m = t && PAIR_FULL.exec(t);
         if (!m) continue;
         const name = (m[1] ? m[1] + ' (OTC)' : m[3]).replace(/\s+/g, ' ');
@@ -275,7 +278,7 @@
     /** The currency pairs open as tabs above the chart, left to right: [{ name, payout }]. */
     function tabs() {
       const out = [];
-      for (const el of leaves((t) => /[A-Za-z]{3}\s?\/\s?[A-Za-z]{3}/.test(t), 40)) {
+      for (const el of leaves((t) => /[A-Za-z]{3}\s?\/\s?[A-Za-z]{3}/.test(t), PAIRS_MAX)) {
         if (!visible(el) || inPanel(el) || rect(el).top >= 220) continue;
         const m = /([A-Za-z]{3}\s?\/\s?[A-Za-z]{3})(\s*\(OTC\))?/.exec(around(el, PAIR_FULL, 40) || txt(el));
         if (!m) continue;
@@ -315,7 +318,7 @@
     // ---------------------------------------------------------------- closing a pair tab
     /** The tab of `name` above the chart: the largest box around its label that is still about this one pair. */
     function tabOf(name) {
-      for (const el of leaves((t) => /[A-Za-z]{3}\s?\/\s?[A-Za-z]{3}/.test(t), 40)) {
+      for (const el of leaves((t) => /[A-Za-z]{3}\s?\/\s?[A-Za-z]{3}/.test(t), PAIRS_MAX)) {
         if (!visible(el) || inPanel(el) || rect(el).top >= 220) continue;
         const m = /([A-Za-z]{3}\s?\/\s?[A-Za-z]{3})(\s*\(OTC\))?/.exec(around(el, PAIR_FULL, 40) || txt(el));
         if (!m || !sameName(m[1] + (m[2] ? ' (OTC)' : ''), name)) continue;

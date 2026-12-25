@@ -36,6 +36,13 @@ const { build } = require('./test_fixture.js');
   // a pair tab that sits in the right-hand part of a wide window is not the trade panel's pair
   assert.strictEqual(page.pair().name, 'NZD/CHF (OTC)', 'the pair shown in the trade panel, not a tab further left');
 
+  // a long row of open tabs comes before the trade panel in the page: the panel's pair is still found, and so is every tab
+  { const names = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('').concat(['AA', 'BB', 'CC', 'DD', 'EE', 'FF', 'GG', 'HH', 'II', 'JJ', 'KK', 'LL', 'MM', 'NN', 'OO', 'PP', 'QQ', 'RR']).map((x) => `${(x + 'AA').slice(0, 3)}/USD (OTC)`);
+    const many = build({ openTabs: names });
+    for (const t of many.d.querySelectorAll('#tabs .tab')) { t.setAttribute('data-r', '200,95,110,30'); t.firstElementChild.setAttribute('data-r', '200,95,100,30'); }      // (scrolled: all left of the panel)
+    assert.strictEqual(many.page.pair() && many.page.pair().name, 'NZD/CHF (OTC)', names.length + ' tabs open: the pair in the trade panel');
+    assert.strictEqual(many.page.tabs().length, names.length, 'and all the tabs are listed'); }
+
   // ---- setting values, read back
   assert.deepStrictEqual(await page.setStake(5), { ok: true }); assert.strictEqual(page.stakeNow(), 5); assert.strictEqual(d.getElementById('stake').value, '5 $');
   assert.deepStrictEqual(await page.setSeconds(58), { ok: true, sec: 58 }); assert.strictEqual(d.getElementById('time').value, '00:00:58');
