@@ -364,6 +364,17 @@ assert.deepStrictEqual(C.parseOrders('balance/update', { liveBalance: 5 }), []);
   assert.strictEqual(at({ ...fill, what: 'swing', min_body: 0.5 }, 10.04, 10.21, 9.8, 10.01).stage, 'building', 'a swing needs a firm candle');
 }
 
+// a zone against the trend asks for a very strong candle
+{
+  const w = { kind: 'zone', dir: 'PUT', lo: 10, hi: 10.3, level: 9.9, ref: [0, 9.95, 10.2, 9.9, 10.15], left: 3, min_body: 0.4, max_wick: 0.45, cover: 0.7, got: null, first: true, reject_body: 0.5, size: 0.05, against: { body: 0.6, size: 0.2 } };
+  const at = (o, c, x = w) => C.setupState([x], { o, h: Math.max(o, c) + 0.01, l: Math.min(o, c) - 0.01, c });
+  assert.strictEqual(at(10.15, 9.9).stage, 'ready', 'a big red candle');
+  const small = at(10.15, 10.05);
+  assert.deepStrictEqual([small.stage, small.forceful], ['building', false], 'a firm but smaller one is not enough against the trend');
+  assert.strictEqual(at(10.15, 10.05, { ...w, against: null }).stage, 'ready', 'and is enough with it');
+  assert(small.checks.some((c) => c.k === 'against' && !c.ok));
+}
+
 // a broken swing low come back to
 {
   const w = { kind: 'retest', dir: 'PUT', lo: null, hi: null, level: 10.0, reach: 9.99, ref: [0, 9.8, 9.97, 9.78, 9.95], got: null, left: 0, cover: 0.7, min_body: 0.4, size: 0.04 };

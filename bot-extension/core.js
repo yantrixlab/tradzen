@@ -445,7 +445,7 @@
     const colour = call ? c < o : c > o, far = took > w.cover_max + eps, filled = took >= w.cover_min - eps && !far, firm = rng > 0 ? body >= w.min_body * rng - eps : !w.min_body;
     const ready = colour && filled && firm;
     const score = ready ? 100 : far ? 5 : colour ? Math.min(95, Math.round(15 + 80 * Math.min(1, Math.max(0, took) / w.cover_min) - (filled && !firm ? 20 : 0))) : 10;
-    const what = w.what === 'swing' ? 'the last swing' : 'the last candle';
+    const what = w.what === 'swing' ? 'the last swing' : w.what === 'two' ? 'the last two candles' : 'the last candle';
     return { stage: ready ? 'ready' : colour ? 'building' : 'waiting', dir: w.dir, score, item: w, covers: Math.max(0, took), far, filled, firm,
       checks: [{ k: 'zone', label: `${call ? 'Up' : 'Down'}-trend`, ok: true }, { k: 'colour', label: call ? 'Red candle' : 'Green candle', ok: colour },
         { k: 'cover', label: `Fills ${what}: ${Math.floor(Math.max(0, took) * 100)}% of ${Math.round(w.cover_min * 100)}%`, ok: colour && filled },
@@ -474,18 +474,20 @@
       const reach = edge !== null && (call ? edge <= w.ref[2] + 1e-9 : edge >= w.ref[3] - 1e-9) ? edge : null;
       // the first answer to the touch need not close past anything: a firm body that is not small, and little wick pointing back
       const first = !!w.first, big = rng > 0 && body >= w.reject_body * rng && body >= w.size - 1e-12, rejected = first && colour && big && clean;
-      const ready = colour && (solid || covered || rejected);
+      // a zone against the trend asks for a very strong candle on top of all that
+      const forceful = !w.against || (rng > 0 && body >= w.against.body * rng - 1e-9 && body >= w.against.size - 1e-9);
+      const ready = colour && (solid || covered || rejected) && forceful;
       const byClose = progress * 55 + (colour ? 15 + (strong ? 15 : 0) + (clean ? 15 : 0) : 0);
       const byWick = colour && covers !== null ? 15 + 80 * Math.min(1, covers / w.cover) : 0;
       const byReject = first && colour && rng > 0 ? 15 + (clean ? 20 : 0) + 30 * Math.min(1, body / rng / w.reject_body) + 30 * Math.min(1, w.size > 0 ? body / w.size : 1) : 0;
-      const score = ready ? 100 : Math.min(95, Math.round(Math.max(byClose, byWick, byReject)));
+      const score = ready ? 100 : Math.min(forceful ? 95 : 90, Math.round(Math.max(byClose, byWick, byReject)));
       const zoneName = call ? 'demand' : 'supply';
       out.push({ stage: ready ? 'ready' : colour ? 'building' : 'waiting', dir: w.dir, score, item: w, togo: beyond ? 0 : Math.abs(w.level - c),
-        covers, covered, solid, reach, first, rejected,
-        checks: first ? [{ k: 'zone', label: `Touched the ${zoneName} zone`, ok: true }, { k: 'colour', label: call ? 'Green candle' : 'Red candle', ok: colour },
+        covers, covered, solid, reach, first, rejected, forceful,
+        checks: (w.against ? [{ k: 'against', label: 'Very strong (against trend)', ok: colour && forceful }] : []).concat(first ? [{ k: 'zone', label: `Touched the ${zoneName} zone`, ok: true }, { k: 'colour', label: call ? 'Green candle' : 'Red candle', ok: colour },
           { k: 'body', label: 'Strong body', ok: colour && big }, { k: 'wick', label: 'Small wick', ok: colour && clean }] : [{ k: 'zone', label: (call ? 'Demand' : 'Supply') + ' zone', ok: true }, { k: 'colour', label: call ? 'Green candle' : 'Red candle', ok: colour },
           { k: 'beyond', label: call ? 'Closes above' : 'Closes below', ok: beyond }, { k: 'body', label: 'Strong body', ok: colour && strong }, { k: 'wick', label: 'Small wick', ok: colour && clean },
-          ...(covers === null ? [] : [{ k: 'cover', label: `or wick covers ${Math.round(w.cover * 100)}%: now ${Math.floor(covers * 100)}%`, ok: colour && covered }])] });
+          ...(covers === null ? [] : [{ k: 'cover', label: `or wick covers ${Math.round(w.cover * 100)}%: now ${Math.floor(covers * 100)}%`, ok: colour && covered }])]) });
     }
     out.sort((a, b) => b.score - a.score);
     if (out.length) {

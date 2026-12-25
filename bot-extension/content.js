@@ -1059,7 +1059,7 @@
         picture({ dir: j.dir, signal: closed, trade: live }), 100);
     }
     const s = C.setupState(j.watch, live), up = s.dir === 'CALL', w = s.item;
-    const trend = j.trend > 0 ? 'Trend up: it buys, and sells only a strong supply zone.' : j.trend < 0 ? 'Trend down: it sells, and buys only a strong demand zone.' : '';
+    const trend = j.trend > 0 ? 'Trend up: it buys, and sells at supply only on a very strong candle.' : j.trend < 0 ? 'Trend down: it sells, and buys at demand only on a very strong candle.' : '';
     if (s.stage === 'none') return card('', 'none', 'Nothing can signal', `${trend} Watching the next candle.`.trim(), rem);
     if (s.stage === 'zone') return card(up ? 'up' : 'dn', 'zone', `At a ${up ? 'demand' : 'supply'} zone`, `Waiting for a ${up ? 'red' : 'green'} candle to touch ${price(w.lo)} – ${price(w.hi)}.`, rem);
     if (w.kind && w.kind !== 'zone') return otherCard(j, s, live, rem, stop, trend);
@@ -1077,11 +1077,11 @@
   }
   /** The meter for a weak bounce about to fail, a candle / swing about to be filled, or a swing level come back to. */
   function otherCard(j, s, live, rem, stop, trend) {
-    const w = s.item, up = s.dir === 'CALL', brk = w.kind === 'break', retest = w.kind === 'retest', what = w.what === 'swing' ? 'swing' : 'candle';
+    const w = s.item, up = s.dir === 'CALL', brk = w.kind === 'break', retest = w.kind === 'retest', what = w.what === 'swing' ? 'swing' : w.what === 'two' ? 'two candles' : 'candle';
     const title = s.stage === 'both' ? 'Both sides at once: no signal' : `${up ? '▲ CALL' : '▼ PUT'} ${s.stage === 'ready' ? 'ready' : s.stage === 'building' ? 'building' : 'waiting'}`;
     const colour = up ? 'green' : 'red', swing = up ? 'swing high' : 'swing low';
     const need = s.stage === 'both' ? 'Strength both ways is indecision.'
-      : s.stage === 'ready' ? (stop ? 'Ready, but the bot is paused and will not trade it.' : `${brk ? 'The weak bounce is failing' : retest ? 'The old ' + swing + ' held' : 'The last ' + what + ' is filled'}. If it closes like this, the bot ${up ? 'buys' : 'sells'} at the next open.`)
+      : s.stage === 'ready' ? (stop ? 'Ready, but the bot is paused and will not trade it.' : `${brk ? 'The weak bounce is failing' : retest ? 'The old ' + swing + ' held' : `The last ${what} ${w.what === 'two' ? 'are' : 'is'} filled`}. If it closes like this, the bot ${up ? 'buys' : 'sells'} at the next open.`)
       : retest ? (s.touched ? `At the old ${swing} ${price(w.level)}: needs a firm ${colour} candle that takes back ${Math.round(w.cover * 100)}% of the last ${up ? 'red' : 'green'} one.`
         : `Needs to come back ${up ? 'down' : 'up'} to the old ${swing} ${price(w.level)}, then a firm ${colour} candle.`)
       : brk ? `The bounce from ${up ? 'supply' : 'demand'} was weak. Needs a firm ${up ? 'green' : 'red'} candle now.`

@@ -208,9 +208,23 @@ def test_the_trend_of_the_major_structure_decides_which_zones_are_traded():
     assert not shiftzones._allowed(z, 1) and shiftzones._allowed(z, -1) and shiftzones._allowed(z, 0)
     assert shiftzones._allowed({**z, "from": "extreme"}, 1) and not shiftzones._allowed({**z, "from": "extreme", "visits": 1}, 1)
     cs = walk(1500, 7)
-    ways = shiftzones.analyse(frame(cs))["trend"]
-    against = [(i, d) for i, d in every(cs) if (1 if d == "CALL" else -1) == -ways[i - 1]]
-    assert len(against) < 0.06 * len(every(cs)), (len(against), len(every(cs)))       # only the strong zones
+    an = shiftzones.analyse(frame(cs))
+    ways, atr = an["trend"], an["atr"]
+    against = [(i, z) for z in an["zones"] for i in z["confirms"] if (1 if z["kind"] == "demand" else -1) == -ways[i - 1]]
+    assert against                                                                  # zones are traded both ways ...
+    weak = [(i, z["from"]) for i, z in against if not (abs(cs[i][3] - cs[i][0]) >= 0.6 * (cs[i][1] - cs[i][2]) - 1e-9 and abs(cs[i][3] - cs[i][0]) >= 0.8 * atr[i - 1] - 1e-9)]
+    assert all(why == "extreme" for _, why in weak), weak                            # ... but against the trend only a very strong answer, or the far end of a leg
+
+
+def test_a_pullback_past_the_last_candle_but_filling_the_last_two_is_a_trade_with_the_run():
+    run = chart(10, 12, 11, 14, per=8)
+    top, two = run[-1][3], run[-1][3] - run[-2][0]                                   # over the last two green candles
+    red = [(top, top + 0.02, top - two * 0.35 - 0.02, top - two * 0.3), (top - two * 0.3, top - two * 0.28, top - two - 0.02, top - two * 0.98)]
+    only = {"swing_run": 99}
+    assert signals(run + red, **only)[-1] == (len(run) + 1, "CALL"), signals(run + red, **only)[-3:]
+    assert signals(mirror(run + red), **only)[-1] == (len(run) + 1, "PUT")
+    deep = [red[0], (top - two * 0.3, top - two * 0.28, top - two * 1.5, top - two * 1.45)]
+    assert (len(run) + 1, "CALL") not in signals(run + deep, **only)
 
 
 def test_the_last_candle_of_a_run_filled_is_a_trade_with_the_run():
@@ -321,6 +335,8 @@ def test_the_watch_list_says_what_the_running_candle_has_to_do():
                         got.add(x["dir"])
                     continue
                 if x["level"] is None:
+                    continue
+                if x["against"] and not (abs(c - o) >= x["against"]["body"] * (h - l) and abs(c - o) >= x["against"]["size"]):
                     continue
                 back = h - max(o, c) if call else min(o, c) - l
                 past = (c > x["level"]) if call else (c < x["level"])
