@@ -20,7 +20,7 @@
     cfg: C.normalizeConfig(null), ledger: [], decisions: [], ui: { x: 24, y: 150, min: false, tab: 'bot' },
     conn: { ok: null, err: '' }, skew: 0, armedUntil: 0, killed: null, bal: { live: null, demo: null }, early: {},
     status: { tone: 'idle', text: 'Loading…' }, current: null, awaiting: null, pending: null, busyExec: false, result: null, check: null, ctx: { guard: null, advice: null, chart: null }, open: {}, feedAge: undefined, rx: { n: 0, mine: 0, last: 0 }, activity: {}, probe: {}, activityAt: 0,
-    seen: new Set(), lastSeq: null, known: {}, knownAt: 0,
+    seen: new Set(), lastSeq: null, known: {}, knownAt: 0, tidy: { since: {}, failed: {}, mutedAt: 0, screen: null, last: 0, shutUsed: false },
   };
   let page = PG.create(document, window, S.cfg.selectors);
   const nowS = () => Date.now() / 1000 + S.skew;                    // the server's clock
@@ -222,7 +222,7 @@
   /** pair -> fresh decision with the page's real payout -> stake -> time, each read back. Nothing is pressed here. */
   async function prepare(ev) {
     if (S.switching) await S.switching;                                          // a pair change under way finishes first
-    const sel = await page.selectPair(ev.name || ev.symbol);
+    const sel = await page.selectPair(ev.name || ev.symbol, { add: false });        // only a pair you have open: a tab you (or the bot) closed stays closed
     if (!sel.ok) return { ok: false, step: 'pair', why: sel.why };
     let d = decideNow(ev, snapshot(), false);
     if (d.action !== 'trade') return { ok: false, step: 'decision', why: d.why, d };
@@ -391,11 +391,14 @@
 
   /** The time on Quotex's confirm box against what was set: in clock mode it may be said as the clock time or as what is left of it. */
   const sameTime = (box, plan) => (!plan.clock ? box.seconds === plan.sec : box.time === plan.clock || (String(box.time).split(':').length === 3 && Math.abs(box.seconds - (plan.until - nowS())) <= 5));
+  /** A trade that could not be placed. Three in a row mean the page is not what the bot expects, and it stops. A pair that cannot be put on the chart is only that pair's
+   *  trouble: its signal is skipped, the bot goes on. */
   function fail(ev, p) {
-    S.failures = (S.failures || 0) + 1;
+    if (p.step !== 'pair') S.failures = (S.failures || 0) + 1;
     logDecision(ev, { action: 'skip', code: 'failed-' + (p.step || 'x'), why: p.why, explain: p.d && p.d.explain }, { note: 'not placed' });
     S.busyExec = false; S.awaiting = null;
     if (p.step === 'decision') { S.failures = 0; setStatus('skip', `Not placed: ${p.why}`); }
+    else if (p.step === 'pair') setStatus('skip', `Skipped ${ev.name || ev.symbol}: ${p.why}`);
     else if (S.failures >= 3) kill(`3 failed attempts in a row (${p.why}). The page may have changed; run the Page check.`);
     else setStatus('bad', `Not placed (${p.step}): ${p.why}`);
     return false;
@@ -578,6 +581,56 @@
     try {
       const r = await S.switching;
       if (!r.ok) { bad[next.name] = Date.now(); setStatus('skip', 'Could not switch pair: ' + r.why); }
+    } finally { S.switching = null; S.scan = null; render(true); }
+  }
+
+  // ------------------------------------------------------------------ a pair tab that cannot be traded is closed
+  const LOW_FOR = 5, SHUT_FOR = 8, SILENT_FOR = 90;           // seconds it has to stay that way before its tab is closed
+  /** While the bot runs: a tab whose payout is under your lowest is closed, and so is the chart on screen when Quotex says its market is closed or no price has come for it for a
+   *  long while. Never the last tab, never while a trade is open or being placed. */
+  async function tidyTabs() {
+    const a = acct(), T = S.tidy, book = window.TZB_BOOK;
+    const now = nowS(), clock = Date.now() / 1000;
+    if (clock - T.last > 70) T.screen = null;                     // the computer slept, or the bot was not looking: silence is counted afresh
+    T.last = clock;
+    if (!a.closeTabs || !S.cfg.enabled || S.killed) { T.since = {}; T.screen = null; return; }
+    if (S.busyExec || S.awaiting || S.pending || S.switching || S.ledger.some((t) => t.status === 'open' && t.expireAt > now - 5)) { T.since = {}; return; }
+    const s = snapshot(), tabs = page.tabs();
+    if (s.account !== S.cfg.account || tabs.length < 2) { T.since = {}; return; }
+    const seen = {};
+    const held = (key, on, secs) => { if (!on) return false; seen[key] = T.since[key] || now; return now - seen[key] >= secs; };
+    let bad = null;
+    const found = (name, why, extra) => { if (!bad && !(now - T.failed[name] < 300)) bad = { name, why, ...extra }; };
+    for (const t of tabs) {
+      const low = a.minPayout >= 1 && t.payout !== null && t.payout < a.minPayout;
+      if (held('low:' + t.name, low, LOW_FOR)) found(t.name, `its payout is ${t.payout}%, under your lowest of ${a.minPayout}%`);
+    }
+    const cur = tabs.find((t) => page.sameName(t.name, s.pair));
+    if (cur) {
+      // (after closing one for this, the notice has to go away before it counts again: words that stay on the page must not close tab after tab)
+      const shut = page.marketClosed();
+      if (!shut) T.shutUsed = false;
+      if (held('shut:' + cur.name, shut && !T.shutUsed, SHUT_FOR)) found(cur.name, 'Quotex says its market is closed', { shut: true });
+      // no price: only when prices have been arriving on this page, the computer is online, and (after closing one for this) some price has come since
+      if (!T.screen || T.screen.name !== cur.name) T.screen = { name: cur.name, at: clock };
+      const any = book ? book.heardAny() : 0;
+      if (any > T.mutedAt && navigator.onLine !== false && clock - Math.max(T.screen.at, book.heard(pageSymbol())) >= SILENT_FOR) found(cur.name, `no price has come for it for ${SILENT_FOR} seconds (its market has stopped)`, { mute: any });
+    }
+    T.since = seen;
+    if (!bad) return;
+    setStatus('work', `Closing ${bad.name}: ${bad.why}…`);
+    S.switching = page.closeTab(bad.name);
+    try {
+      const r = await S.switching;
+      if (r.ok) {
+        if (bad.mute) T.mutedAt = bad.mute;
+        if (bad.shut) T.shutUsed = true;
+        toast('draw', 'Closed ' + bad.name, bad.why);
+        setStatus('skip', `Closed the ${bad.name} tab: ${bad.why}.`);
+      } else {
+        T.failed[bad.name] = now;
+        setStatus('skip', `${bad.name}: ${bad.why}, but the bot could not close its tab (${r.why}). Close it yourself.`);
+      }
     } finally { S.switching = null; S.scan = null; render(true); }
   }
 
@@ -1064,6 +1117,7 @@
     h += fr('Mode', sel('mode', [['confirm', 'Ask me each trade'], ['auto', 'Fully automatic']], a.mode));
     h += fr('Signals', sel('tiers', [['A', 'Best only (A)'], ['AB', 'A and B: more']], a.tiers));
     h += fr('Lowest payout (%)', num('minPayout', a.minPayout));
+    h += fr('Close untradeable tabs', chk('closeTabs', a.closeTabs), 'payout under your lowest, or market closed');
     h += fr('Switch pair if no setup', chk('autoSwitch', a.autoSwitch), 'goes through your open pair tabs');
     if (a.autoSwitch) h += fr('Switch after', sel('switchAfter', [[1, '1 candle'], [2, '2 candles'], [3, '3 candles'], [5, '5 candles'], [10, '10 candles']], a.switchAfter), 'without a setup');
     h += fr('Trade length', lenOpts);
@@ -1392,9 +1446,10 @@
     setInterval(tick, 1000);
     setInterval(() => { judgeChart().catch(() => {}).then(scanPairs).catch(() => {}); }, 100);      // often: the trade has to go in as the candle opens
     setInterval(() => { earlyEntry().catch(() => {}); }, 100);
+    setInterval(() => { tidyTabs().catch(() => {}); }, 1000);
     setInterval(() => { try { paintMeter(); } catch (_) { /* the next one */ } }, 200);
     setInterval(() => { report().catch(() => {}); }, 4000);
-    window.__tzb = { earlyEntry, scanPairs, paintMeter, betterPrice, judgeChart, playBeam, toast, testTap, paintLive, voice, S, decideNow, handleSignal, onHook, poll, tick, report, render, loadStrategies, kill, setEnabled, chooseAccount, fire, prepare };      // for the tests and for debugging in the console
+    window.__tzb = { earlyEntry, scanPairs, tidyTabs, paintMeter, betterPrice, judgeChart, playBeam, toast, testTap, paintLive, voice, S, decideNow, handleSignal, onHook, poll, tick, report, render, loadStrategies, kill, setEnabled, chooseAccount, fire, prepare };      // for the tests and for debugging in the console
     render(true);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();

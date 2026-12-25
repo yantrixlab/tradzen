@@ -136,7 +136,11 @@
       return now + Math.max(...w.filter((x) => now - x[0] < 20).map((x) => x[1]));
     }
 
-    return { tick, history, candles, heal, clockNow, now: (asset) => clock.get(asset) || 0 };
+    /** When (our clock, seconds) the newest live price of this asset, or of any asset, arrived. 0 = none yet. */
+    const heard = (asset) => { const w = ahead.get(asset); return w ? w[w.length - 1][0] : 0; };
+    const heardAny = () => Math.max(0, ...[...ahead.values()].map((w) => w[w.length - 1][0]));
+
+    return { tick, history, candles, heal, clockNow, heard, heardAny, now: (asset) => clock.get(asset) || 0 };
   }
 
   const root = typeof window !== 'undefined' ? window : globalThis;

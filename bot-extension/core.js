@@ -26,12 +26,12 @@
   const DEFAULT_ACCOUNT = {
     demo: {
       mode: 'auto', stakeKind: 'fixed', stake: 1, stakePct: 1, maxStake: 10, maxStakePct: 100, recovery: 'off', mtgSteps: 1, mtgWhen: 'next', mtgAim: 'loss',
-      timeMode: 'auto', autoSwitch: false, switchAfter: 3, waitPrice: false, waitSec: 3, earlyEntry: false, earlySec: 1, testing: false, proof: 'off', minSample: 30, minPayout: 70, tiers: 'AB', otc: true, live: true, allow: '', block: '', strategies: [],
+      timeMode: 'auto', autoSwitch: false, switchAfter: 3, closeTabs: true, waitPrice: false, waitSec: 3, earlyEntry: false, earlySec: 1, testing: false, proof: 'off', minSample: 30, minPayout: 70, tiers: 'AB', otc: true, live: true, allow: '', block: '', strategies: [],
       maxTrades: 50, maxLosses: 5, dailyLoss: 0, targetKind: 'amount', dailyTarget: 0, dailyTargetPct: 0, cooldown: 0, maxLate: 8, followGuard: true, followChart: true, expiry: 'candle', expirySec: 60,
     },
     live: {
       mode: 'confirm', stakeKind: 'fixed', stake: 1, stakePct: 1, maxStake: 2, maxStakePct: 2, recovery: 'off', mtgSteps: 1, mtgWhen: 'next', mtgAim: 'loss',
-      timeMode: 'auto', autoSwitch: false, switchAfter: 3, waitPrice: false, waitSec: 3, earlyEntry: false, earlySec: 1, testing: false, proof: 'proven', minSample: 100, minPayout: 80, tiers: 'A', otc: true, live: true, allow: '', block: '', strategies: [],
+      timeMode: 'auto', autoSwitch: false, switchAfter: 3, closeTabs: true, waitPrice: false, waitSec: 3, earlyEntry: false, earlySec: 1, testing: false, proof: 'proven', minSample: 100, minPayout: 80, tiers: 'A', otc: true, live: true, allow: '', block: '', strategies: [],
       maxTrades: 10, maxLosses: 2, dailyLoss: 5, targetKind: 'amount', dailyTarget: 0, dailyTargetPct: 0, cooldown: 60, maxLate: 6, followGuard: true, followChart: true, expiry: 'candle', expirySec: 60,
     },
   };
@@ -63,7 +63,7 @@
       stake: num(r.stake, d.stake, 0.01, 100000), stakePct: num(r.stakePct, d.stakePct, 0.01, 100), maxStake: num(r.maxStake, d.maxStake, 0.01, 100000), maxStakePct: num(r.maxStakePct, d.maxStakePct, 0.01, 100),
       recovery: oneOf(r.recovery, RECOVERY, d.recovery), mtgSteps: Math.round(num(r.mtgSteps, d.mtgSteps, 0, 3)),          // 0 = no limit (MTG only)
       mtgWhen: oneOf(r.mtgWhen, MTG_WHEN, d.mtgWhen), mtgAim: oneOf(r.mtgAim, AIMS, d.mtgAim),
-      timeMode: oneOf(r.timeMode, TIME_MODES, d.timeMode), autoSwitch: bool(r.autoSwitch, d.autoSwitch), switchAfter: Math.round(num(r.switchAfter, d.switchAfter, 1, 20)),
+      timeMode: oneOf(r.timeMode, TIME_MODES, d.timeMode), autoSwitch: bool(r.autoSwitch, d.autoSwitch), closeTabs: bool(r.closeTabs, d.closeTabs), switchAfter: Math.round(num(r.switchAfter, d.switchAfter, 1, 20)),
       waitPrice: bool(r.waitPrice, d.waitPrice), waitSec: Math.round(num(r.waitSec, d.waitSec, 1, 20)),
       earlyEntry: bool(r.earlyEntry, d.earlyEntry), earlySec: Math.round(num(r.earlySec, d.earlySec, 1, 3)),
       testing: kind !== 'live' && bool(r.testing, d.testing),                                   // "keep trading past the day limits": demo only, never real money

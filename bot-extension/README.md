@@ -44,6 +44,16 @@ Settings → **Switch pair if no setup** (off by default). After the number of c
 
 A trade on a fast chart can end a second after the next candle has opened. A signal arriving then **waits for that result** (within the latest-entry window) instead of being dropped; if the result calls for a recovery trade at once, that one goes first.
 
+## Tabs that cannot be traded
+The bot trades only pairs you have **open in a tab**. A signal for any other pair is skipped; it does not count as a failed attempt and never stops the bot.
+
+Settings → **Close untradeable tabs** (on by default). While the bot runs it closes a pair tab when:
+- its payout stays under your **Lowest payout** for 5 seconds;
+- the chart on screen says its market is closed or the asset is not available;
+- no price has arrived for the chart on screen for 90 seconds (the market has stopped).
+
+It never closes the last tab, and nothing while a trade is open or being placed. If a tab will not close, the status line says so and the bot carries on.
+
 ## Quotex's "Do you confirm this trade?" box
 
 Some accounts ask for a confirmation after Buy / Sell. The bot presses **Yes, proceed** for the trade it has just pressed for, only when the box shows the same pair, side, stake and time; anything else it turns down with **No, go back**. A box you opened yourself is left to you, except one still on screen when the bot is about to press: that one is turned down.

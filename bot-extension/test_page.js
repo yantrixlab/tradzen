@@ -100,6 +100,23 @@ const { build } = require('./test_fixture.js');
   r = await page.selectPair('EUR/AUD (OTC)'); assert.strictEqual(r.ok, false); assert(/not in the search results/.test(r.why));
   assert(page.sameName('EUR/USD (OTC)', 'eurusd otc') && !page.sameName('EUR/USD (OTC)', 'EUR/USD') && page.sameName('EUR/USD', 'EURUSD'));
 
+  // ---- only an open tab, when asked so: the asset picker is left alone
+  { const c = build(); let plus = 0; c.d.getElementById('plus').addEventListener('click', () => plus++);
+    const no = await c.page.selectPair('GBP/JPY (OTC)', { add: false }); assert.deepStrictEqual([no.ok, no.missing], [false, true]); assert(/not open in a tab/.test(no.why)); assert.strictEqual(plus, 0); }
+  // ---- closing a pair's tab: a named button, one known only by its place on the tab's corner, and one drawn only on the selected tab
+  for (const closes of ['class', 'corner', 'active']) {
+    const c = build({ closes }); c.d.getElementById('wide').remove();
+    const r2 = await c.page.closeTab('USD/DZD (OTC)'); assert.deepStrictEqual(r2, { ok: true }, closes + ': ' + r2.why);
+    assert.deepStrictEqual(c.page.tabs().map((t) => t.name), ['NZD/CHF (OTC)'], closes);
+  }
+  { const c = build(); c.d.getElementById('wide').remove();
+    const r2 = await c.page.closeTab('USD/DZD (OTC)'); assert.strictEqual(r2.ok, false); assert(/no close button/.test(r2.why), r2.why); assert.strictEqual(c.page.tabs().length, 2); }
+  // the close button only on the selected tab: the chart goes back to what it showed
+  { const c = build({ closes: 'active', openTabs: ['USD/DZD (OTC)', 'NZD/CHF (OTC)', 'GBP/JPY (OTC)'] }); c.d.getElementById('wide').remove();
+    assert.deepStrictEqual(await c.page.closeTab('GBP/JPY (OTC)'), { ok: true }); assert.strictEqual(c.page.pair().name, 'NZD/CHF (OTC)'); }
+  // ---- "market is closed", as the page says it
+  { const c = build(); assert.strictEqual(c.page.marketClosed(), false); const m = c.d.createElement('div'); m.setAttribute('data-r', '400,300,200,30'); m.textContent = 'This market is closed'; c.d.body.appendChild(m); assert.strictEqual(c.page.marketClosed(), true); }
+
   // ---- your own selector wins
   const x = build(); x.d.getElementById('buy').className = 'weird'; x.d.getElementById('buy').textContent = '↑';
   assert.strictEqual(x.page.button('CALL'), null, 'a button without the word Buy is not found by text...');

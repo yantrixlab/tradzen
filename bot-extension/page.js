@@ -287,8 +287,8 @@
       return out;
     }
     const sameName = (a, b) => { const x = norm(a), y = norm(b); return !!x && !!y && (x === y || x.replace('otc', '') === y.replace('otc', '') && (x.includes('otc') === y.includes('otc'))); };
-    /** make `name` (e.g. 'EUR/USD (OTC)') the pair on the chart: an open pair tab first, else the asset search. */
-    async function selectPair(name) {
+    /** make `name` (e.g. 'EUR/USD (OTC)') the pair on the chart: an open pair tab first, else the asset search. With `add: false` only a pair already open in a tab is taken. */
+    async function selectPair(name, { add = true } = {}) {
       const isNow = () => { const p = pair(); return p && sameName(p.name, name); };
       if (isNow()) return { ok: true, how: 'already' };
       const want = norm(name);
@@ -297,6 +297,7 @@
         press(tab.closest('button,[role="button"],a,[class*="tab" i]') || tab);
         if (await waitFor(isNow, 7000, 80)) return { ok: true, how: 'tab' };          // Quotex loads the new pair's history first: it can take several seconds
       }
+      if (!add) return { ok: false, missing: !tab, why: tab ? `The chart did not switch to ${name} within 7 s of pressing its tab.` : `${name} is not open in a tab.` };
       const plus = leaves((t) => t === '+', 6).find((el) => visible(el) && rect(el).top < 220 && rect(el).left < 400);
       const shown = (pair() || {}).name || 'unknown';
       if (!plus) return { ok: false, why: tab ? `The chart did not switch to ${name} within 7 s of pressing its tab (the page shows ${shown}).` : `${name} is not open in a tab and the "+" asset picker was not found (the page shows ${shown}).` };
@@ -310,6 +311,58 @@
       press(hit.closest('button,[role="button"],li,a') || hit);
       return (await waitFor(isNow, 3000)) ? { ok: true, how: 'search' } : { ok: false, why: `The chart did not switch to ${name}.` };
     }
+
+    // ---------------------------------------------------------------- closing a pair tab
+    /** The tab of `name` above the chart: the largest box around its label that is still about this one pair. */
+    function tabOf(name) {
+      for (const el of leaves((t) => /[A-Za-z]{3}\s?\/\s?[A-Za-z]{3}/.test(t), 40)) {
+        if (!visible(el) || inPanel(el) || rect(el).top >= 220) continue;
+        const m = /([A-Za-z]{3}\s?\/\s?[A-Za-z]{3})(\s*\(OTC\))?/.exec(around(el, PAIR_FULL, 40) || txt(el));
+        if (!m || !sameName(m[1] + (m[2] ? ' (OTC)' : ''), name)) continue;
+        let box = el;
+        for (let e = el.parentElement; e && e !== doc.body; e = e.parentElement) {
+          if ((txt(e).match(/[A-Za-z]{3}\s?\/\s?[A-Za-z]{3}/g) || []).length > 1 || rect(e).width > 340 || rect(e).height > 110) break;
+          box = e;
+        }
+        return box;
+      }
+      return null;
+    }
+    /** The tab's own close button: what is named so (or says x), else a small control sitting on the tab's top right corner. Only ever looked for inside that one tab. */
+    function closeButton(box) {
+      const inside = Array.from(box.querySelectorAll('*'));
+      const named = (e) => ['class', 'aria-label', 'title', 'data-testid', 'data-test'].some((k) => /close(?!d)|remove|delete/i.test(e.getAttribute(k) || ''));
+      const found = inside.find((e) => named(e) || /^[x\u00d7\u2715\u2716\u2a2f]$/i.test(txt(e)));
+      if (found) return found;
+      const b = rect(box);
+      return inside.find((e) => {
+        if (!/^(button|svg)$/i.test(e.tagName) && e.getAttribute('role') !== 'button') return false;
+        const r = rect(e);
+        return r.width > 0 && r.width <= 34 && r.height <= 34 && r.left + r.width / 2 >= b.left + b.width - 30 && r.top + r.height / 2 <= b.top + 16;
+      }) || null;
+    }
+    /** Close the tab of `name`. A close button may be drawn only under the mouse, or only on the tab that is selected: both are tried. Read back: the tab has to be gone. */
+    async function closeTab(name) {
+      const gone = () => !tabs().some((t) => sameName(t.name, name));
+      const lookIn = async (box, ms) => {
+        for (const type of ['pointerover', 'mouseover']) box.dispatchEvent(new win.MouseEvent(type, { bubbles: true, view: win }));
+        return waitFor(() => closeButton(box), ms, 50);
+      };
+      let box = tabOf(name);
+      if (!box) return { ok: true, how: 'gone' };
+      const was = (pair() || {}).name;
+      const back = async () => { if (was && !sameName(was, name) && !sameName((pair() || {}).name, was)) await selectPair(was, { add: false }); };     // the chart goes back to what it showed
+      let x = await lookIn(box, 300);
+      if (!x && (await selectPair(name, { add: false })).ok && (box = tabOf(name))) x = await lookIn(box, 700);
+      if (!x) { await back(); return { ok: false, why: 'no close button was found on its tab' }; }
+      press(x);
+      const closed = await waitFor(gone, 2500, 80);
+      await back();
+      return closed ? { ok: true } : { ok: false, why: 'pressing its close button did not close it' };
+    }
+    /** Does the page say that what is on the chart cannot be traded ("Market is closed", "Asset is not available")? */
+    const CLOSED_RE = /\b(market|asset|trading)\b[^.!?]{0,30}\b(closed|unavailable|not available|suspended)\b/i;
+    const marketClosed = () => leaves((t) => CLOSED_RE.test(t), 4).some(visible);
 
     /** The timeframe of the chart as the page shows it: the one short label like "15s" or "5m" in the toolbar left of the chart. Read from the page itself, so it needs neither the Sniffer nor
      *  the server. While the period menu is open the whole list shows (several labels), and then nothing is claimed. Seconds, or null. */
@@ -360,7 +413,7 @@
       return to === path ? null : l.origin + to + l.search;
     }
 
-    return { chartSeconds, chartLabels, account, balance, pair, payout, inputs, stakeNow, timeNow, timeMode, timeText, setStake, stakeCeiling, setSeconds, setClock, button, press, tradeConfirm, selectPair, tabs, snapshot, selfTest, otherAccountUrl, sameName };
+    return { chartSeconds, chartLabels, account, balance, pair, payout, inputs, stakeNow, timeNow, timeMode, timeText, setStake, stakeCeiling, setSeconds, setClock, button, press, tradeConfirm, selectPair, tabs, closeTab, marketClosed, snapshot, selfTest, otherAccountUrl, sameName };
   }
 
   const api = { create, norm };

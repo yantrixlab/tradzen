@@ -485,6 +485,55 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     assert(/Switch pair if no setup/.test(p.d.getElementById('tzb-host').shadowRoot.getElementById('c').textContent));
   }
 
+  // ---- 13. a pair that cannot be traded: its signal is skipped (the bot never stops for it) and its tab is closed
+  {
+    const three = ['USD/DZD (OTC)', 'NZD/CHF (OTC)', 'GBP/JPY (OTC)'];
+    const rig13 = async (o = {}, demo = {}) => {
+      const p = await start({ cfg: { account: 'demo', demo: { mode: 'auto', proof: 'off', maxLate: 8, ...demo } }, pageOpts: { chartLabels: ['1m'], openTabs: three, closes: 'class', ...o } });
+      p.d.getElementById('wide').remove(); await p.bot.setEnabled(true); return p;
+    };
+    const names = (p) => p.page.tabs().map((t) => t.name).join(', ');
+    const after = async (p, key) => { p.bot.S.tidy.since[key] = NOW() - 1000; await p.bot.tidyTabs(); };
+    const silent = async (p) => { await p.bot.tidyTabs(); if (p.bot.S.tidy.screen) p.bot.S.tidy.screen.at = NOW() - 1000; await p.bot.tidyTabs(); };       // the chart has been on screen a long while
+    const p = await rig13({ pays: { 'USD/DZD (OTC)': 65, 'GBP/JPY (OTC)': 88 } });
+    for (let n = 0; n < 4; n++) await p.bot.handleSignal(signal({ id: 8800 + n, symbol: 'EURAUD_otc', name: 'EUR/AUD (OTC)', target_t: NOW() - 1 - n / 100 }));
+    assert.strictEqual(p.bot.S.killed, null, 'four signals on a pair that is not open do not stop the bot'); assert.strictEqual(p.bot.S.cfg.enabled, true);
+    assert(/Skipped EUR\/AUD \(OTC\): EUR\/AUD \(OTC\) is not open in a tab/.test(p.bot.S.status.text), p.bot.S.status.text); assert.strictEqual(p.log.buy + p.log.sell, 0);
+    await p.bot.tidyTabs(); assert.strictEqual(names(p), three.join(', '), 'a low payout is given a few seconds to recover');
+    p.bot.S.ledger.push({ account: 'demo', status: 'open', expireAt: NOW() + 30, ts: NOW(), stake: 1 });
+    await after(p, 'low:USD/DZD (OTC)'); assert.strictEqual(names(p), three.join(', '), 'nothing is closed while a trade is open');
+    p.bot.S.ledger.pop();
+    await after(p, 'low:USD/DZD (OTC)'); assert.strictEqual(names(p), 'NZD/CHF (OTC), GBP/JPY (OTC)', p.bot.S.status.text);
+    assert(/Closed the USD\/DZD \(OTC\) tab: its payout is 65%, under your lowest of 70%/.test(p.bot.S.status.text), p.bot.S.status.text);
+    // the market of the pair on screen stops: no price for it while other prices arrive
+    await silent(p); assert.strictEqual(names(p), 'NZD/CHF (OTC), GBP/JPY (OTC)', 'no price was ever heard on this page: that is the feed, not the pair');
+    p.w.TZB_BOOK.tick('GBPJPY_otc', NOW(), 150);
+    await silent(p); assert.strictEqual(names(p), 'GBP/JPY (OTC)', p.bot.S.status.text);
+    assert(/no price has come/.test(p.bot.S.status.text), p.bot.S.status.text);
+    // the last tab stays
+    p.d.querySelector('.tab b').textContent = '40%'; await after(p, 'low:GBP/JPY (OTC)'); assert.strictEqual(names(p), 'GBP/JPY (OTC)');
+    // after closing one for silence, another is closed only once some price has come since
+    const q = await rig13();
+    q.w.TZB_BOOK.tick('EURUSD_otc', NOW(), 1.1);
+    await silent(q); assert.strictEqual(names(q), 'USD/DZD (OTC), GBP/JPY (OTC)', q.bot.S.status.text);
+    await silent(q); assert.strictEqual(names(q), 'USD/DZD (OTC), GBP/JPY (OTC)', 'an outage does not close every tab');
+    await sleep(20); q.w.TZB_BOOK.tick('EURUSD_otc', NOW(), 1.2);
+    q.bot.S.tidy.last = 0; await q.bot.tidyTabs(); assert.strictEqual(names(q), 'USD/DZD (OTC), GBP/JPY (OTC)', 'after a sleep the silence is counted afresh');
+    await silent(q); assert.strictEqual(names(q), 'GBP/JPY (OTC)', q.bot.S.status.text);
+    // the page says the market is closed
+    const r = await rig13();
+    const note = r.d.createElement('div'); note.setAttribute('data-r', '400,300,200,30'); note.textContent = 'Market is closed'; r.d.body.appendChild(note);
+    await after(r, 'shut:NZD/CHF (OTC)'); assert.strictEqual(names(r), 'USD/DZD (OTC), GBP/JPY (OTC)', r.bot.S.status.text);
+    await after(r, 'shut:USD/DZD (OTC)'); assert.strictEqual(names(r), 'USD/DZD (OTC), GBP/JPY (OTC)', 'the same notice still on the page closes no second tab');
+    // switched off, and a tab that will not close
+    const off = await rig13({ pays: { 'USD/DZD (OTC)': 65 } }, { closeTabs: false });
+    await after(off, 'low:USD/DZD (OTC)'); assert.strictEqual(names(off), three.join(', '));
+    off.bot.S.ui.tab = 'set'; off.bot.render(true); assert(/Close untradeable tabs/.test(off.d.getElementById('tzb-host').shadowRoot.getElementById('c').textContent));
+    const stuck = await rig13({ pays: { 'USD/DZD (OTC)': 65 }, closes: null });
+    await after(stuck, 'low:USD/DZD (OTC)'); assert.strictEqual(names(stuck), three.join(', ')); assert(/could not close its tab/.test(stuck.bot.S.status.text), stuck.bot.S.status.text);
+    assert.strictEqual(stuck.bot.S.killed, null);
+  }
+
   // ---- 10. the chosen strategy is judged on this tab's own candles: what it finds there is traded, once, and the server's stream does not trade the same candle again
   {
     while (NOW() % 15 < 0.3 || NOW() % 15 > 4) await sleep(200);             // a 15 s candle that has only just closed
