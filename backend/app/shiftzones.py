@@ -48,6 +48,10 @@ FIVE MORE SETUPS, all only with the trend (the failed bounce also with no trend)
   THE FILLED LAST SWING   `swing_run` or more candles of the trend's colour, then up to `swing_pull` the other way until one, a firm one (`swing_body` of its range), takes back
                  `fill_min` to `fill_max` of the WHOLE run. The trade is again with the run. The run may hold ONE pause: a candle the other colour that takes back no more
                  than the candle before it had won.
+                 THE SAME, HOWEVER THE FALL WENT: every swing high (low, in an up-trend; a single-candle one counts) marks the top of the fall that left it. When the
+                 fall is `swing_depth` ATR deep or more (closes), the first candle to close `fill_min` of the way back up has filled it: with the trend and firm
+                 (`swing_body`), that is a PUT (CALL), even if pauses, or far more than `swing_pull` candles, lay between. No upper limit; once per swing; gone after
+                 `swing_age` candles or a close beyond the top before the fall was that deep.
   THE FOLLOW-THROUGH      the candle straight after a filled candle / swing, if it is the trend's colour, however small: the same side again. So one fill can give two
                  trades, one on the fill and one on the answer to it.
   THE SWING LEVEL COME BACK TO   price need not get as far as a zone. In a down-trend a swing low that a close has gone under is a level: price leaves it, comes back UP to it
@@ -72,7 +76,7 @@ import pandas as pd
 from . import indicators as ind
 
 FIELDS = ["call", "put", "dz_lo", "dz_hi", "sz_lo", "sz_hi"]
-DEFAULTS = {"swing": 3, "max_age": 200, "brk_atr": 0.05, "leave_atr": 0.4, "turn_atr": 0.15, "confirm_within": 4, "min_body": 0.4, "max_wick": 0.45, "cover": 0.7, "reject_body": 0.5, "reject_atr": 0.25, "trend_swing": 5, "against_body": 0.6, "against_atr": 0.8, "weak_wick": 0.45, "break_body": 0.6, "break_atr": 0.5, "break_max_atr": 2.5, "fill_run": 1, "fill_min": 0.9, "fill_max": 1.15, "fill_body": 0.2, "swing_run": 3, "swing_pull": 5, "swing_body": 0.5, "retest_tol": 0.1, "retest_age": 100, "retest_gap": 2, "held_wick": 0.3, "base_atr": 0.5, "depart_atr": 1.2, "min_zone_atr": 0.8, "max_zone_atr": 2.5, "atr_n": 14}
+DEFAULTS = {"swing": 3, "max_age": 200, "brk_atr": 0.05, "leave_atr": 0.4, "turn_atr": 0.15, "confirm_within": 4, "min_body": 0.4, "max_wick": 0.45, "cover": 0.7, "reject_body": 0.5, "reject_atr": 0.25, "trend_swing": 5, "against_body": 0.6, "against_atr": 0.8, "weak_wick": 0.45, "break_body": 0.6, "break_atr": 0.5, "break_max_atr": 2.5, "fill_run": 1, "fill_min": 0.9, "fill_max": 1.15, "fill_body": 0.2, "swing_run": 3, "swing_pull": 5, "swing_body": 0.5, "retest_tol": 0.1, "retest_age": 100, "retest_gap": 2, "held_wick": 0.3, "swing_depth": 2.0, "swing_age": 60, "base_atr": 0.5, "depart_atr": 1.2, "min_zone_atr": 0.8, "max_zone_atr": 2.5, "atr_n": 14}
 
 
 def _trend(h: np.ndarray, l: np.ndarray, c: np.ndarray, k: int) -> np.ndarray:
@@ -214,7 +218,7 @@ def analyse(df: pd.DataFrame, swing: int = 3, max_age: int = 200, brk_atr: float
             trend_swing: int = 5, weak_wick: float = 0.45, break_body: float = 0.6, break_atr: float = 0.5, break_max_atr: float = 2.5, fill_run: int = 1, fill_min: float = 0.9,
             fill_max: float = 1.15, fill_body: float = 0.2, swing_run: int = 3, swing_pull: int = 5, swing_body: float = 0.5,
             retest_tol: float = 0.1, retest_age: int = 100, retest_gap: int = 2,
-            against_body: float = 0.6, against_atr: float = 0.8, held_wick: float = 0.3) -> dict:
+            against_body: float = 0.6, against_atr: float = 0.8, held_wick: float = 0.3, swing_depth: float = 2.0, swing_age: int = 60) -> dict:
     """Everything the rule sees on `df`: {"zones": [...], "swings": [...], "breaks": [...], "atr": array}. Candle positions are row numbers."""
     o, h, l, c = (df[k].to_numpy(float) for k in ("open", "high", "low", "close"))
     n, k, max_age = len(c), max(1, int(swing)), int(max_age)
@@ -274,8 +278,18 @@ def analyse(df: pd.DataFrame, swing: int = 3, max_age: int = 200, brk_atr: float
         z["end"], z["why"] = i, why
 
     found: dict[tuple[str, int], dict] = {}          # (kind, candle) -> the swing there, whichever way it was seen first
+    targets: list[dict] = []                         # the top of a fall (dir -1) or the bottom of a rise (dir +1) price may climb or drop back to
+    fresh: list[dict] = []                           # marked on this candle: in play from the next one
 
-    def note(i: int, kind: str, single: bool) -> None:
+    def mark(j: int, d: int, now: int) -> None:
+        """The swing at `j`, known on candle `now`: where the move that leaves it started (bodies), and how far it has closed since."""
+        high = max if d < 0 else min
+        top = float(high(high(o[x], c[x]) for x in range(j, min(j + 2, now + 1))))
+        seen = c[j:now + 1]
+        if not any((x - top) * -d > 0 for x in seen):
+            fresh.append({"i": j, "dir": d, "top": top, "end": float(min(seen) if d < 0 else max(seen))})
+
+    def note(i: int, kind: str, single: bool, now: int) -> None:
         s = found.get((kind, i))
         if s is not None:
             s["single"] = s["single"] and single             # seen as a major swing as well: it counts as one
@@ -283,6 +297,7 @@ def analyse(df: pd.DataFrame, swing: int = 3, max_age: int = 200, brk_atr: float
         s = found[(kind, i)] = {"i": i, "kind": kind, "price": float(h[i] if kind == "high" else l[i]), "single": single}
         swings.append(s)
         (open_highs if kind == "high" else open_lows).append(s)
+        mark(i, -1 if kind == "high" else 1, now)
 
     filled: dict[int, int] = {}                      # candle -> the way of the filled candle / swing it completed
     way, run = 0, 0                                  # the colour of the running leg (+1 up, -1 down) and the candle it started on
@@ -290,17 +305,17 @@ def analyse(df: pd.DataFrame, swing: int = 3, max_age: int = 200, brk_atr: float
         j = i - k                                              # the candle that has just become confirmable as a swing
         if j >= k:
             if h[j] > h[j - k:j].max() and h[j] >= h[j + 1:i + 1].max():
-                note(j, "high", False)
+                note(j, "high", False, i)
                 levels.append({"dir": 1, "price": float(h[j]), "i": j, "broken": None, "left": False})
             if l[j] < l[j - k:j].min() and l[j] <= l[j + 1:i + 1].min():
-                note(j, "low", False)
+                note(j, "low", False, i)
                 levels.append({"dir": -1, "price": float(l[j]), "i": j, "broken": None, "left": False})
         turn = (1 if c[i] > o[i] else -1) if body[i] > 0 and body[i] >= turn_atr * a[i] else 0
         if turn and turn != way:                               # the colour turned: the leg before it has made its swing
             if way > 0:
-                note(run + int(np.argmax(h[run:i + 1])), "high", True)
+                note(run + int(np.argmax(h[run:i + 1])), "high", True, i)
             elif way < 0:
-                note(run + int(np.argmin(l[run:i + 1])), "low", True)
+                note(run + int(np.argmin(l[run:i + 1])), "low", True, i)
             way, run = turn, i
 
         way_before = int(ways[i - 1]) if i else 0                    # the trend as it stood when this candle opened
@@ -323,6 +338,27 @@ def analyse(df: pd.DataFrame, swing: int = 3, max_age: int = 200, brk_atr: float
                 extra.append({"i": i, "dir": way_before, "why": "swing"})
                 filled[i] = way_before
                 break
+
+        keep, reached = [], set()
+        for x in targets:                                          # a fall (rise) climbed back to where it started
+            d = x["dir"]
+            if i - x["i"] > swing_age:
+                continue
+            whole, back = (x["top"] - x["end"]) * -d, (c[i] - x["end"]) * -d
+            if i - x["i"] >= 2 and whole >= swing_depth * a[i - 1] and back >= fill_min * whole:
+                if d == way_before and (c[i] - o[i]) * d < 0 and body[i] >= swing_body * rng[i]:
+                    reached.add(d)
+                continue                                           # filled: said once
+            if (c[i] - x["top"]) * -d > 0:
+                continue                                           # past the top before the fall was worth the name
+            x["end"] = float(min(x["end"], c[i]) if d < 0 else max(x["end"], c[i]))
+            keep.append(x)
+        targets = keep + fresh
+        fresh.clear()
+        for d in reached:
+            if filled.get(i) != d:
+                extra.append({"i": i, "dir": d, "why": "swing"})
+                filled[i] = d
 
         if way_before and filled.get(i - 1) == way_before and (c[i] - o[i]) * way_before > 0:
             extra.append({"i": i, "dir": way_before, "why": "follow"})        # the pullback was filled and the trend's side answers
@@ -447,7 +483,7 @@ def analyse(df: pd.DataFrame, swing: int = 3, max_age: int = 200, brk_atr: float
                 if before is not None and (l[origin] > before["price"] if side == "demand" else h[origin] < before["price"]):
                     add(side, origin, i, "single", level["price"])
     swings.sort(key=lambda s: s["i"])
-    return {"zones": zones, "swings": swings, "breaks": breaks, "atr": a, "extra": extra, "trend": ways, "levels": levels}
+    return {"zones": zones, "swings": swings, "breaks": breaks, "atr": a, "extra": extra, "trend": ways, "levels": levels, "targets": targets}
 
 
 def watch(df: pd.DataFrame, within: float = 1.0, **params) -> list[dict]:
@@ -493,6 +529,17 @@ def watch(df: pd.DataFrame, within: float = 1.0, **params) -> list[dict]:
             out.append({"kind": "fill", "what": "swing", "dir": "CALL" if way > 0 else "PUT", "lo": None, "hi": None, "level": float(c[e] - way * cfg["fill_min"] * whole),
                         "ref": [int(df["t"].iloc[s0]), float(o[s0]), float(h[s0:e + 1].max()), float(l[s0:e + 1].min()), float(c[e])],           # the run as one candle
                         "left": int(cfg["swing_pull"]) - m, "cover_min": cfg["fill_min"], "cover_max": cfg["fill_max"], "min_body": cfg["swing_body"]})
+    ready = []                                                        # falls (rises) deep enough for the running candle to fill
+    for x in an["targets"]:
+        d, whole = x["dir"], (x["top"] - x["end"]) * -x["dir"]
+        if d == way and 2 <= i - x["i"] <= cfg["swing_age"] and whole >= cfg["swing_depth"] * atr:
+            ready.append((-d * (x["end"] - d * cfg["fill_min"] * whole), whole, x))
+    if ready:                                                         # the nearest one: a candle that reaches any of them reaches it
+        _, whole, x = min(ready, key=lambda r: r[0])
+        d, s0 = x["dir"], x["i"]
+        out.append({"kind": "fill", "what": "swing", "dir": "CALL" if d > 0 else "PUT", "lo": None, "hi": None, "level": float(x["end"] - d * cfg["fill_min"] * whole),
+                    "ref": [int(df["t"].iloc[s0]), x["top"], float(h[s0:i].max()), float(l[s0:i].min()), x["end"]],      # the fall as one candle
+                    "left": 0, "cover_min": cfg["fill_min"], "cover_max": 99.0, "min_body": cfg["swing_body"]})
     for m in (1, 2):
         g = i - m
         if not way or g < 1:
