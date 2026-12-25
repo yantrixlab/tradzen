@@ -216,6 +216,20 @@ def test_the_trend_of_the_major_structure_decides_which_zones_are_traded():
     assert all(why == "extreme" for _, why in weak), weak                            # ... but against the trend only a very strong answer, or the far end of a leg
 
 
+def test_a_break_of_structure_turns_the_trend_long_before_the_top_of_the_fall():
+    way = chart(16, 12, 13, 10, per=8)                                                 # a down-trend whose last major swing high is up at 13
+    bounce = [candle(10.0, 10.4), candle(10.4, 10.9)]                                  # a small lower high at 10.9 ...
+    low = [candle(10.9, 10.4), candle(10.4, 10.0), candle(10.0, 9.6), candle(9.6, 9.3)]     # ... and the lowest low after it
+    climb = [candle(9.3, 9.8), candle(9.8, 10.4), candle(10.4, 10.7)]
+    cs = way + bounce + low + climb
+    assert shiftzones.trend(frame(cs)) == -1, "still under that small high"
+    broke = cs + [candle(10.7, 11.2)]                                                  # a close above it: the structure is broken, well under 13
+    assert shiftzones.trend(frame(broke)) == 1 and shiftzones.trend(frame(mirror(broke))) == -1
+    on = broke + [candle(11.2, 11.6), candle(11.6, 11.45), candle(11.45, 12.0), candle(12.0, 12.4)]      # it goes on making higher highs
+    assert not [x for x in every(on) if x[0] >= len(broke) and x[1] == "PUT"], every(on)
+    assert not [x for x in every(mirror(on)) if x[0] >= len(broke) and x[1] == "CALL"]
+
+
 def test_the_last_candle_covered_again_is_a_trade_with_the_trend_however_far_the_pullback_goes():
     run = chart(10, 12, 11, 14, per=8)                                                 # up-trend; the last candle is green
     last = run[-1]

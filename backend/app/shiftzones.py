@@ -25,8 +25,9 @@ HOW IT IS TRADED - as often as strength shows:
                  one candle may do it, or two or three each taking back a part; the one that reaches `cover` is the confirmation.
   a zone gives a signal EVERY time this happens again; it is finished only by a close beyond its far edge ('broken') or `max_age` candles ('expired')
 
-TREND FIRST - the trend is the last change of the MAJOR structure: up after a close above the last swing high (`trend_swing` candles each side), down after a close below the last
-swing low. A zone signal against it (selling at supply in an up-trend, buying at demand in a down-trend) needs a VERY STRONG answer: a candle with a body of `against_body` of
+TREND FIRST - the trend is the last BREAK OF STRUCTURE. In a down-trend the last swing high (`swing` candles each side) before the lowest low is the one to beat: the first close
+above it turns the trend up, long before the top of the whole fall (mirrored: a close under the last swing low before the highest high turns it down). A close past the last MAJOR
+swing high / low (`trend_swing` candles each side) turns it too. A zone signal against it (selling at supply in an up-trend, buying at demand in a down-trend) needs a VERY STRONG answer: a candle with a body of `against_body` of
 its range and `against_atr` ATR or more. Only a zone that is the far end of a whole leg ('extreme') and has not been answered before needs no more than any other signal. So a zone
 and the trend can both be traded: the PUT off supply, and a candle or two later the CALL of a set-up below.
 
@@ -79,10 +80,32 @@ FIELDS = ["call", "put", "dz_lo", "dz_hi", "sz_lo", "sz_hi"]
 DEFAULTS = {"swing": 3, "max_age": 200, "brk_atr": 0.05, "leave_atr": 0.4, "turn_atr": 0.15, "confirm_within": 4, "min_body": 0.4, "max_wick": 0.45, "cover": 0.7, "reject_body": 0.5, "reject_atr": 0.25, "trend_swing": 5, "against_body": 0.6, "against_atr": 0.8, "weak_wick": 0.45, "break_body": 0.6, "break_atr": 0.5, "break_max_atr": 2.5, "fill_run": 1, "fill_min": 0.9, "fill_max": 1.15, "fill_body": 0.2, "swing_run": 3, "swing_pull": 5, "swing_body": 0.5, "retest_tol": 0.1, "retest_age": 100, "retest_gap": 2, "held_wick": 0.3, "swing_depth": 2.0, "swing_age": 60, "base_atr": 0.5, "depart_atr": 1.2, "min_zone_atr": 0.8, "max_zone_atr": 2.5, "atr_n": 14}
 
 
-def _trend(h: np.ndarray, l: np.ndarray, c: np.ndarray, k: int) -> np.ndarray:
-    """Per candle: +1 once a close has passed the last major swing high, -1 once one has passed the last major swing low, 0 before either. Nothing looks ahead."""
-    out, way, hi, lo = np.zeros(len(c), dtype=int), 0, None, None
+def _trend(h: np.ndarray, l: np.ndarray, c: np.ndarray, k: int, s: int) -> np.ndarray:
+    """Per candle: +1 up, -1 down, 0 not known yet. Nothing looks ahead. Two things turn it: a BREAK OF STRUCTURE (in a down-trend a close above the last swing high, `s` candles
+    each side, before the lowest low; mirrored in an up-trend) and a close past the last MAJOR swing high / low (`k` candles each side)."""
+    out, way, end, hi, lo = np.zeros(len(c), dtype=int), 0, 0, None, None
+    highs: list[int] = []                                       # the small swings, oldest first
+    lows: list[int] = []
     for i in range(len(c)):
+        j = i - s
+        if j >= s:
+            if h[j] > h[j - s:j].max() and h[j] >= h[j + 1:i + 1].max():
+                highs.append(j)
+            if l[j] < l[j - s:j].min() and l[j] <= l[j + 1:i + 1].min():
+                lows.append(j)
+        new = way
+        if way < 0:                                             # `end` = the lowest low of this down-trend
+            if l[i] < l[end]:
+                end = i
+            guard = next((x for x in reversed(highs) if x < end), None)
+            if guard is not None and c[i] > h[guard]:
+                new = 1
+        elif way > 0:                                           # `end` = the highest high of this up-trend
+            if h[i] > h[end]:
+                end = i
+            guard = next((x for x in reversed(lows) if x < end), None)
+            if guard is not None and c[i] < l[guard]:
+                new = -1
         j = i - k
         if j >= k:
             if h[j] > h[j - k:j].max() and h[j] >= h[j + 1:i + 1].max():
@@ -90,9 +113,11 @@ def _trend(h: np.ndarray, l: np.ndarray, c: np.ndarray, k: int) -> np.ndarray:
             if l[j] < l[j - k:j].min() and l[j] <= l[j + 1:i + 1].min():
                 lo = l[j]
         if hi is not None and c[i] > hi:
-            way, hi = 1, None
+            new, hi = 1, None
         if lo is not None and c[i] < lo:
-            way, lo = -1, None
+            new, lo = -1, None
+        if new != way:
+            way, end = new, i
         out[i] = way
     return out
 
@@ -101,8 +126,9 @@ def trend(df: pd.DataFrame, **params) -> int:
     """The trend as of the last candle of `df`: +1 up, -1 down, 0 not known yet."""
     if not len(df):
         return 0
-    k = max(1, int({**DEFAULTS, **params}["trend_swing"]))
-    return int(_trend(*(df[x].to_numpy(float) for x in ("high", "low", "close")), k)[-1])
+    cfg = {**DEFAULTS, **params}
+    k, s = max(1, int(cfg["trend_swing"])), max(1, int(cfg["swing"]))
+    return int(_trend(*(df[x].to_numpy(float) for x in ("high", "low", "close")), k, s)[-1])
 
 
 def _allowed(z: dict, way: int) -> bool:
@@ -230,7 +256,7 @@ def analyse(df: pd.DataFrame, swing: int = 3, max_age: int = 200, brk_atr: float
     body = np.abs(c - o)
     up_wick, dn_wick = h - np.maximum(o, c), np.minimum(o, c) - l
 
-    ways = _trend(h, l, c, max(1, int(trend_swing)))
+    ways = _trend(h, l, c, max(1, int(trend_swing)), k)
     extra: list[dict] = []                # signals that are not a zone's own: the failed bounce, the filled last candle
     levels: list[dict] = []               # swing highs (dir +1) and lows (dir -1) that a close may pass and price then come back to
     zones: list[dict] = []
