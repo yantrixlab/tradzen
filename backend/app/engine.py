@@ -1653,7 +1653,7 @@ class Engine:
     def judge_chart(self, d: dict, sym: str, tf: int, candles: list[list[float]]) -> dict:
         """One strategy on the newest of the candles the caller supplies ([t, o, h, l, c], oldest first): the chart a user's own tab holds, so that what is marked there is what
         their bot acts on. Judged the way the live signals are, gap guard included, but nothing is recorded: these candles are the caller's and touch no one else's record."""
-        out = {"supported": False, "t": None, "dir": "SKIP", "reason": "", "signal": None, "near": False, "watch": None, "trend": None}
+        out = {"supported": False, "t": None, "dir": "SKIP", "reason": "", "signal": None, "near": False, "watch": None, "trend": None, "range": None}
         spec = d["spec"]
         if tf not in (*TFS, *FAST_TFS) or spec["kind"] == "meta" or d["key"] == momentum_ai.AI_KEY or not self._in_scope(spec, sym) or (tf in TFS and tf not in spec["timeframes"]):
             return out
@@ -1669,8 +1669,8 @@ class Engine:
         out.update(t=row["t"], dir=res.direction, reason=str(res.reason)[:140])
         if any(it.get("type") == "shift" for it in spec.get("indicators", [])):
             seen = evaluator.build_df(evaluator.tail_for(spec, rows, rows[-400:]))
-            out["watch"], out["trend"] = shiftzones.watch(seen)[:10], shiftzones.trend(seen)
-            out["near"] = bool(out["watch"])
+            out["watch"], out["trend"], out["range"] = shiftzones.watch(seen)[:10], shiftzones.trend(seen), shiftzones.sideways(seen)
+            out["near"] = any(not w.get("far") for w in out["watch"])
         if res.direction == "SKIP":
             return out
         sent = self.sentiment.get(sym)
@@ -1693,6 +1693,8 @@ class Engine:
         an = shiftzones.analyse(evaluator.build_df(rows))
         first = max(0, len(rows) - shown)
         t = lambda i: rows[i]["t"]                        # noqa: E731
+        box = an["boxes"][-1]                             # the sideways box price is in now, if it is
+        out["range"] = None if box is None else {"top": box[0], "bottom": box[1], "t0": t(box[2])}
         out["zones"] = [{"kind": z["kind"], "lo": z["lo"], "hi": z["hi"], "t0": t(z["base"]), "born": t(z["born"]), "t1": None if z["end"] is None else t(z["end"]), "why": z["why"]}
                         for z in an["zones"] if z["end"] is None or z["end"] >= first]
         found = {(i, "CALL" if z["kind"] == "demand" else "PUT") for z in an["zones"] for i in z["confirms"] if i >= first}

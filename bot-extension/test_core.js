@@ -375,6 +375,19 @@ assert.deepStrictEqual(C.parseOrders('balance/update', { liveBalance: 5 }), []);
   assert.strictEqual(st([zone({ level: null, ref: null })], 10, 10.1, 9.9, 10).stage, 'zone');
   assert.strictEqual(st([], 10, 10.1, 9.9, 10).stage, 'none');
   assert.strictEqual(C.setupState([zone()], null).stage, 'none', 'no running candle yet');
+  // a sideways market: CALL off the bottom of the range, PUT off the top, nothing in the middle
+  { const edge = (over) => ({ kind: 'edge', dir: 'CALL', lo: 10, hi: 11, level: 10, reach: 10.3, room: 10.55, far: false, turned: true, size: 0.05, max_wick: 0.45, wick: 0.45, ref: [0, 10.3, 10.32, 10.1, 10.15], ...over });
+    const s = st([edge()], 10.15, 10.36, 10.12, 10.35);
+    assert.deepStrictEqual([s.stage, s.dir, s.score], ['ready', 'CALL', 100]);
+    assert.strictEqual(st([edge()], 10.15, 10.72, 10.12, 10.7).stage, 'building', 'it closed past the middle: too late for this edge');
+    assert.strictEqual(st([edge()], 10.15, 10.16, 10.05, 10.08).stage, 'waiting', 'a red candle at the bottom is no answer yet');
+    assert.strictEqual(st([edge()], 10.45, 10.6, 10.42, 10.55).stage, 'waiting', 'it never got down to the bottom part');
+    assert.strictEqual(st([edge({ turned: false })], 10.15, 10.36, 10.12, 10.35).stage, 'building', 'no red candle before and no wick');
+    assert.strictEqual(st([edge({ turned: false })], 10.25, 10.36, 10.02, 10.35).stage, 'ready', 'its own long wick off the bottom is the turn');
+    const put = st([edge({ dir: 'PUT', level: 11, reach: 10.7, room: 10.45 })], 10.85, 10.88, 10.62, 10.65);
+    assert.deepStrictEqual([put.stage, put.dir], ['ready', 'PUT']);
+    assert.strictEqual(st([edge({ far: true })], 10.5, 10.6, 10.45, 10.55).stage, 'none', 'price in the middle: nothing to wait for');
+    assert.strictEqual(st([edge({ far: true })], 10.5, 10.52, 10.2, 10.25).stage, 'waiting', '... until the running candle gets there'); }
   { const w = zone(), up = w.dir === 'CALL';      // a close past `flip` turns the trend: that side is no longer offered
     const bar = { o: 10, h: 10.3, l: 9.9, c: 10.2 };
     assert.strictEqual(C.setupState([{ ...w, flip: up ? 10.25 : 10.15 }], bar).stage, 'none', 'the candle is past the turning price');

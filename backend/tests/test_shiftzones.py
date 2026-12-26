@@ -132,7 +132,8 @@ def test_a_red_candle_outside_the_zone_is_not_the_one_to_beat():
 def test_a_zone_signals_every_time_strength_shows_again():
     again = SETUP + [GREEN] + chart(11.7, 13, per=6) + chart(13, 11.2, per=8) + [GREEN]
     assert [d for d in signals(again) if d[0] >= len(SETUP)] == [(len(SETUP), "CALL"), (len(again) - 1, "CALL")]
-    z = demand_zone(again)
+    assert shiftzones.sideways(frame(again[:-1]))                                   # up, down, up, down is a range by now: the same CALL comes from its bottom
+    z = next(z for z in shiftzones.analyse(frame(again), range_on=0)["zones"] if z["kind"] == "demand" and abs(z["lo"] - 10.97) < 0.05)
     assert z["confirms"] == [len(SETUP), len(again) - 1] and z["why"] is None
 
 
@@ -207,7 +208,7 @@ def test_the_trend_of_the_major_structure_decides_which_zones_are_traded():
     assert shiftzones.trend(frame(up)) == 1 and shiftzones.trend(frame(mirror(up))) == -1
     for seed in (3, 7, 11):                                                        # no trade of any kind against the trend as it stands at the signal candle's close
         cs = walk(1500, seed)
-        an = shiftzones.analyse(frame(cs))
+        an = shiftzones.analyse(frame(cs), range_on=0)                              # (sideways trades both edges: tested on its own below)
         ways = an["trend"]
         found = [(i, 1 if z["kind"] == "demand" else -1) for z in an["zones"] for i in z["confirms"]] + [(x["i"], x["dir"]) for x in an["extra"]]
         assert any(d > 0 for _, d in found) and any(d < 0 for _, d in found)
@@ -415,6 +416,41 @@ def test_nothing_looks_into_the_future_and_live_agrees_with_the_backtest():
         assert live == want, (i, live, want)
 
 
+# a rally, then price going back and forth between 14 and 12.5: a sideways market
+RANGE = chart(10, 12, 11, 14) + chart(14, 12.5, 13.6, 12.7, 13.8, 12.6, per=4)
+
+
+def boxed(cs, **params):
+    an = shiftzones.analyse(frame(cs), **params)
+    return [(i, x["dir"], x["why"]) for i in range(1, len(cs)) if an["boxes"][i - 1] for x in an["extra"] if x["i"] == i]
+
+
+def test_a_market_going_back_and_forth_is_sideways_and_one_leg_there_and_back_is_not():
+    box = shiftzones.sideways(frame(RANGE))
+    assert box and abs(box["top"] - 14.03) < 1e-6 and abs(box["bottom"] - 12.47) < 1e-6, box
+    assert shiftzones.sideways(frame(mirror(RANGE)))
+    assert shiftzones.sideways(frame(chart(10, 12, 11, 14))) is None and shiftzones.sideways(frame(SETUP)) is None           # a rally, or a rally and the way back
+    assert shiftzones.sideways(frame(RANGE), range_on=0) is None
+    out = RANGE + chart(12.6, 15, per=6)                                            # a close above the top ends the box, and the trend is up
+    assert shiftzones.sideways(frame(out)) is None and shiftzones.trend(frame(out)) == 1
+    down = RANGE + chart(12.6, 11.5, per=4)
+    assert shiftzones.sideways(frame(down)) is None and shiftzones.trend(frame(down)) == -1
+
+
+def test_in_a_sideways_market_only_the_edges_are_traded():
+    bottom = RANGE + [(12.6, 13.0, 12.55, 12.95)]                                   # a green candle off the bottom
+    assert boxed(bottom)[-1] == (len(bottom) - 1, 1, "edge")
+    top = RANGE + chart(12.6, 13.9, per=4) + [(13.9, 13.95, 13.45, 13.5)]           # a red candle off the top
+    assert boxed(top)[-1] == (len(top) - 1, -1, "edge")
+    assert all(why == "edge" for _, _, why in boxed(top))                           # none of the other setups count inside the box
+    middle = RANGE + chart(12.6, 13.2, per=2) + [(13.2, 13.45, 13.18, 13.4)]        # the same kind of candle in the middle: nothing
+    assert not [x for x in boxed(middle) if x[0] == len(middle) - 1]
+    at = shiftzones.watch(frame(RANGE))
+    assert {w["kind"] for w in at} == {"edge"} and {w["dir"]: w["far"] for w in at} == {"CALL": False, "PUT": True}, at
+    between = RANGE + chart(12.6, 13.3, per=3)
+    assert not shiftzones.near_zone(frame(between)) and shiftzones.near_zone(frame(RANGE))
+
+
 def test_the_built_in_is_a_valid_paper_strategy():
     assert spec_mod.validate_spec(B["spec"])["errors"] == [] and B["status"] == "paper"
 
@@ -440,6 +476,13 @@ def test_the_watch_list_says_what_the_running_candle_has_to_do():
             for x in shiftzones.watch(frame(cs[:i])):
                 call = x["dir"] == "CALL"
                 if x.get("flip") is not None and (c < x["flip"] if call else c > x["flip"]):
+                    continue
+                if x["kind"] == "edge":
+                    tail, back = (min(o, c) - l, h - max(o, c)) if call else (h - max(o, c), min(o, c) - l)
+                    low, high = sorted((x["level"], x["room"]))
+                    if ((c > o if call else c < o) and (l <= x["reach"] if call else h >= x["reach"]) and (x["turned"] or tail >= x["wick"] * (h - l))
+                            and abs(c - o) >= x["size"] and back <= x["max_wick"] * (h - l) and low <= c <= high):
+                        got.add(x["dir"])
                     continue
                 if x["kind"] == "follow":
                     if c > o if call else c < o:

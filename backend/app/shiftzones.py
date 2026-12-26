@@ -43,6 +43,14 @@ THE BREAKOUT THAT HELD  only with the trend. In an up-trend a firm green candle 
 cover `cover` of it, wicks included, tap the old high (within `retest_tol` ATR) and the last one closes back above it with a lower wick of `held_wick` of its range: CALL,
 whatever its colour. Mirrored in a down-trend: PUT.
 
+SIDEWAYS comes before all of the above. The market is sideways when a swing high (a low, mirrored; `trend_swing` candles each side) has stood `range_min` candles, the
+other end of the move away from it has held `range_hold` candles, the two are `range_height` ATR or more apart, price has swung `range_back` of the way back, and it has gone
+back and forth between them: its closes have travelled `range_chop` times the height (one straight leg there and one back are not sideways). That BOX stays
+until a candle CLOSES outside it, and the trend is then the way it left. Inside the box there is no trend side and none of the other setups count:
+  CALL only at the bottom: a green candle whose low reaches the lower `range_edge` of the box (straight after a red one, or with its own long lower wick)
+  PUT  only at the top, mirrored
+and the answering candle must still close on that half of the box (`range_room`): in the middle nothing is traded.
+
 FIVE MORE SETUPS, all only with the trend (the failed bounce also with no trend):
   THE FAILED BOUNCE at a zone, a candle of the zone's colour that is mostly a wick (`weak_wick` of its range thrown back) and straight after it a firm candle the other way (body
                  `break_body` of its range and `break_atr` ATR, but no bigger than `break_max_atr` ATR: a huge candle is exhaustion). At demand that is a PUT: the buyers were
@@ -82,9 +90,10 @@ import pandas as pd
 from . import indicators as ind
 
 FIELDS = ["call", "put", "dz_lo", "dz_hi", "sz_lo", "sz_hi"]
+RANGE_LOOK = 80                             # candles: the oldest swing a new sideways box is built on
 FRESH = 1.0                                 # ATR: a break that has carried price no further than this can still be taken back by the first bounce after it
 # `against_body` / `against_atr` no longer do anything (there are no trades against the trend): strategies saved with them must still load
-DEFAULTS = {"swing": 3, "max_age": 200, "brk_atr": 0.05, "leave_atr": 0.4, "turn_atr": 0.15, "confirm_within": 4, "min_body": 0.4, "max_wick": 0.45, "cover": 0.7, "reject_body": 0.5, "reject_atr": 0.25, "trend_swing": 5, "against_body": 0.6, "against_atr": 0.8, "weak_wick": 0.45, "break_body": 0.6, "break_atr": 0.5, "break_max_atr": 2.5, "fill_run": 1, "fill_min": 0.9, "fill_max": 1.15, "fill_body": 0.2, "swing_run": 3, "swing_pull": 5, "swing_body": 0.5, "retest_tol": 0.1, "retest_age": 100, "retest_gap": 2, "held_wick": 0.3, "swing_depth": 2.0, "swing_age": 60, "base_atr": 0.5, "depart_atr": 1.2, "min_zone_atr": 0.8, "max_zone_atr": 2.5, "atr_n": 14}
+DEFAULTS = {"swing": 3, "max_age": 200, "brk_atr": 0.05, "leave_atr": 0.4, "turn_atr": 0.15, "confirm_within": 4, "min_body": 0.4, "max_wick": 0.45, "cover": 0.7, "reject_body": 0.5, "reject_atr": 0.25, "trend_swing": 5, "against_body": 0.6, "against_atr": 0.8, "weak_wick": 0.45, "break_body": 0.6, "break_atr": 0.5, "break_max_atr": 2.5, "fill_run": 1, "fill_min": 0.9, "fill_max": 1.15, "fill_body": 0.2, "swing_run": 3, "swing_pull": 5, "swing_body": 0.5, "retest_tol": 0.1, "retest_age": 100, "retest_gap": 2, "held_wick": 0.3, "swing_depth": 2.0, "swing_age": 60, "base_atr": 0.5, "depart_atr": 1.2, "min_zone_atr": 0.8, "max_zone_atr": 2.5, "atr_n": 14, "range_on": 1, "range_min": 10, "range_hold": 4, "range_height": 2.5, "range_back": 0.65, "range_chop": 2.5, "range_edge": 0.3, "range_room": 0.4}
 
 
 def _atr(df: pd.DataFrame, n: int) -> np.ndarray:
@@ -109,7 +118,72 @@ def _guard(at: list[int], end: int, since: int, fresh: bool) -> int | None:
     return at[-1] if fresh and at and at[-1] > since and (g is None or g <= since) else g
 
 
-def _trend(o: np.ndarray, h: np.ndarray, l: np.ndarray, c: np.ndarray, a: np.ndarray, k: int, s: int, turn_atr: float, state: dict | None = None) -> np.ndarray:
+def _boxes(h: np.ndarray, l: np.ndarray, c: np.ndarray, a: np.ndarray, cfg: dict) -> tuple[list, np.ndarray]:
+    """The sideways boxes. Per candle: (top, bottom, first candle) of the box as it stands AFTER that candle, or None; and +1 / -1 on a candle that closes out of one.
+    Nothing looks ahead: a swing counts from the candle that confirms it."""
+    n, k = len(c), max(1, int(cfg["trend_swing"]))
+    boxes: list = [None] * n
+    broke = np.zeros(n, dtype=int)
+    if not cfg["range_on"]:
+        return boxes, broke
+    least, hold, back = int(cfg["range_min"]), int(cfg["range_hold"]), cfg["range_back"]
+    open_: list[dict] = []        # swings nothing has gone beyond: `at` it, `other` = the far end of the move away from it (made at `q`), `came` = how far price got back since
+    box, floor = None, 0
+
+    def feed(x: dict, i: int) -> bool:
+        d = x["way"]                                            # +1: a swing high (the box's top), -1: a swing low
+        if (h[i] > x["edge"]) if d > 0 else (l[i] < x["edge"]):
+            return False                                        # price went beyond the swing: it is no edge any more
+        far, near = (l[i], h[i]) if d > 0 else (h[i], l[i])
+        x["travel"] += abs(c[i] - c[i - 1])
+        if (far - x["other"]) * d < 0:
+            x.update(other=far, q=i, came=near)
+        else:
+            x["came"] = max(x["came"], near) if d > 0 else min(x["came"], near)
+        return True
+
+    for i in range(n):
+        if box and (c[i] > box[0] + cfg["brk_atr"] * a[i] or c[i] < box[1] - cfg["brk_atr"] * a[i]):
+            broke[i] = 1 if c[i] > box[0] else -1
+            box, floor = None, i
+        open_ = [x for x in open_ if i - x["at"] <= RANGE_LOOK and feed(x, i)]
+        j = i - k
+        if j >= k:
+            for d, peak in ((1, h[j] > h[j - k:j].max() and h[j] >= h[j + 1:i + 1].max()), (-1, l[j] < l[j - k:j].min() and l[j] <= l[j + 1:i + 1].min())):
+                if peak:
+                    x = {"at": j, "way": d, "edge": h[j] if d > 0 else l[j], "other": l[j] if d > 0 else h[j], "q": j, "came": h[j] if d > 0 else l[j], "travel": 0.0}
+                    if all(feed(x, m) for m in range(j + 1, i + 1)):
+                        open_.append(x)
+        if box is None:
+            for x in sorted(open_, key=lambda x: x["at"], reverse=True):
+                d, tall = x["way"], (x["edge"] - x["other"]) * x["way"]
+                if (x["at"] >= floor and i - x["at"] >= least and i - x["q"] >= hold and tall >= cfg["range_height"] * a[i]
+                        and (x["came"] - x["other"]) * d >= back * tall and x["travel"] >= cfg["range_chop"] * tall):
+                    top, bottom = (x["edge"], x["other"]) if d > 0 else (x["other"], x["edge"])
+                    box = (float(top), float(bottom), x["at"])
+                    break
+        boxes[i] = box
+    return boxes, broke
+
+
+def _at_edges(o, h, l, c, a, i: int, box: tuple, cfg: dict) -> list[int]:
+    """The ways candle `i` answers from an edge of the sideways box it opened in: +1 CALL at the bottom, -1 PUT at the top."""
+    top, bottom = box[0], box[1]
+    tall, rng, out = top - bottom, max(h[i] - l[i], 1e-12), []
+    for d in (1, -1):
+        line = bottom if d > 0 else top
+        reached = (l[i] - line if d > 0 else line - h[i]) <= cfg["range_edge"] * tall                              # the answering candle itself gets there
+        firm = (c[i] - o[i]) * d > 0 and abs(c[i] - o[i]) >= cfg["reject_atr"] * a[i - 1] and (h[i] - c[i] if d > 0 else c[i] - l[i]) <= cfg["max_wick"] * rng
+        if not reached or not firm or not 0 <= (c[i] - line) * d <= cfg["range_room"] * tall:
+            continue
+        turned = (c[i - 1] - o[i - 1]) * d <= 0                                             # straight after a candle of the other colour
+        wick = (min(o[i], c[i]) - l[i] if d > 0 else h[i] - max(o[i], c[i])) >= cfg["weak_wick"] * rng
+        if turned or wick:
+            out.append(d)
+    return out
+
+
+def _trend(o: np.ndarray, h: np.ndarray, l: np.ndarray, c: np.ndarray, a: np.ndarray, k: int, s: int, turn_atr: float, state: dict | None = None, broke: np.ndarray | None = None) -> np.ndarray:
     """Per candle: +1 up, -1 down, 0 not known yet. Nothing looks ahead. Two things turn it: a BREAK OF STRUCTURE (in a down-trend a close above the high of the last bounce
     before the lowest low; in an up-trend a close under the low of the last pullback before the highest high) and a close past the last MAJOR swing high / low (`k` candles each
     side). A bounce / pullback is a swing with `s` candles each side or a single candle where the colour turns (a body of `turn_atr` ATR or more).
@@ -128,6 +202,8 @@ def _trend(o: np.ndarray, h: np.ndarray, l: np.ndarray, c: np.ndarray, a: np.nda
             new, hi = 1, None
         if lo is not None and c[i] < lo:
             new, lo = -1, None
+        if broke is not None and broke[i]:                      # out of a sideways box: that is the way now
+            new = int(broke[i])
         if new != way:
             way, end, since = new, i, i
         elif (way < 0 and l[i] < l[end]) or (way > 0 and h[i] > h[end]):
@@ -166,12 +242,23 @@ def _trend(o: np.ndarray, h: np.ndarray, l: np.ndarray, c: np.ndarray, a: np.nda
 
 def _ways(df: pd.DataFrame, cfg: dict, state: dict | None = None) -> np.ndarray:
     o, h, l, c = (df[x].to_numpy(float) for x in ("open", "high", "low", "close"))
-    return _trend(o, h, l, c, _atr(df, cfg["atr_n"]), max(1, int(cfg["trend_swing"])), max(1, int(cfg["swing"])), cfg["turn_atr"], state)
+    a = _atr(df, cfg["atr_n"])
+    return _trend(o, h, l, c, a, max(1, int(cfg["trend_swing"])), max(1, int(cfg["swing"])), cfg["turn_atr"], state, _boxes(h, l, c, a, cfg)[1])
 
 
 def trend(df: pd.DataFrame, **params) -> int:
     """The trend as of the last candle of `df`: +1 up, -1 down, 0 not known yet."""
     return int(_ways(df, {**DEFAULTS, **params})[-1]) if len(df) else 0
+
+
+def sideways(df: pd.DataFrame, **params) -> dict | None:
+    """The sideways box the market is in as of the last candle of `df`: {"top", "bottom", "from" (its first candle's row)}, or None."""
+    if not len(df):
+        return None
+    cfg = {**DEFAULTS, **params}
+    h, l, c = (df[x].to_numpy(float) for x in ("high", "low", "close"))
+    box = _boxes(h, l, c, _atr(df, cfg["atr_n"]), cfg)[0][-1]
+    return None if box is None else {"top": box[0], "bottom": box[1], "from": int(box[2])}
 
 
 def _weak_bounce(o, h, l, c, j: int, z: dict, weak_wick: float) -> bool:
@@ -281,7 +368,8 @@ def analyse(df: pd.DataFrame, swing: int = 3, max_age: int = 200, brk_atr: float
             trend_swing: int = 5, weak_wick: float = 0.45, break_body: float = 0.6, break_atr: float = 0.5, break_max_atr: float = 2.5, fill_run: int = 1, fill_min: float = 0.9,
             fill_max: float = 1.15, fill_body: float = 0.2, swing_run: int = 3, swing_pull: int = 5, swing_body: float = 0.5,
             retest_tol: float = 0.1, retest_age: int = 100, retest_gap: int = 2,
-            against_body: float = 0.6, against_atr: float = 0.8, held_wick: float = 0.3, swing_depth: float = 2.0, swing_age: int = 60) -> dict:
+            against_body: float = 0.6, against_atr: float = 0.8, held_wick: float = 0.3, swing_depth: float = 2.0, swing_age: int = 60,
+            range_on: int = 1, range_min: int = 10, range_hold: int = 4, range_height: float = 2.5, range_back: float = 0.65, range_chop: float = 2.5, range_edge: float = 0.3, range_room: float = 0.4) -> dict:
     """Everything the rule sees on `df`: {"zones": [...], "swings": [...], "breaks": [...], "atr": array}. Candle positions are row numbers."""
     o, h, l, c = (df[k].to_numpy(float) for k in ("open", "high", "low", "close"))
     n, k, max_age = len(c), max(1, int(swing)), int(max_age)
@@ -290,7 +378,10 @@ def analyse(df: pd.DataFrame, swing: int = 3, max_age: int = 200, brk_atr: float
     body = np.abs(c - o)
     up_wick, dn_wick = h - np.maximum(o, c), np.minimum(o, c) - l
 
-    ways = _trend(o, h, l, c, a, max(1, int(trend_swing)), k, turn_atr)
+    box_cfg = {"trend_swing": trend_swing, "brk_atr": brk_atr, "reject_atr": reject_atr, "max_wick": max_wick, "weak_wick": weak_wick, "range_on": range_on,
+               "range_min": range_min, "range_hold": range_hold, "range_height": range_height, "range_back": range_back, "range_chop": range_chop, "range_edge": range_edge, "range_room": range_room}
+    boxes, broke = _boxes(h, l, c, a, box_cfg)
+    ways = _trend(o, h, l, c, a, max(1, int(trend_swing)), k, turn_atr, None, broke)
     extra: list[dict] = []                # signals that are not a zone's own: the failed bounce, the filled last candle
     levels: list[dict] = []               # swing highs (dir +1) and lows (dir -1) that a close may pass and price then come back to
     zones: list[dict] = []
@@ -543,11 +634,13 @@ def analyse(df: pd.DataFrame, swing: int = 3, max_age: int = 200, brk_atr: float
     def sided(i: int, d: int) -> bool:                           # ONE SIDE ONLY: the trend is not against `d` when candle `i` opens, nor when it closes
         return ways[i] != -d and (not i or ways[i - 1] != -d)
 
+    boxed = lambda i: i > 0 and boxes[i - 1] is not None             # SIDEWAYS when candle `i` opened: only the box's edges are traded     # noqa: E731
     for z in zones:
-        z["confirms"] = [i for i in z["confirms"] if sided(i, 1 if z["kind"] == "demand" else -1)]
-    extra = [x for x in extra if sided(x["i"], x["dir"])]
+        z["confirms"] = [i for i in z["confirms"] if not boxed(i) and sided(i, 1 if z["kind"] == "demand" else -1)]
+    extra = [x for x in extra if not boxed(x["i"]) and sided(x["i"], x["dir"])]
+    extra += [{"i": i, "dir": d, "why": "edge"} for i in range(1, n) if boxed(i) for d in _at_edges(o, h, l, c, a, i, boxes[i - 1], box_cfg)]
     swings.sort(key=lambda s: s["i"])
-    return {"zones": zones, "swings": swings, "breaks": breaks, "atr": a, "extra": extra, "trend": ways, "levels": levels, "targets": targets}
+    return {"zones": zones, "swings": swings, "breaks": breaks, "atr": a, "extra": extra, "trend": ways, "levels": levels, "targets": targets, "boxes": boxes}
 
 
 def watch(df: pd.DataFrame, within: float = 1.0, **params) -> list[dict]:
@@ -558,6 +651,10 @@ def watch(df: pd.DataFrame, within: float = 1.0, **params) -> list[dict]:
     colour since `ref` (`got` = [lowest, highest] they reached, None if none), covers `cover` of the `ref` candle; `ref` = [t, o, h, l, c] of the candle to be beaten and `left` = how many
     more candles may still do it after this one. `first` = no candle of the zone's colour has answered yet, so a body of `reject_body` of its range and at least `size` (price),
     with no more than `max_wick` pointing back, is enough by itself. level None = price is within `within` ATR of the zone and no candle of the other colour has reached it yet.
+
+    In a SIDEWAYS box only kind 'edge' is listed, one for each edge (`far` = price is more than half of `within` ATR short of where it has to get to): `level` = the edge (`lo`, `hi` = the box), `reach` = where the running candle has to get to,
+    `room` = the furthest it may close from the edge's side. It has to reach there, close the trade's way, and either the candle before was the other colour (`turned`) or it has a
+    rejection wick of `wick` of its range; `size` and `max_wick` as for a zone.
 
     Only the trend's side is listed, and `flip` = a candle that closes beyond it turns the trend, so it gives none of these (above it for a PUT, below it for a CALL). Items with kind 'cover', 'fill', 'follow', 'break', 'take', 'held' and 'retest' are the other setups.
     'follow': the candle before filled a pullback; the running one gives the same side again if it closes the trend's colour.
@@ -576,6 +673,16 @@ def watch(df: pd.DataFrame, within: float = 1.0, **params) -> list[dict]:
     way = int(an["trend"][-1])
     candle = lambda j: [int(df["t"].iloc[j])] + [float(x[j]) for x in (o, h, l, c)]          # noqa: E731
     out = []
+    box = an["boxes"][-1]
+    if box:                                                           # SIDEWAYS: nothing but the two edges
+        top, bottom, tall = box[0], box[1], box[0] - box[1]
+        for d in (1, -1):
+            line = bottom if d > 0 else top
+            reach = line + d * cfg["range_edge"] * tall
+            out.append({"kind": "edge", "dir": "CALL" if d > 0 else "PUT", "lo": bottom, "hi": top, "level": line, "reach": float(reach), "room": float(line + d * cfg["range_room"] * tall),
+                        "far": bool((close - reach) * d > within * atr / 2), "ref": candle(i - 1), "turned": bool((c[-1] - o[-1]) * d <= 0), "left": 0,
+                        "size": float(cfg["reject_atr"] * atr), "max_wick": cfg["max_wick"], "wick": cfg["weak_wick"]})
+        return sorted(out, key=lambda w: abs(close - w["level"]))
     if way and any(x["i"] == i - 1 and x["dir"] == way and x["why"] in ("fill", "swing") for x in an["extra"]):
         out.append({"kind": "follow", "dir": "CALL" if way > 0 else "PUT", "lo": None, "hi": None, "level": None, "ref": candle(i - 1), "left": 0})
     got = _fills(o, c, an["atr"], i, way, max(1, int(cfg["fill_run"])), max(1, int(cfg["swing_pull"])), cfg["fill_body"])
@@ -668,8 +775,8 @@ def watch(df: pd.DataFrame, within: float = 1.0, **params) -> list[dict]:
 
 
 def near_zone(df: pd.DataFrame, within: float = 1.0, **params) -> bool:
-    """Is price beside a zone that could still signal (or has a candle waiting to be beaten)? Then this chart is worth waiting on."""
-    return bool(watch(df, within, **params))
+    """Is price beside a zone or a sideways edge that could still signal (or has a candle waiting to be beaten)? Then this chart is worth waiting on."""
+    return any(not w.get("far") for w in watch(df, within, **params))
 
 
 def compute(df: pd.DataFrame, **params) -> SimpleNamespace:

@@ -389,6 +389,16 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     assert(/the trend is now down, so no CALL again/.test(p.bot.S.status.text), p.bot.S.status.text);
     assert.strictEqual(p.page.stakeNow(), 240, 'the run is kept: the next signal gets the recovery stake');
   }
+  {                                                              // the market has gone sideways since the CALL: no blind repeat, only an edge signal
+    const p = await rig({ recovery: 'mtg', mtgSteps: 2 });
+    p.w.TZB_BOOK.candles = () => [{ t: Math.floor(NOW()) - 120, o: 10, h: 10.2, l: 9.9, c: 10.1, ok: true }];
+    p.w.TZB_BOOK.now = () => NOW();
+    p.state.judge = () => ({ ok: true, judged: { supported: true, dir: 'SKIP', trend: 1, range: { top: 11, bottom: 10 }, watch: [] } });
+    p.bot.handleSignal(signal({ id: 906 })); await p.confirm(1);
+    await p.close(false); await sleep(120);
+    assert.strictEqual(p.log.buy, 1, 'no repeat in a sideways market');
+    assert(/the market is sideways now, so no CALL again/.test(p.bot.S.status.text), p.bot.S.status.text);
+  }
   {
     const p = await rig({ recovery: 'mtg', mtgSteps: 1, mtgWhen: 'signal' });
     p.bot.handleSignal(signal({ id: 911 })); await p.confirm(1); await p.close(false); await sleep(60);
@@ -603,6 +613,12 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     p.bot.S.judge = { ...p.bot.S.judge, watch: [{ kind: 'retest', dir: 'PUT', level: 1.2, reach: 1.19, ref: [open - tf, 1.1, 1.15, 1.09, 1.14], got: null, left: 0, cover: 0.7, min_body: 0.4, size: 0.001 }] };
     text = meter(); assert(/PUT waiting/.test(text) && /old swing low/.test(text) && /Level reached/.test(text), text);
     p.bot.S.judge = { ...p.bot.S.judge, watch: [] }; text = meter(); assert(/Nothing can signal/.test(text) && /Trend up/.test(text), text);
+    // a sideways market: the meter says so, with the two edges
+    p.bot.S.judge = { ...p.bot.S.judge, range: { top: 1.2, bottom: 1.0 }, watch: [] }; text = meter();
+    assert(/Sideways: price is between the edges/.test(text) && /Sideways between 1 and 1\.2/.test(text) && !/Trend up/.test(text), text);
+    p.bot.S.judge = { ...p.bot.S.judge, watch: [{ kind: 'edge', dir: 'PUT', lo: 1.0, hi: 1.2, level: 1.2, reach: 1.18, room: 1.09, far: false, turned: true, size: 0.001, max_wick: 0.45, wick: 0.45, ref: [open - tf, 1.1, 1.15, 1.09, 1.14] }] };
+    text = meter(); assert(/PUT (waiting|building)/.test(text) && /Needs to come up to 1\.18/.test(text) && /Top of the range/.test(text), text);
+    p.bot.S.judge = { ...p.bot.S.judge, range: null };
     p.bot.S.judge = { ...p.bot.S.judge, dir: 'SKIP', watch: null }; assert.strictEqual(meter(), '', 'a strategy without zones has no meter');
     assert.strictEqual(p.log.buy, 0, 'the meter never trades');
 

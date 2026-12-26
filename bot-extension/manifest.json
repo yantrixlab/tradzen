@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Tradzen Bot",
-  "version": "0.23.1",
+  "version": "0.24.0",
   "description": "Your Tradzen signals on your Quotex tab: alerts, trade history and an optional trading bot (off until you press Start).",
   "minimum_chrome_version": "116",
   "permissions": ["storage", "offscreen", "unlimitedStorage", "sidePanel", "notifications"],

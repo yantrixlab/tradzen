@@ -498,9 +498,20 @@
 
   // ------------------------------------------------------------------ the candle that is running: how much of the rule it meets
   /** The set-ups that are not "a zone answered": kind 'held' (a breakout candle covered again while the old level holds), 'take' (a bounce from a zone taken back whole by one firm candle), 'break' (a weak bounce failed: a firm, not huge candle through the zone), 'follow' (the trend candle straight after a filled pullback), 'cover' (the last trend candle covered again by the pullback), 'fill'(the last candle, or the whole last
-   *  swing, taken back by candles of the OTHER colour than the trade), and 'retest' (a broken swing level come back to and answered). */
+   *  swing, taken back by candles of the OTHER colour than the trade), 'retest' (a broken swing level come back to and answered) and 'edge' (a sideways market: the bottom of the box
+   *  answered with a CALL, the top with a PUT). */
   function otherSetup(w, { o, h, l, c }) {
     const call = w.dir === 'CALL', rng = h - l, body = Math.abs(c - o), eps = 1e-9;
+    if (w.kind === 'edge') {
+      const colour = call ? c > o : c < o, reached = call ? l <= w.reach + eps : h >= w.reach - eps, tail = call ? Math.min(o, c) - l : h - Math.max(o, c), back = call ? h - Math.max(o, c) : Math.min(o, c) - l;
+      const turn = w.turned || (rng > 0 && tail >= w.wick * rng - eps), big = body >= w.size - eps, clean = rng > 0 && back <= w.max_wick * rng + eps;
+      const inside = call ? c >= w.level - eps && c <= w.room + eps : c <= w.level + eps && c >= w.room - eps, ready = colour && reached && turn && big && clean && inside;
+      const score = ready ? 100 : colour && reached ? Math.min(95, 35 + 15 * [turn, big, clean, inside].filter(Boolean).length) : reached ? 25 : 10;
+      return { stage: ready ? 'ready' : colour && reached ? 'building' : 'waiting', dir: w.dir, score, item: w, reached, turn, big, clean, inside,
+        checks: [{ k: 'zone', label: `${call ? 'Bottom' : 'Top'} of the range`, ok: reached }, { k: 'colour', label: call ? 'Green candle' : 'Red candle', ok: colour },
+          { k: 'turn', label: w.turned ? `After a ${call ? 'red' : 'green'} one` : 'Rejection wick', ok: colour && turn }, { k: 'body', label: 'Firm body', ok: colour && big },
+          { k: 'wick', label: 'Small wick', ok: colour && clean }, { k: 'inside', label: 'Not in the middle', ok: colour && inside }] };
+    }
     if (w.kind === 'retest') {
       const colour = call ? c > o : c < o, touched = w.reach === null || w.reach === undefined || (call ? l <= w.reach + eps : h >= w.reach - eps), held = call ? c >= w.level - eps : c <= w.level + eps;
       const got = w.got ? [Math.min(w.got[0], l), Math.max(w.got[1], h)] : [l, h], whole = Math.max(w.ref[2] - w.ref[3], 1e-12);
@@ -569,6 +580,7 @@
     const list = Array.isArray(watch) ? watch : [], out = [];
     for (const w of candle ? list : []) {
       if (typeof w.flip === 'number' && (w.dir === 'CALL' ? candle.c < w.flip : candle.c > w.flip)) continue;       // closing here turns the trend: this side is no longer traded
+      if (w.kind === 'edge' && w.far && !(w.dir === 'CALL' ? candle.l <= w.reach : candle.h >= w.reach)) continue;       // sideways, price in the middle: nothing to wait for yet
       if (w.kind && w.kind !== 'zone') { out.push(otherSetup(w, candle)); continue; }
       if (w.level === null || w.level === undefined) continue;
       const call = w.dir === 'CALL', { o, h, l, c } = candle, rng = h - l, body = Math.abs(c - o), back = call ? h - Math.max(o, c) : Math.min(o, c) - l;

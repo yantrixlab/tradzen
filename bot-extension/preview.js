@@ -89,6 +89,14 @@
       ctx.globalAlpha = 1; zones++;
     }
 
+    // the sideways box price is in now: only its two edges are traded
+    const box = data.range;
+    if (box && box.bottom < hi && box.top > lo) {
+      const x0 = X(index(box.t0)) - slot / 2, y0 = clampY(box.top), y1 = clampY(box.bottom);
+      ctx.globalAlpha = 0.95; ctx.strokeStyle = COL.mark; ctx.lineWidth = 1.5; ctx.strokeRect(x0, y0, right - x0, y1 - y0);
+      ctx.fillStyle = COL.mark; ctx.fillText('SIDEWAYS', x0 + 6, y0 + 9); ctx.globalAlpha = 1;
+    }
+
     // where the structure shifted, and the zigzag of swings
     ctx.strokeStyle = COL.line; ctx.lineWidth = 1; ctx.globalAlpha = 0.45; ctx.setLineDash([5, 4]);
     for (const b of data.breaks || []) {
@@ -198,7 +206,7 @@
         if (!on || want !== symbol + '|' + tf) return;                  // the pair changed while the answer was on its way
         if (!res) why = 'the extension did not answer - reload this tab';
         else if (!res.ok) why = res.why || res.err || 'no answer from the server';
-        else { marks = { zones: res.zones, signals: res.signals, swings: res.swings, breaks: res.breaks, levels: res.levels }; marked = stamp; why = ''; }
+        else { marks = { zones: res.zones, signals: res.signals, swings: res.swings, breaks: res.breaks, levels: res.levels, range: res.range }; marked = stamp; why = ''; }
         if (why) retryAt = Date.now() + 3000;
         paint();
       } finally { busy = false; }

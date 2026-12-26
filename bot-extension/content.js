@@ -500,7 +500,7 @@
       }
       S.judgedStamp = stamp;
       if (!j.supported) { S.judge = { ok: false, why: 'this strategy or timeframe cannot be checked on the chart: only the server\'s own signals are used' }; return; }
-      S.judge = { ok: true, key: `${symbol}|${tf}|${key}`, at: Date.now(), t: last.t + tf, tf, symbol, dir: j.dir, near: !!j.near, trend: j.trend, watch: Array.isArray(j.watch) ? j.watch : null };
+      S.judge = { ok: true, key: `${symbol}|${tf}|${key}`, at: Date.now(), t: last.t + tf, tf, symbol, dir: j.dir, near: !!j.near, trend: j.trend, range: j.range || null, watch: Array.isArray(j.watch) ? j.watch : null };
       if (j.signal) await handleSignal(j.signal);
     } finally { S.judging = false; render(); }
   }
@@ -642,14 +642,17 @@
     if (end - now < Math.max(5, tf / 2)) end += tf;
     return { ...ev, early: false, watch: null, baseId: from, id: `${from}-m${lad.step}-${Math.floor(now) % 100000}`, t: now, target_t: now, expire_t: end, mtg: lad.step };
   }
-  /** Has the trend turned against the trade about to be repeated? The new word for it ('up' / 'down'), or false. Asked of the server on this chart's newest candles; when it does
-   *  not answer, the last answer for this chart counts. A strategy without a trend never says so. */
+  /** Has the trend turned against the trade about to be repeated? The new word for it ('up' / 'down'), 'sideways' when the market is in a range now (only its edges are traded,
+   *  and only on a signal), or false. Asked of the server on this chart's newest candles; when it does not answer, the last answer for this chart counts. A strategy without a
+   *  trend never says so. */
   async function trendTurned(ev) {
     const book = window.TZB_BOOK, key = acct().strategies[0];
     if (!book || !/^\d+$/.test(key || '') || !ev.symbol || ev.symbol !== pageSymbol()) return false;
     const tf = ev.tf || 60, now = book.now(ev.symbol), rows = book.candles(ev.symbol, tf, 700).filter((c) => c.t + tf <= now);
     const res = rows.length ? await send({ t: 'chart', symbol: ev.symbol, tf, strategy: +key, candles: rows.slice(-650).map((c) => [c.t, c.o, c.h, c.l, c.c]) }) : null;
-    const seen = res && res.ok && res.judged ? res.judged.trend : S.judge && S.judge.ok && S.judge.symbol === ev.symbol && S.judge.tf === tf ? S.judge.trend : null;
+    const last = res && res.ok && res.judged ? res.judged : S.judge && S.judge.ok && S.judge.symbol === ev.symbol && S.judge.tf === tf ? S.judge : null;
+    if (last && last.range) return 'sideways';
+    const seen = last ? last.trend : null;
     return (ev.direction === 'CALL' && seen < 0) ? 'down' : (ev.direction === 'PUT' && seen > 0) ? 'up' : false;
   }
   /** A trade of the run has its result: place the recovery trade at once ("next candle"), else put the stake the bot would use next into Quotex's Investment box.
@@ -661,7 +664,7 @@
     const last = S.ladderEv && String(S.ladderEv.sig) === String(e.sig) ? S.ladderEv.ev : null;
     const again = last && (!C.noLimit(acct()) || (last.mtg ? e.status === 'draw' : e.status === 'loss'));      // (a draw of the one trade at once lost nothing: it is taken again)
     const turned = lad.step && acct().mtgWhen === 'next' && again ? await trendTurned(last) : false;
-    if (turned) setStatus('idle', `${C.recoveryName(acct())} step ${lad.step}: the trend is now ${turned}, so no ${last.direction} again. Waiting for a new signal.`);
+    if (turned) setStatus('idle', `${C.recoveryName(acct())} step ${lad.step}: ${turned === 'sideways' ? 'the market is sideways now' : `the trend is now ${turned}`}, so no ${last.direction} again. Waiting for a new signal.`);
     else if (lad.step && acct().mtgWhen === 'next' && again && nowS() - (e.expireAt || 0) < 30) {
       await handleSignal(reentry(S.ladderEv.ev, lad));
       if (S.ledger.some((t) => t.status === 'open')) return;                        // placed. If a limit or the page stopped it, the box still has to show what comes next
@@ -1191,8 +1194,9 @@
         picture({ dir: j.dir, signal: closed, trade: live }), 100);
     }
     const s = C.setupState(j.watch, live), up = s.dir === 'CALL', w = s.item;
-    const trend = j.trend > 0 ? 'Trend up: it only buys, until price breaks the structure downward.' : j.trend < 0 ? 'Trend down: it only sells, until price breaks the structure upward.' : '';
-    if (s.stage === 'none') return card('', 'none', 'Nothing can signal', `${trend} Watching the next candle.`.trim(), rem);
+    const trend = j.range ? `Sideways between ${price(j.range.bottom)} and ${price(j.range.top)}: it buys only near the bottom, sells only near the top, nothing in the middle.`
+      : j.trend > 0 ? 'Trend up: it only buys, until price breaks the structure downward.' : j.trend < 0 ? 'Trend down: it only sells, until price breaks the structure upward.' : '';
+    if (s.stage === 'none') return card('', 'none', j.range ? 'Sideways: price is between the edges' : 'Nothing can signal', `${trend} Watching the next candle.`.trim(), rem);
     if (s.stage === 'zone') return card(up ? 'up' : 'dn', 'zone', `At a ${up ? 'demand' : 'supply'} zone`, `Waiting for a ${up ? 'red' : 'green'} candle to touch ${price(w.lo)} – ${price(w.hi)}.`, rem);
     if (w.kind && w.kind !== 'zone') return otherCard(j, s, live, rem, stop, trend);
     const level = price(w.level), word = up ? 'above' : 'below';
@@ -1212,6 +1216,15 @@
     const w = s.item, up = s.dir === 'CALL', brk = w.kind === 'break', retest = w.kind === 'retest', take = w.kind === 'take', kept = w.kind === 'held', follow = w.kind === 'follow', cover = w.kind === 'cover', what = w.what === 'swing' ? 'swing' : w.what === 'two' ? 'two candles' : 'candle';
     const title = s.stage === 'both' ? 'Both sides at once: no signal' : `${up ? '▲ CALL' : '▼ PUT'} ${s.stage === 'ready' ? 'ready' : s.stage === 'building' ? 'building' : 'waiting'}`;
     const colour = up ? 'green' : 'red', swing = up ? 'swing high' : 'swing low';
+    if (w.kind === 'edge') {
+      const end = up ? 'bottom' : 'top', line = s.stage === 'both' ? 'Strength both ways is indecision.'
+        : s.stage === 'ready' ? (stop ? 'Ready, but the bot is paused and will not trade it.' : `Price is turning at the ${end} of the range. If it closes like this, the bot ${up ? 'buys' : 'sells'} at the next open.`)
+        : !s.reached ? `Needs to come ${up ? 'down' : 'up'} to ${price(w.reach)} first, then a ${colour} candle.` : !s.inside && (up ? live.c > w.room : live.c < w.room) ? `Already too far from the ${end}: the middle is not traded.`
+          : `At the ${end} of the range: needs a firm ${colour} candle.`;
+      return card(up ? 'up' : 'dn', s.stage, title, line, rem,
+        picture({ dir: s.dir, beat: { o: w.ref[1], h: w.ref[2], l: w.ref[3], c: w.ref[4] }, beatName: 'last', signal: live, zone: null, level: w.reach }) + `<div class="mt-ch">${s.checks.map((c) => `<span class="${c.ok ? 'ok' : ''}">${c.ok ? '✓' : '○'} ${esc(c.label)}</span>`).join('')}</div>`
+        + `<div class="mt-f">How much of your rule this candle meets now. Not a chance of winning. ${esc(trend)}</div>`, s.score);
+    }
     const need = s.stage === 'both' ? 'Strength both ways is indecision.'
       : s.stage === 'ready' ? (stop ? 'Ready, but the bot is paused and will not trade it.' : `${kept ? 'The old ' + swing + ' held' : take ? (up ? 'Buyers' : 'Sellers') + ' took the whole bounce back' : brk ? 'The weak bounce is failing' : follow ? (up ? 'Buyers' : 'Sellers') + ' answered the filled pullback' : cover ? `The last ${up ? 'green' : 'red'} candle is covered` : retest ? 'The old ' + swing + ' held' : `The last ${what} ${w.what === 'two' ? 'are' : 'is'} filled`}. If it closes like this, the bot ${up ? 'buys' : 'sells'} at the next open.`)
       : retest ? (s.touched ? `At the old ${swing} ${price(w.level)}: needs a firm ${colour} candle that takes back ${Math.round(w.cover * 100)}% of the last ${up ? 'red' : 'green'} one.`

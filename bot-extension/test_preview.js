@@ -36,6 +36,14 @@ r = recorder();
 P.draw(r.ctx, { ...data, levels: [{ t: candles[30].t, price: 10.05, dir: -1 }, { t: candles[30].t, price: 99, dir: -1 }] }, 1200, 600);
 assert.strictEqual(r.texts().filter((x) => x === 'LEVEL').length, 1, 'one line on the chart, the far one left out');
 
+// ---- the sideways box price is in
+r = recorder();
+P.draw(r.ctx, { ...data, range: { top: 10.08, bottom: 10.01, t0: candles[30].t } }, 1200, 600);
+assert(r.texts().includes('SIDEWAYS'), r.texts().join());
+r = recorder();
+P.draw(r.ctx, { ...data, range: null }, 1200, 600);
+assert(!r.texts().includes('SIDEWAYS'));
+
 // ---- a narrow chart shows the newest candles only
 r = recorder();
 const small = P.draw(r.ctx, data, 300, 300);
