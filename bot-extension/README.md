@@ -51,7 +51,7 @@ With **Structure Shift Zones**, the Bot tab shows a **Setup meter** while a cand
 The bot presses as soon as the signal candle has closed; the Log says how many seconds after the open it pressed. **Marginal entry** (Settings, off by default) waits up to the seconds you pick for a price a tenth of the signal candle better than the open (lower for CALL, higher for PUT) and takes the trade as it is when that does not come. A later entry ends a few seconds after the signal's candle.
 
 ## Switching pairs when there is no setup
-Settings → **Switch pair if no setup** (off by default). After the number of candles you pick with no signal on the pair on screen, the bot selects the next **currency pair tab you have open** on Quotex: pairs under your lowest payout, blocked or switched-off ones are passed over. Where a setup has really started (a candle at a zone waiting to be beaten, a pullback just filled, price at an old level, a range edge or an open pin bar wick) it stays up to two extra candles, never more than the number you picked: with 1 candle, one extra. It never switches while a trade is open. Only one pair is watched at a time, so a setup on another tab can be missed.
+Settings → **Switch pair if no setup** (off by default). After the number of candles you pick with no signal on the pair on screen, the bot selects the next **pair tab you have open** on Quotex (currency pairs, and Gold, USCrude, Bitcoin and the rest when marked OTC): pairs under your lowest payout, blocked or switched-off ones are passed over. Where a setup has really started (a candle at a zone waiting to be beaten, a pullback just filled, price at an old level, a range edge or an open pin bar wick) it stays up to two extra candles, never more than the number you picked: with 1 candle, one extra. It never switches while a trade is open. Only one pair is watched at a time, so a setup on another tab can be missed.
 
 A trade on a fast chart can end a second after the next candle has opened. A signal arriving then **waits for that result** (within the latest-entry window) instead of being dropped; if the result calls for a recovery trade at once, that one goes first.
 
@@ -60,7 +60,8 @@ The bot trades only pairs you have **open in a tab**. A signal for any other pai
 
 Settings → **Close untradeable tabs** (on by default). While the bot runs it closes a pair tab when:
 - its payout stays under your **Lowest payout** for 5 seconds;
-- the chart on screen says its market is closed or the asset is not available;
+- Quotex's own list of pairs says it is closed (checked for every tab, not only the one on screen);
+- the chart on screen says its market is closed or the chart or asset is not available;
 - no price has arrived for the chart on screen for 90 seconds (the market has stopped).
 
 It never closes the last tab, and nothing while a trade is open or being placed. If a tab will not close, the status line says so and the bot carries on.

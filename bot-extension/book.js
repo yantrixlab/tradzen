@@ -136,11 +136,25 @@
       return now + Math.max(...w.filter((x) => now - x[0] < 20).map((x) => x[1]));
     }
 
+    // Quotex's own list of what it offers: the page shows "Gold (OTC)", the prices come under XAUUSD_otc
+    const codes = new Map(), shut = new Set(), plain = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    let someOpen = false;                                                // (a list with everything shut is one that was not understood)
+    const names = (list) => {
+      for (const r of Array.isArray(list) ? list : []) {
+        if (!Array.isArray(r) || typeof r[0] !== 'string' || !plain(r[1])) continue;
+        codes.set(plain(r[1]), r[0]);
+        if (r[4] === false) shut.add(plain(r[1])); else { shut.delete(plain(r[1])); if (r[4] === true) someOpen = true; }          // [symbol, name, category, payout, open]
+      }
+    };
+    const symbolOf = (name) => codes.get(plain(name)) || null;
+    /** Does Quotex's list say this pair cannot be traded now? Never while its price has just been arriving. */
+    const listedClosed = (name) => someOpen && shut.has(plain(name)) && Date.now() / 1000 - heard(symbolOf(name)) > 15;
+
     /** When (our clock, seconds) the newest live price of this asset, or of any asset, arrived. 0 = none yet. */
     const heard = (asset) => { const w = ahead.get(asset); return w ? w[w.length - 1][0] : 0; };
     const heardAny = () => Math.max(0, ...[...ahead.values()].map((w) => w[w.length - 1][0]));
 
-    return { tick, history, candles, heal, clockNow, heard, heardAny, now: (asset) => clock.get(asset) || 0 };
+    return { tick, history, candles, heal, clockNow, heard, heardAny, names, symbolOf, listedClosed, now: (asset) => clock.get(asset) || 0 };
   }
 
   const root = typeof window !== 'undefined' ? window : globalThis;

@@ -36,6 +36,7 @@
         if (book) { book.history(i.asset, i.period, i.rows, i.ticks); periods.set(i.asset, i.period); }        // stays here: the server gets finished candles only
       } else {
         if (i.k === 'sel' && typeof i.asset === 'string') screen = { asset: i.asset, tf: i.period };
+        if (i.k === 'i' && book) book.names(i.list);                          // the codes behind the names the page shows
         out.push(i);
       }
     }

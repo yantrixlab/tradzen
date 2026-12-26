@@ -88,4 +88,20 @@ assert.strictEqual(b.candles('C', 15, 5000).length, 1500);
   assert.strictEqual(win.TZB_BOOK.candles('Z_otc', 15).length, 1, 'an unwanted pair is still built in full');
 }
 
+// ---- the names the page shows, as Quotex's codes
+{ const n = create();
+  n.names([[ 'XAUUSD_otc', 'Gold (OTC)', 'commodity', 86, true], ['BTCUSD_otc', 'Bitcoin (OTC)'], null, ['X']]);
+  assert.deepStrictEqual([n.symbolOf('Gold (OTC)'), n.symbolOf('bitcoin otc'), n.symbolOf('Gold'), n.symbolOf('')], ['XAUUSD_otc', 'BTCUSD_otc', null, null]); }
+
+// ---- a pair Quotex lists as closed
+{ const n = create(), row = (c, name, open) => [c, name, 'currency', 90, open];
+  n.names([row('A_otc', 'AAA/BBB (OTC)', false)]);
+  assert.strictEqual(n.listedClosed('AAA/BBB (OTC)'), false, 'a list in which nothing is open was not understood');
+  n.names([row('A_otc', 'AAA/BBB (OTC)', false), row('B_otc', 'Gold (OTC)', true)]);
+  assert.deepStrictEqual([n.listedClosed('AAA/BBB (OTC)'), n.listedClosed('Gold (OTC)'), n.listedClosed('CCC/DDD')], [true, false, false]);
+  n.tick('A_otc', Date.now() / 1000, 1.2);
+  assert.strictEqual(n.listedClosed('AAA/BBB (OTC)'), false, 'its price has just arrived');
+  n.names([row('A_otc', 'AAA/BBB (OTC)', true)]);
+  assert.strictEqual(n.listedClosed('AAA/BBB (OTC)'), false, 'open again'); }
+
 console.log('book.js: all tests passed');

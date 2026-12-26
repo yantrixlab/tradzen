@@ -30,14 +30,14 @@
     const custom = (key) => { if (!sel[key]) return null; try { return all(sel[key]).find(visible) || null; } catch (_) { return null; } };
     /** elements whose OWN text passes `test`: a walk over text nodes, which costs no layout (measuring every element of a busy page every second would stutter the chart).
      *  `max` is how many are collected BEFORE the caller looks at where they are, so a search for pair names needs room for MANY: every open tab is one, and the tabs come first. */
-    function leaves(test, max = 60) {
+    function leaves(test, max = 60, longest = 60) {
       const out = [], body = doc.body;
       if (!body) return out;
       const w = doc.createTreeWalker(body, 4 /* SHOW_TEXT */);
       let n, seen = 0;
       while ((n = w.nextNode()) && seen++ < 30000) {
         const t = (n.nodeValue || '').replace(/[\s\u00a0]+/g, ' ').trim();
-        if (!t || t.length > 60 || !test(t)) continue;
+        if (!t || t.length > longest || !test(t)) continue;
         const el = n.parentElement;
         if (el && !out.includes(el)) { out.push(el); if (out.length >= max) break; }
       }
@@ -75,13 +75,27 @@
     }
 
     // ---------------------------------------------------------------- pair and payout
-    const PAIR_FULL = /^([A-Za-z]{3}\s?\/\s?[A-Za-z]{3}|[A-Za-z][A-Za-z .]{2,20})\s*\(OTC\)(?:\s*\+?(\d{2,3})\s?%)?$|^([A-Za-z]{3}\s?\/\s?[A-Za-z]{3})(?:\s*\+?(\d{2,3})\s?%)?$/;
+    const NAMED = /[A-Za-z]{3}\s?\/\s?[A-Za-z]{3}|\(OTC\)/i;          // a currency pair, or anything else Quotex marks "(OTC)" (Gold, USCrude, Bitcoin ...)
+    /** Is this name one of the row of pair tabs? There, a strip no taller than a tab names another pair too; the trade panel's header names only its own. Position cannot tell:
+     *  with many tabs open the row runs on to the right, out of sight UNDER the trade panel. */
+    function inTabRow(el) {
+      for (let e = el.parentElement; e && e !== doc.body && rect(e).height <= 120; e = e.parentElement) {
+        const w = doc.createTreeWalker(e, 4 /* SHOW_TEXT */), seen = new Set();
+        let n;
+        while (seen.size < 2 && (n = w.nextNode())) if (NAMED.test(n.nodeValue || '')) seen.add(norm(n.nodeValue.replace(/\d+\s?%/, '')));
+        if (seen.size > 1) return true;
+      }
+      return false;
+    }
+    /** In the trade panel's column AND not a tab that has run on underneath it. */
+    const panelName = (el) => inPanel(el) && !inTabRow(el);
+    const PAIR_FULL = /^([A-Za-z]{3}\s?\/\s?[A-Za-z]{3}|[A-Za-z][A-Za-z0-9 .&'\-]{1,24})\s*\(OTC\)(?:\s*\+?(\d{2,3})\s?%)?$|^([A-Za-z]{3}\s?\/\s?[A-Za-z]{3})(?:\s*\+?(\d{2,3})\s?%)?$/;
     function pair() {
       const c = custom('pair');
       if (c) return { name: txt(c), payoutHeader: null, via: 'selector' };
       let left = null;                                                  // (the panel's edge is worked out once, not for every name)
       for (const el of leaves((t) => /[A-Za-z]{3}\s?\/\s?[A-Za-z]{3}|\(OTC\)/i.test(t), PAIRS_MAX)) {
-        if (!visible(el) || rect(el).top > 260 || rect(el).left < (left === null ? (left = panelLeft()) : left)) continue;
+        if (!visible(el) || rect(el).top > 260 || rect(el).left < (left === null ? (left = panelLeft()) : left) || inTabRow(el)) continue;
         const t = around(el, PAIR_FULL, 40), m = t && PAIR_FULL.exec(t);
         if (!m) continue;
         const name = (m[1] ? m[1] + ' (OTC)' : m[3]).replace(/\s+/g, ' ');
@@ -89,6 +103,15 @@
         return { name, payoutHeader: near ? +near : null };
       }
       return null;
+    }
+
+    const NAMES = /[A-Za-z]{3}\s?\/\s?[A-Za-z]{3}(\s*\(OTC\))?|\(OTC\)/gi;           // one match per name, so two tabs' text can be told from one
+    /** The pair a label stands for, as "EUR/USD (OTC)" / "Gold (OTC)", or null. */
+    function nameAt(el) {
+      const t = around(el, PAIR_FULL, 40) || txt(el), m = /([A-Za-z]{3}\s?\/\s?[A-Za-z]{3})(\s*\(OTC\))?/.exec(t);
+      if (m) return m[1].replace(/\s/g, '') + (m[2] ? ' (OTC)' : '');
+      const f = PAIR_FULL.exec(t);
+      return f && f[1] ? f[1].trim() + ' (OTC)' : null;
     }
 
     // ---------------------------------------------------------------- inputs
@@ -275,15 +298,13 @@
     }
 
     // ---------------------------------------------------------------- choosing the pair
-    /** The currency pairs open as tabs above the chart, left to right: [{ name, payout }]. */
+    /** The pairs open as tabs above the chart, left to right: [{ name, payout }]. */
     function tabs() {
       const out = [];
-      for (const el of leaves((t) => /[A-Za-z]{3}\s?\/\s?[A-Za-z]{3}/.test(t), PAIRS_MAX)) {
-        if (!visible(el) || inPanel(el) || rect(el).top >= 220) continue;
-        const m = /([A-Za-z]{3}\s?\/\s?[A-Za-z]{3})(\s*\(OTC\))?/.exec(around(el, PAIR_FULL, 40) || txt(el));
-        if (!m) continue;
-        const name = m[1].replace(/\s/g, '') + (m[2] ? ' (OTC)' : '');
-        if (out.some((x) => x.name === name)) continue;
+      for (const el of leaves((t) => NAMED.test(t), PAIRS_MAX)) {
+        if (!visible(el) || rect(el).top >= 220 || panelName(el)) continue;
+        const name = nameAt(el);
+        if (!name || out.some((x) => x.name === name)) continue;
         const pay = /\b(\d{2,3})\s?%/.exec(around(el, /\d\s?%/, 40) || '');
         out.push({ name, payout: pay ? +pay[1] : null });
       }
@@ -295,7 +316,8 @@
       const isNow = () => { const p = pair(); return p && sameName(p.name, name); };
       if (isNow()) return { ok: true, how: 'already' };
       const want = norm(name);
-      const tab = leaves((t) => norm(t).includes(want.replace(/otc$/, '')), 10).filter((el) => visible(el) && rect(el).top < 220 && !inPanel(el)).sort((a, b) => txt(a).length - txt(b).length)[0];
+      const other = (el) => (sameName(nameAt(el), name) ? 0 : 1);          // "Bitcoin" is also in "Bitcoin Cash": its own tab first
+      const tab = leaves((t) => norm(t).includes(want.replace(/otc$/, '')), 10).filter((el) => visible(el) && rect(el).top < 220 && !panelName(el)).sort((a, b) => other(a) - other(b) || txt(a).length - txt(b).length)[0];
       if (tab) {
         press(tab.closest('button,[role="button"],a,[class*="tab" i]') || tab);
         if (await waitFor(isNow, 7000, 80)) return { ok: true, how: 'tab' };          // Quotex loads the new pair's history first: it can take several seconds
@@ -318,13 +340,13 @@
     // ---------------------------------------------------------------- closing a pair tab
     /** The tab of `name` above the chart: the largest box around its label that is still about this one pair. */
     function tabOf(name) {
-      for (const el of leaves((t) => /[A-Za-z]{3}\s?\/\s?[A-Za-z]{3}/.test(t), PAIRS_MAX)) {
-        if (!visible(el) || inPanel(el) || rect(el).top >= 220) continue;
-        const m = /([A-Za-z]{3}\s?\/\s?[A-Za-z]{3})(\s*\(OTC\))?/.exec(around(el, PAIR_FULL, 40) || txt(el));
-        if (!m || !sameName(m[1] + (m[2] ? ' (OTC)' : ''), name)) continue;
+      for (const el of leaves((t) => NAMED.test(t), PAIRS_MAX)) {
+        if (!visible(el) || rect(el).top >= 220 || panelName(el)) continue;
+        const found = nameAt(el);
+        if (!found || !sameName(found, name)) continue;
         let box = el;
         for (let e = el.parentElement; e && e !== doc.body; e = e.parentElement) {
-          if ((txt(e).match(/[A-Za-z]{3}\s?\/\s?[A-Za-z]{3}/g) || []).length > 1 || rect(e).width > 340 || rect(e).height > 110) break;
+          if ((txt(e).match(NAMES) || []).length > 1 || rect(e).width > 340 || rect(e).height > 110) break;
           box = e;
         }
         return box;
@@ -364,8 +386,10 @@
       return closed ? { ok: true } : { ok: false, why: 'pressing its close button did not close it' };
     }
     /** Does the page say that what is on the chart cannot be traded ("Market is closed", "Asset is not available")? */
-    const CLOSED_RE = /\b(market|asset|trading)\b[^.!?]{0,30}\b(closed|unavailable|not available|suspended)\b/i;
-    const marketClosed = () => leaves((t) => CLOSED_RE.test(t), 4).some(visible);
+    const CLOSED_RE = /\b(chart|market|asset|pair|instrument|trading)\b[^.!?]{0,40}\b(closed|unavailable|not available|suspended)\b/i;
+    const LATER_RE = /\b(not available|unavailable|closed)\b[^.!?]{0,20}\b(at the moment|right now|for now)\b|\b(currently|temporarily)\s+(not available|unavailable|closed)\b/i;      // says no subject: only over the chart
+    const overChart = (el) => { const r = rect(el); return r.top >= 140 && r.left >= 60 && !inPanel(el); };
+    const marketClosed = () => leaves((t) => CLOSED_RE.test(t) || LATER_RE.test(t), 6, 160).some((el) => visible(el) && (CLOSED_RE.test(txt(el)) || overChart(el)));
 
     /** The timeframe of the chart as the page shows it: the one short label like "15s" or "5m" in the toolbar left of the chart. Read from the page itself, so it needs neither the Sniffer nor
      *  the server. While the period menu is open the whole list shows (several labels), and then nothing is claimed. Seconds, or null. */

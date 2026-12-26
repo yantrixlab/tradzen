@@ -121,6 +121,26 @@ const { build } = require('./test_fixture.js');
   // the close button only on the selected tab: the chart goes back to what it showed
   { const c = build({ closes: 'active', openTabs: ['USD/DZD (OTC)', 'NZD/CHF (OTC)', 'GBP/JPY (OTC)'] }); c.d.getElementById('wide').remove();
     assert.deepStrictEqual(await c.page.closeTab('GBP/JPY (OTC)'), { ok: true }); assert.strictEqual(c.page.pair().name, 'NZD/CHF (OTC)'); }
+  { const says = (text, box = '400,300,200,30') => { const c = build(), m = c.d.createElement('div'); m.setAttribute('data-r', box); m.textContent = text; c.d.body.appendChild(m); return c.page.marketClosed(); };
+    assert(says('The chart is not available at the moment'));
+    assert(says('This asset is currently unavailable for trading, please choose another one from the list'), 'a long sentence counts too');
+    assert(says('Not available at the moment'));
+    assert(!says('Not available at the moment', '400,20,200,30'), 'words with no subject outside the chart are about something else');
+    assert(!says('Deposits are open')); }
+  // ---- so many tabs that the row runs on under the trade panel: the chart's pair is still the panel's, and those tabs are still tabs
+  { const c = build({ pairName: 'GBP/CAD (OTC)', openTabs: ['GBP/CAD (OTC)', 'Ethereum (OTC)', 'Avalanche (OTC)'], closes: 'class' }); c.d.getElementById('wide').remove();
+    const hid = c.d.querySelectorAll('#tabs .tab')[2]; hid.setAttribute('data-r', '1150,95,110,30'); hid.firstElementChild.setAttribute('data-r', '1150,95,100,30');
+    assert.strictEqual(c.page.pair().name, 'GBP/CAD (OTC)');
+    assert.deepStrictEqual(c.page.tabs().map((t) => t.name), ['GBP/CAD (OTC)', 'Ethereum (OTC)', 'Avalanche (OTC)']);
+    const to = await c.page.selectPair('Avalanche (OTC)', { add: false }); assert.deepStrictEqual([to.ok, to.how], [true, 'tab']); assert.strictEqual(c.page.pair().name, 'Avalanche (OTC)');
+    assert.deepStrictEqual(await c.page.closeTab('Avalanche (OTC)'), { ok: true }); }
+  // ---- tabs that are not currency pairs: listed, switched to and closed like any other
+  { const mixed = ['Bitcoin Cash (OTC)', 'Bitcoin (OTC)', 'Gold (OTC)', 'USCrude (OTC)', 'NZD/CHF (OTC)'];
+    const c = build({ openTabs: mixed, closes: 'class', pays: { 'Gold (OTC)': 86, 'USCrude (OTC)': 74 } }); c.d.getElementById('wide').remove();
+    assert.deepStrictEqual(c.page.tabs().map((t) => [t.name, t.payout]), [['Bitcoin Cash (OTC)', null], ['Bitcoin (OTC)', null], ['Gold (OTC)', 86], ['USCrude (OTC)', 74], ['NZD/CHF (OTC)', null]]);
+    const to = await c.page.selectPair('Bitcoin (OTC)', { add: false }); assert.deepStrictEqual([to.ok, to.how], [true, 'tab']); assert.strictEqual(c.page.pair().name, 'Bitcoin (OTC)', 'its own tab, not Bitcoin Cash');
+    assert.deepStrictEqual(await c.page.closeTab('USCrude (OTC)'), { ok: true });
+    assert.deepStrictEqual(c.page.tabs().map((t) => t.name), ['Bitcoin Cash (OTC)', 'Bitcoin (OTC)', 'Gold (OTC)', 'NZD/CHF (OTC)']); }
   // ---- "market is closed", as the page says it
   { const c = build(); assert.strictEqual(c.page.marketClosed(), false); const m = c.d.createElement('div'); m.setAttribute('data-r', '400,300,200,30'); m.textContent = 'This market is closed'; c.d.body.appendChild(m); assert.strictEqual(c.page.marketClosed(), true); }
 

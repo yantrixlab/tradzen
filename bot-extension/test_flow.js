@@ -373,6 +373,7 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     assert.strictEqual(p.page.stakeNow(), 100, 'the box goes back to the first stake');
     assert.strictEqual(p.bot.S.rx.n, 1, 'recovery trades are not counted as signals');
   }
+  const until = async (done) => { for (let i = 0; i < 400 && !done(); i++) await sleep(10); };      // (the assert after it says what was wrong)
   const justClosed = () => Math.floor((NOW() + 0.5) / 60) * 60 - 60;          // the newest candle that has closed
   {                                                              // the result arrives before the next candle's first price: the repeat waits, and the losing candle counts
     const p = await rig({ recovery: 'mtg', mtgSteps: 2 });
@@ -425,7 +426,7 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     p.w.TZB_BOOK.now = () => NOW();
     p.state.judge = () => ({ ok: true, judged: { supported: true, dir: 'SKIP', trend: 1, pullback: 1, watch: [] } });
     p.bot.handleSignal(signal({ id: 909 })); await p.confirm(1);
-    await p.close(false); await sleep(120);
+    await p.close(false); await until(() => /price is in a pullback/.test(p.bot.S.status.text));
     assert.strictEqual(p.log.buy, 1, 'no blind repeat in a pullback');
     assert(/price is in a pullback, so no CALL again/.test(p.bot.S.status.text), p.bot.S.status.text);
   }
@@ -435,7 +436,7 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     p.w.TZB_BOOK.now = () => NOW();
     p.state.judge = () => ({ ok: true, judged: { supported: true, dir: 'SKIP', trend: -1, momentum: 1, watch: [] } });
     p.bot.handleSignal(signal({ id: 912, direction: 'PUT' })); await p.confirm(1);
-    await p.close(false); await sleep(120);
+    await p.close(false); await until(() => /momentum is against it/.test(p.bot.S.status.text));
     assert.deepStrictEqual([p.log.buy, p.log.sell], [0, 1], 'no PUT again: ' + p.bot.S.status.text);
     assert(/momentum is against it, so no PUT again/.test(p.bot.S.status.text), p.bot.S.status.text);
   }
@@ -445,7 +446,7 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     p.w.TZB_BOOK.now = () => NOW();
     p.state.judge = () => ({ ok: true, judged: { supported: true, dir: 'SKIP', trend: 1, range: { top: 11, bottom: 10 }, watch: [] } });
     p.bot.handleSignal(signal({ id: 906 })); await p.confirm(1);
-    await p.close(false); await sleep(120);
+    await p.close(false); await until(() => /the market is sideways now/.test(p.bot.S.status.text));
     assert.strictEqual(p.log.buy, 1, 'no repeat in a sideways market');
     assert(/the market is sideways now, so no CALL again/.test(p.bot.S.status.text), p.bot.S.status.text);
   }
@@ -570,9 +571,11 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     await candleClosed(); assert.strictEqual(now(), 'NZD/CHF (OTC)', 'never while a trade is open');
     p.bot.S.ledger.pop();
     await candleClosed(); await sleep(30);
+    for (let i = 0; i < 300 && now() !== 'GBP/JPY (OTC)'; i++) await sleep(10);
     assert.strictEqual(now(), 'GBP/JPY (OTC)', 'the next tab: ' + p.bot.S.status.text);
     assert(/No setup on NZD\/CHF/.test(p.bot.S.status.text));
     await candleClosed(); await candleClosed(); await sleep(30);
+    for (let i = 0; i < 300 && now() !== 'USD/DZD (OTC)'; i++) await sleep(10);
     assert.strictEqual(now(), 'USD/DZD (OTC)', 'and round again');
     p.bot.S.cfg.demo.autoSwitch = false; await candleClosed(); await candleClosed(); await candleClosed();
     assert.strictEqual(now(), 'USD/DZD (OTC)', 'off: it stays');
@@ -628,6 +631,35 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     const stuck = await rig13({ pays: { 'USD/DZD (OTC)': 65 }, closes: null });
     await after(stuck, 'low:USD/DZD (OTC)'); assert.strictEqual(names(stuck), three.join(', ')); assert(/could not close its tab/.test(stuck.bot.S.status.text), stuck.bot.S.status.text);
     assert.strictEqual(stuck.bot.S.killed, null);
+  }
+
+  // ---- 13b. Gold, Silver and the rest: their tabs are closed for a low payout too, and their prices are found under Quotex's own code
+  {
+    const p = await start({ cfg: { account: 'demo', demo: { mode: 'auto', proof: 'off', maxLate: 8, minPayout: 80 } }, pageOpts: { chartLabels: ['1m'], pairName: 'Gold (OTC)', closes: 'class', openTabs: ['Gold (OTC)', 'Silver (OTC)', 'USCrude (OTC)'], pays: { 'Gold (OTC)': 86, 'Silver (OTC)': 86, 'USCrude (OTC)': 74 } } });
+    p.d.getElementById('wide').remove(); await p.bot.setEnabled(true);
+    const names = () => p.page.tabs().map((t) => t.name).join(', ');
+    const silent = async () => { await p.bot.tidyTabs(); if (p.bot.S.tidy.screen) p.bot.S.tidy.screen.at = NOW() - 1000; await p.bot.tidyTabs(); };
+    await p.bot.tidyTabs(); p.bot.S.tidy.since['low:USCrude (OTC)'] = NOW() - 1000; await p.bot.tidyTabs();
+    assert.strictEqual(names(), 'Gold (OTC), Silver (OTC)', p.bot.S.status.text);
+    p.w.TZB_BOOK.tick('EURUSD_otc', NOW(), 1.1);
+    await silent(); assert.strictEqual(names(), 'Gold (OTC), Silver (OTC)', 'its code is not known, so hearing nothing under "Gold" says nothing about its market');
+    p.w.TZB_BOOK.names([['XAUUSD_otc', 'Gold (OTC)']]);
+    p.w.TZB_BOOK.tick('XAUUSD_otc', NOW(), 2400);
+    await silent(); assert.strictEqual(names(), 'Gold (OTC), Silver (OTC)', 'its price is arriving');
+    p.bot.S.cfg.enabled = false;
+  }
+
+  // ---- 13c. a tab that is not on screen, listed by Quotex as closed
+  {
+    const p = await start({ cfg: { account: 'demo', demo: { mode: 'auto', proof: 'off', maxLate: 8 } }, pageOpts: { chartLabels: ['1m'], closes: 'class', openTabs: ['USD/DZD (OTC)', 'NZD/CHF (OTC)', 'GBP/JPY (OTC)'] } });
+    p.d.getElementById('wide').remove(); await p.bot.setEnabled(true);
+    p.w.TZB_BOOK.names([['GBPJPY_otc', 'GBP/JPY (OTC)', 'currency', 91, false], ['NZDCHF_otc', 'NZD/CHF (OTC)', 'currency', 85, true]]);
+    await p.bot.tidyTabs(); assert.strictEqual(p.page.tabs().length, 3, 'given a few seconds');
+    p.bot.S.tidy.since['gone:GBP/JPY (OTC)'] = NOW() - 1000; await p.bot.tidyTabs();
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(p.page.tabs())).map((t) => t.name), ['USD/DZD (OTC)', 'NZD/CHF (OTC)'], p.bot.S.status.text);
+    assert(/lists it as closed/.test(p.bot.S.status.text), p.bot.S.status.text);
+    assert.strictEqual(p.page.pair().name, 'NZD/CHF (OTC)', 'the chart on screen stays');
+    p.bot.S.cfg.enabled = false;
   }
 
   // ---- 10. the chosen strategy is judged on this tab's own candles: what it finds there is traded, once, and the server's stream does not trade the same candle again

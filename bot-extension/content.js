@@ -423,7 +423,7 @@
       if (n.account !== 'demo') return bad('the page is no longer on the DEMO account.');
       if (n.stake === null || Math.abs(n.stake - stake) > 0.005) return bad(`the stake box shows ${n.stake}, expected ${stake}.`);
       const btn = page.button(side); if (!btn) return bad(`the ${label} button was not found on the page.`);
-      const base = String(s.pair).replace(/\s*\(OTC\)\s*/i, '').replace(/[^A-Za-z0-9]/g, ''), symbol = base + (/\(OTC\)/i.test(s.pair) ? '_otc' : '');
+      const symbol = symbolFor(s.pair);
       const entry = { id: 'p-test-' + Math.round(nowS()), ts: nowS(), account: 'demo', symbol, name: s.pair, side, stake, payout: n.payout || null, status: 'open', net: null, sig: 'test-' + Math.round(nowS()), strategy: 'Manual button test', bal: s.balance,
                       why: 'You pressed "Test the buttons".', expireAt: until || nowS() + (tm.sec || sec), confirmed: false, test: true };
       S.ledger.push(entry); saveLedger(); S.pending = { entry, at: Date.now() };
@@ -549,7 +549,7 @@
   const switchText = () => {
     const a = acct(), sc = S.scan;
     if (!a.autoSwitch || !sc) return '';
-    if (sc.alone) return '<div class="tone-ask">Pair switching: open more currency pair tabs on Quotex (with a payout of your lowest or more).</div>';
+    if (sc.alone) return '<div class="tone-ask">Pair switching: open more pair tabs on Quotex (with a payout of your lowest or more).</div>';
     return `<div class="mut">Pair switching: ${sc.waiting ? 'a setup has started here, so it stays a little longer' : `${sc.quiet} of ${a.switchAfter} candles without a setup`}.</div>`;
   };
 
@@ -589,7 +589,7 @@
 
   // ------------------------------------------------------------------ a pair tab that cannot be traded is closed
   const LOW_FOR = 5, SHUT_FOR = 8, SILENT_FOR = 90;           // seconds it has to stay that way before its tab is closed
-  /** While the bot runs: a tab whose payout is under your lowest is closed, and so is the chart on screen when Quotex says its market is closed or no price has come for it for a
+  /** While the bot runs: a tab whose payout is under your lowest or that Quotex lists as closed is closed, and so is the chart on screen when Quotex says its market is closed or no price has come for it for a
    *  long while. Never the last tab, never while a trade is open or being placed. */
   async function tidyTabs() {
     const a = acct(), T = S.tidy, book = window.TZB_BOOK;
@@ -607,6 +607,8 @@
     for (const t of tabs) {
       const low = a.minPayout >= 1 && t.payout !== null && t.payout < a.minPayout;
       if (held('low:' + t.name, low, LOW_FOR)) found(t.name, `its payout is ${t.payout}%, under your lowest of ${a.minPayout}%`);
+      // Quotex's own list of pairs says which are open: a tab on screen or not
+      if (held('gone:' + t.name, !!(book && book.listedClosed && book.listedClosed(t.name)), SHUT_FOR)) found(t.name, 'Quotex lists it as closed, so it has no chart at the moment');
     }
     const cur = tabs.find((t) => page.sameName(t.name, s.pair));
     if (cur) {
@@ -617,7 +619,8 @@
       // no price: only when prices have been arriving on this page, the computer is online, and (after closing one for this) some price has come since
       if (!T.screen || T.screen.name !== cur.name) T.screen = { name: cur.name, at: clock };
       const any = book ? book.heardAny() : 0;
-      if (any > T.mutedAt && navigator.onLine !== false && clock - Math.max(T.screen.at, book.heard(pageSymbol())) >= SILENT_FOR) found(cur.name, `no price has come for it for ${SILENT_FOR} seconds (its market has stopped)`, { mute: any });
+      const sure = /^[a-z]{3}\s?\/\s?[a-z]{3}/i.test(cur.name) || !!listed(s.pair);          // without its code, "no price" would only mean the bot is listening for the wrong one
+      if (sure && any > T.mutedAt && navigator.onLine !== false && clock - Math.max(T.screen.at, book.heard(pageSymbol())) >= SILENT_FOR) found(cur.name, `no price has come for it for ${SILENT_FOR} seconds (its market has stopped)`, { mute: any });
     }
     T.since = seen;
     if (!bad) return;
@@ -976,8 +979,11 @@
   /** a time that keeps counting without redrawing the panel: painted every second by paintLive() */
   const agoSpan = (t) => `<span data-ago="${+t || 0}"></span>`;
   /** what the chart is on: read from the page (exact and live), else what the server saw the Sniffer report; null when neither is known */
-  /** The pair on the page as the server names it ("NZD/JPY (OTC)" is NZDJPY_otc). */
-  const pageSymbol = () => { const p = snapshot(false).pair; return p ? String(p).replace(/\s*\(OTC\)\s*/i, '').replace(/[^A-Za-z0-9]/g, '') + (/\(OTC\)/i.test(p) ? '_otc' : '') : null; };
+  /** A name on the page as Quotex's code ("NZD/JPY (OTC)" is NZDJPY_otc, "Gold (OTC)" is XAUUSD_otc): from Quotex's own list, else spelled from the name (right for currency pairs). */
+  const listed = (p) => (window.TZB_BOOK && window.TZB_BOOK.symbolOf ? window.TZB_BOOK.symbolOf(p) : null);
+  const symbolFor = (p) => listed(p) || String(p).replace(/\s*\(OTC\)\s*/i, '').replace(/[^A-Za-z0-9]/g, '') + (/\(OTC\)/i.test(p) ? '_otc' : '');
+  /** The pair on the page as the server names it. */
+  const pageSymbol = () => { const p = snapshot(false).pair; return p ? symbolFor(p) : null; };
   const chartNow = () => { const p = snapshot(false).tf; if (p) return p; const c = S.ctx.chart; return c && c.tf ? c.tf : null; };
   const candleTf = () => { const t = chartNow(); return t >= 5 && t <= 86400 ? t : 60; };           // the candle really on the chart (15 s, 1 min, ...); 1 min until the chart is known
   const mmss = (s) => { s = Math.max(0, Math.ceil(s)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
