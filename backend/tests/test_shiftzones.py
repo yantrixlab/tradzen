@@ -223,8 +223,10 @@ def test_a_break_of_structure_turns_the_trend_long_before_the_top_of_the_fall():
     cs = way + bounce + low + climb
     assert shiftzones.trend(frame(cs)) == -1, "still under that small high"
     broke = cs + [candle(10.7, 11.4)]                                                  # a clear close above it: the structure is broken, well under 13
-    assert shiftzones.trend(frame(broke)) == 1 and shiftzones.trend(frame(mirror(broke))) == -1
+    assert shiftzones.trend(frame(broke), prove=0) == 1 and shiftzones.trend(frame(mirror(broke)), prove=0) == -1
+    assert shiftzones.trend(frame(broke)) == -1, "one higher high does not prove it yet"
     on = broke + [candle(11.4, 11.8), candle(11.8, 11.65), candle(11.65, 12.2), candle(12.2, 12.6)]      # it goes on making higher highs
+    assert shiftzones.trend(frame(on)) == 1 and shiftzones.trend(frame(mirror(on))) == -1
     assert not [x for x in every(on) if x[0] >= len(broke) and x[1] == "PUT"], every(on)
     assert not [x for x in every(mirror(on)) if x[0] >= len(broke) and x[1] == "CALL"]
 
@@ -273,7 +275,7 @@ def test_the_whole_last_swing_filled_by_a_strong_candle_is_a_trade_with_it():
 def test_a_candle_taking_back_a_swing_through_its_last_pullback_is_a_break_not_a_trade_with_the_old_trend():
     start = chart(10, 12, 11, 14, per=8) + [candle(14.0, 13.8)]
     cs = start + [candle(13.8, 14.1), candle(14.1, 14.4), candle(14.4, 14.7), candle(14.7, 14.55), candle(14.55, 14.85), candle(14.85, 13.85)]
-    assert shiftzones.trend(frame(cs[:-1])) == 1 and shiftzones.trend(frame(cs)) == -1
+    assert shiftzones.trend(frame(cs[:-1])) == 1 and shiftzones.trend(frame(cs), prove=0) == -1
     assert (len(cs) - 1, "CALL") not in signals(cs, fill_run=99, swing_run=3, swing_depth=1e9)
 
 
@@ -303,9 +305,9 @@ def test_the_low_of_the_last_one_candle_pullback_before_the_top_is_the_level_to_
     assert shiftzones.trend(frame(up + last + fall)) == 1
     assert shiftzones.trend(frame(up + last + fall + [candle(13.7, 13.4)])) == 1        # only just under it: not a break yet
     broke = up + last + fall + [candle(13.7, 13.2)]                                    # a clear close under it: the structure is broken, far above the last big low
-    assert shiftzones.trend(frame(broke)) == -1 and shiftzones.trend(frame(mirror(broke))) == 1
+    assert shiftzones.trend(frame(broke), prove=0) == -1 and shiftzones.trend(frame(mirror(broke)), prove=0) == 1
     back = broke + [candle(13.2, 14.0), candle(14.0, 13.6), candle(13.6, 14.5)]       # a bounce to 14.03 and the buyers close clearly past it again
-    assert shiftzones.trend(frame(back)) == 1 and shiftzones.trend(frame(mirror(back))) == -1
+    assert shiftzones.trend(frame(back), prove=0) == 1 and shiftzones.trend(frame(mirror(back)), prove=0) == -1
     assert not [x for x in every(back + [candle(14.5, 14.8)]) if x[0] >= len(back) - 1 and x[1] == "PUT"]
     on = broke + [candle(13.2, 13.8), candle(13.8, 13.2), candle(13.2, 12.8)]
     assert not [x for x in every(on) if x[0] >= len(broke) - 1 and x[1] == "CALL"], every(on)
@@ -325,7 +327,7 @@ def test_price_climbing_back_to_the_top_of_a_fall_is_a_put_however_the_fall_went
     swung = lambda rows: [(x["i"], x["dir"]) for x in shiftzones.analyse(frame(rows), **only)["extra"] if x["why"] == "swing"]
     assert (at, -1) in swung(cs) and (at, 1) in swung(mirror(cs)), swung(cs)
     broke = way + top + fall + climb + [candle(10.7, 11.6)]                            # closing clearly through the top turns the trend up: no PUT from that candle
-    assert shiftzones.trend(frame(broke)) == 1 and (at, -1) not in swung(broke) and (at, 1) not in swung(mirror(broke))
+    assert shiftzones.trend(frame(broke), prove=0) == 1 and (at, -1) not in swung(broke) and (at, 1) not in swung(mirror(broke))
     assert not any(i >= len(way + top + fall) for i, _ in swung(cs[:-1])), "not there yet"
     w = [x for x in shiftzones.watch(frame(cs[:-1]), **only) if x.get("what") == "swing"]
     assert [x["dir"] for x in w] == ["PUT"] and w[0]["level"] <= 11.25 and w[0]["cover_max"] > 5, w
@@ -435,7 +437,9 @@ def test_a_market_going_back_and_forth_is_sideways_and_one_leg_there_and_back_is
     out = RANGE + chart(12.6, 15, per=6)                                            # a close above the top ends the box, and the trend is up
     assert shiftzones.sideways(frame(out)) is None and shiftzones.trend(frame(out)) == 1
     down = RANGE + chart(12.6, 11.5, per=4)
-    assert shiftzones.sideways(frame(down)) is None and shiftzones.trend(frame(down)) == -1
+    assert shiftzones.sideways(frame(down)) is None and shiftzones.trend(frame(down), prove=0) == -1
+    assert shiftzones.trend(frame(down)) == 1, "out of the bottom once: not proven"
+    assert shiftzones.trend(frame(down + chart(11.5, 11.9, per=2) + chart(11.9, 11.0, per=3))) == -1     # a pullback and a second lower low
 
 
 def test_in_a_sideways_market_only_the_edges_are_traded():
@@ -696,3 +700,29 @@ def test_nothing_is_sold_from_a_weak_candle_against_a_run_off_demand():
         an = shiftzones.analyse(frame(walk(1500, seed)))
         said = [(x["i"], x["dir"]) for x in an["extra"]] + [(i, 1 if z["kind"] == "demand" else -1) for z in an["zones"] for i in z["confirms"]]
         assert an["surge"] and not [(i, d) for i, d in said if (i, -d) in an["surge"]]
+
+
+# ---- a reversal has to make a second higher high (lower low)
+TURNING = (chart(16, 12, 13, 10, per=8) + [candle(10.0, 10.4), candle(10.4, 10.9)] + [candle(10.9, 10.4), candle(10.4, 10.0), candle(10.0, 9.6), candle(9.6, 9.3)]
+           + [candle(9.3, 9.8), candle(9.8, 10.4), candle(10.4, 10.7)])                       # a down-trend, its last lower high at 10.9
+FIRST = TURNING + [candle(10.7, 11.4), candle(11.4, 11.8)]                                    # broken: one higher high
+BACKUP = FIRST + [candle(11.8, 11.5), candle(11.5, 11.2)]                                     # and the pullback from it
+
+
+def test_a_break_is_only_a_new_trend_after_a_second_higher_high():
+    proven = BACKUP + [candle(11.2, 11.6), candle(11.6, 12.1)]
+    assert shiftzones.trend(frame(BACKUP)) == -1 and shiftzones.trend(frame(BACKUP), prove=0) == 1
+    assert shiftzones.trend(frame(proven)) == 1 and shiftzones.trend(frame(mirror(proven))) == -1
+    for cs in (proven, mirror(proven)):
+        assert not [x for x in every(cs) if x[0] >= len(TURNING)], every(cs)          # nothing while it is on trial, nor from the candle that proves it
+    assert shiftzones.watch(frame(BACKUP)) == [] and shiftzones.watch(frame(mirror(BACKUP))) == []
+
+
+def test_a_break_that_fails_to_make_the_second_high_gives_the_old_side_again():
+    failed = BACKUP + [candle(11.2, 11.55), candle(11.55, 11.25)]                     # a bounce that stops short of 11.83 and turns down
+    again = failed + [candle(11.25, 11.5)]                                            # a green candle takes the red one back: a PUT in a down-trend
+    assert shiftzones.trend(frame(failed)) == -1
+    assert [x for x in every(again) if x[0] >= len(TURNING)] == [(len(again) - 1, "PUT")], every(again)
+    assert [x for x in every(mirror(again)) if x[0] >= len(TURNING)] == [(len(again) - 1, "CALL")]
+    assert shiftzones.trend(frame(failed + [candle(11.25, 12.1)])) == 1                # it can still be proven later
+

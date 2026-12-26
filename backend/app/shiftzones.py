@@ -34,6 +34,12 @@ A close past the last MAJOR swing high / low (`trend_swing` candles each side) t
 CLEARLY PAST: every one of these turns needs the close `turn_break` ATR beyond the level (0.6 of an average candle). A close that only just gets past a small bounce in a
 flat stretch turns nothing.
 
+A REVERSAL HAS TO PROVE ITSELF  a break against a trend that is running does not turn it at once. The new side has made one higher high (lower low); it needs a SECOND:
+a pullback from that first high and then a close past it. Only then has the trend turned. Until then the old trend stands, so the new side is not traded at all, and the old
+side is traded again only once the new one has shown it cannot do it: a bounce after the pullback that fails short of the first high (from then on PUTs while an up move is
+on trial and failing). While the breaking move and its first pullback run, nothing is traded. A close back past where the move started ends the trial. A close out of a
+sideways box against the trend goes on trial the same way. `prove` = 0 switches it off (one break turns the trend).
+
 ONE SIDE ONLY: in an up-trend there are CALLs only, in a down-trend PUTs only, until a close breaks the structure the other way. The candle that does the breaking trades neither
 way: the trade comes after it, when price comes back and the new side answers.
 
@@ -111,7 +117,7 @@ FIELDS = ["call", "put", "dz_lo", "dz_hi", "sz_lo", "sz_hi"]
 RANGE_LOOK = 80                             # candles: the oldest swing a new sideways box is built on
 FRESH = 1.0                                 # ATR: a break that has carried price no further than this can still be taken back by the first bounce after it
 # `against_body` / `against_atr` no longer do anything (there are no trades against the trend): strategies saved with them must still load
-DEFAULTS = {"swing": 3, "max_age": 200, "brk_atr": 0.05, "leave_atr": 0.4, "turn_atr": 0.15, "confirm_within": 4, "min_body": 0.4, "max_wick": 0.45, "cover": 0.7, "reject_body": 0.5, "reject_atr": 0.25, "trend_swing": 5, "against_body": 0.6, "against_atr": 0.8, "weak_wick": 0.45, "break_body": 0.6, "break_atr": 0.5, "break_max_atr": 2.5, "fill_run": 1, "fill_min": 0.9, "fill_max": 1.15, "fill_body": 0.2, "swing_run": 3, "swing_pull": 5, "swing_body": 0.5, "retest_tol": 0.1, "retest_age": 100, "retest_gap": 2, "held_wick": 0.3, "swing_depth": 2.0, "swing_age": 60, "base_atr": 0.5, "depart_atr": 1.2, "min_zone_atr": 0.8, "max_zone_atr": 2.5, "atr_n": 14, "range_on": 1, "range_min": 10, "range_hold": 4, "range_height": 2.5, "range_back": 0.65, "range_chop": 2.5, "range_edge": 0.3, "range_room": 0.4, "turn_break": 0.6, "pin_body": 0.3, "pin_wick": 0.55, "pin_size": 0.5, "pin_within": 10, "pin_fill": 0.1, "pin_move": 3.0, "pin_look": 15, "pull": 1, "mom_atr": 4.0, "mom_look": 15}
+DEFAULTS = {"swing": 3, "max_age": 200, "brk_atr": 0.05, "leave_atr": 0.4, "turn_atr": 0.15, "confirm_within": 4, "min_body": 0.4, "max_wick": 0.45, "cover": 0.7, "reject_body": 0.5, "reject_atr": 0.25, "trend_swing": 5, "against_body": 0.6, "against_atr": 0.8, "weak_wick": 0.45, "break_body": 0.6, "break_atr": 0.5, "break_max_atr": 2.5, "fill_run": 1, "fill_min": 0.9, "fill_max": 1.15, "fill_body": 0.2, "swing_run": 3, "swing_pull": 5, "swing_body": 0.5, "retest_tol": 0.1, "retest_age": 100, "retest_gap": 2, "held_wick": 0.3, "swing_depth": 2.0, "swing_age": 60, "base_atr": 0.5, "depart_atr": 1.2, "min_zone_atr": 0.8, "max_zone_atr": 2.5, "atr_n": 14, "range_on": 1, "range_min": 10, "range_hold": 4, "range_height": 2.5, "range_back": 0.65, "range_chop": 2.5, "range_edge": 0.3, "range_room": 0.4, "turn_break": 0.6, "pin_body": 0.3, "pin_wick": 0.55, "pin_size": 0.5, "pin_within": 10, "pin_fill": 0.1, "pin_move": 3.0, "pin_look": 15, "pull": 1, "mom_atr": 4.0, "mom_look": 15, "prove": 1}
 
 
 def _atr(df: pd.DataFrame, n: int) -> np.ndarray:
@@ -201,19 +207,26 @@ def _at_edges(o, h, l, c, a, i: int, box: tuple, cfg: dict) -> list[int]:
     return out
 
 
-def _trend(o: np.ndarray, h: np.ndarray, l: np.ndarray, c: np.ndarray, a: np.ndarray, k: int, s: int, turn_atr: float, state: dict | None = None, broke: np.ndarray | None = None, turn_break: float = 0.0) -> np.ndarray:
+def _trend(o: np.ndarray, h: np.ndarray, l: np.ndarray, c: np.ndarray, a: np.ndarray, k: int, s: int, turn_atr: float, state: dict | None = None, broke: np.ndarray | None = None, turn_break: float = 0.0,
+           prove: int = 0, brk_atr: float = 0.0, testing: np.ndarray | None = None) -> np.ndarray:
     """Per candle: +1 up, -1 down, 0 not known yet. Nothing looks ahead. Two things turn it: a BREAK OF STRUCTURE (in a down-trend a close above the high of the last bounce
     before the lowest low; in an up-trend a close under the low of the last pullback before the highest high) and a close past the last MAJOR swing high / low (`k` candles each
     side). A bounce / pullback is a swing with `s` candles each side or a single candle where the colour turns (a body of `turn_atr` ATR or more).
-    `state`, when given, gets "flip": the price the NEXT candle would have to close beyond to turn the trend (None = no such level)."""
+    With `prove`, a turn against a running trend is first ON TRIAL: the trend stays until a candle closes past the first high (low) the new move made, after a pullback from it.
+    `testing`, when given, gets per candle the way on trial: +-1 while the old side is to be left alone, +-2 once the new move had failed (before this candle) to make its
+    second high, else 0.
+    `state`, when given, gets "flip": the price the NEXT candle would have to close beyond to turn the trend (None = no such level) and "quiet" (a trial that has not
+    failed: the next candle gives no signal)."""
     out, way, end, since, hi, lo = np.zeros(len(c), dtype=int), 0, 0, 0, None, None
     highs: list[int] = []                                       # where the bounces topped and the pullbacks bottomed, in candle order
     lows: list[int] = []
     colour, run = 0, 0                                          # the colour of the running leg and the candle it started on
+    trial: dict | None = None                                   # a reversal on trial: `way` it goes, `top` the first high (low) it made, `origin` where it started
     for i in range(len(c)):
         new = way                                               # FIRST the candle's close against the levels that stood when it opened (what `flip` says beforehand) ...
         clear = turn_break * a[max(i - 1, 0)]                               # a close only just past a level is not a break of it
-        if way:
+        turn = (1 if c[i] > o[i] else -1) if c[i] != o[i] and abs(c[i] - o[i]) >= turn_atr * a[i] else 0
+        if way and trial is None:
             guard = _guard(highs if way < 0 else lows, end, since, (h[end] - c[since] if way > 0 else c[since] - l[end]) <= FRESH * a[since])
             if guard is not None and (c[i] > h[guard] + clear if way < 0 else c[i] < l[guard] - clear):
                 new = -way
@@ -223,6 +236,31 @@ def _trend(o: np.ndarray, h: np.ndarray, l: np.ndarray, c: np.ndarray, a: np.nda
             new, lo = -1, None
         if broke is not None and broke[i]:                      # out of a sideways box: that is the way now
             new = int(broke[i])
+        mark = 0                                                # what `testing` says of this candle: the trial as it stood when the candle opened
+        if trial is not None:
+            t = trial["way"]
+            mark = t * (2 if trial["failed"] else 1)
+            if (c[i] - trial["top"]) * t > brk_atr * a[i] and trial["turned"]:      # the second higher high (lower low): proven
+                new, trial = t, None
+            else:
+                new = way
+                if (trial["origin"] - c[i]) * t > 0 or (broke is not None and broke[i] == way):      # back past where it started: the trial is over
+                    trial = None
+                else:
+                    if not trial["turned"]:                                          # the first high is still being made
+                        tip = h[i] if t > 0 else l[i]
+                        trial["top"] = max(trial["top"], tip) if t > 0 else min(trial["top"], tip)
+                        trial["turned"] = turn == -t
+                    elif not trial["bounce"]:
+                        trial["bounce"] = turn == t
+                    elif turn == -t:
+                        trial["failed"] = True                                       # a bounce fell short of that high: no second one
+        elif prove and way and new != way:
+            trial = {"way": new, "top": float(h[i] if new > 0 else l[i]), "origin": float(l[end] if new > 0 else h[end]), "turned": False, "bounce": False, "failed": False}
+            new = way
+            mark = trial["way"]
+        if testing is not None and new == way:
+            testing[i] = mark
         if new != way:
             way, end, since = new, i, i
         elif (way < 0 and l[i] < l[end]) or (way > 0 and h[i] > h[end]):
@@ -233,7 +271,6 @@ def _trend(o: np.ndarray, h: np.ndarray, l: np.ndarray, c: np.ndarray, a: np.nda
                 insort(highs, j)
             if l[j] < l[j - s:j].min() and l[j] <= l[j + 1:i + 1].min():
                 insort(lows, j)
-        turn = (1 if c[i] > o[i] else -1) if c[i] != o[i] and abs(c[i] - o[i]) >= turn_atr * a[i] else 0
         if turn and turn != colour:
             if colour > 0:
                 insort(highs, run + int(np.argmax(h[run:i + 1])))
@@ -248,8 +285,12 @@ def _trend(o: np.ndarray, h: np.ndarray, l: np.ndarray, c: np.ndarray, a: np.nda
                 lo = l[j]
         out[i] = way
     if state is not None:
-        state["flip"] = None
-        if way:
+        state["flip"], state["quiet"] = None, False
+        if trial is not None:
+            state["quiet"] = not trial["failed"]
+            if trial["turned"]:
+                state["flip"] = trial["top"] + trial["way"] * brk_atr * float(a[-1])
+        elif way:
             guard = _guard(highs if way < 0 else lows, end, since, (h[end] - c[since] if way > 0 else c[since] - l[end]) <= FRESH * a[since])
             found = [] if guard is None else [float(h[guard] if way < 0 else l[guard])]
             major = hi if way < 0 else lo
@@ -262,7 +303,8 @@ def _trend(o: np.ndarray, h: np.ndarray, l: np.ndarray, c: np.ndarray, a: np.nda
 def _ways(df: pd.DataFrame, cfg: dict, state: dict | None = None) -> np.ndarray:
     o, h, l, c = (df[x].to_numpy(float) for x in ("open", "high", "low", "close"))
     a = _atr(df, cfg["atr_n"])
-    return _trend(o, h, l, c, a, max(1, int(cfg["trend_swing"])), max(1, int(cfg["swing"])), cfg["turn_atr"], state, _boxes(h, l, c, a, cfg)[1], cfg["turn_break"])
+    return _trend(o, h, l, c, a, max(1, int(cfg["trend_swing"])), max(1, int(cfg["swing"])), cfg["turn_atr"], state, _boxes(h, l, c, a, cfg)[1], cfg["turn_break"],
+                  int(cfg["prove"]), cfg["brk_atr"])
 
 
 def trend(df: pd.DataFrame, **params) -> int:
@@ -421,7 +463,7 @@ def analyse(df: pd.DataFrame, swing: int = 3, max_age: int = 200, brk_atr: float
             retest_tol: float = 0.1, retest_age: int = 100, retest_gap: int = 2,
             against_body: float = 0.6, against_atr: float = 0.8, held_wick: float = 0.3, swing_depth: float = 2.0, swing_age: int = 60,
             range_on: int = 1, range_min: int = 10, range_hold: int = 4, range_height: float = 2.5, range_back: float = 0.65, range_chop: float = 2.5, range_edge: float = 0.3, range_room: float = 0.4, turn_break: float = 0.6,
-            pin_body: float = 0.3, pin_wick: float = 0.55, pin_size: float = 0.5, pin_within: int = 10, pin_fill: float = 0.1, pin_move: float = 3.0, pin_look: int = 15, pull: int = 1, mom_atr: float = 4.0, mom_look: int = 15) -> dict:
+            pin_body: float = 0.3, pin_wick: float = 0.55, pin_size: float = 0.5, pin_within: int = 10, pin_fill: float = 0.1, pin_move: float = 3.0, pin_look: int = 15, pull: int = 1, mom_atr: float = 4.0, mom_look: int = 15, prove: int = 1) -> dict:
     """Everything the rule sees on `df`: {"zones": [...], "swings": [...], "breaks": [...], "atr": array}. Candle positions are row numbers."""
     o, h, l, c = (df[k].to_numpy(float) for k in ("open", "high", "low", "close"))
     n, k, max_age = len(c), max(1, int(swing)), int(max_age)
@@ -433,7 +475,8 @@ def analyse(df: pd.DataFrame, swing: int = 3, max_age: int = 200, brk_atr: float
     box_cfg = {"trend_swing": trend_swing, "brk_atr": brk_atr, "reject_atr": reject_atr, "max_wick": max_wick, "weak_wick": weak_wick, "range_on": range_on,
                "range_min": range_min, "range_hold": range_hold, "range_height": range_height, "range_back": range_back, "range_chop": range_chop, "range_edge": range_edge, "range_room": range_room}
     boxes, broke = _boxes(h, l, c, a, box_cfg)
-    ways = _trend(o, h, l, c, a, max(1, int(trend_swing)), k, turn_atr, None, broke, turn_break)
+    testing = np.zeros(n, dtype=int)
+    ways = _trend(o, h, l, c, a, max(1, int(trend_swing)), k, turn_atr, None, broke, turn_break, int(prove), brk_atr, testing)
     extra: list[dict] = []                # signals that are not a zone's own: the failed bounce, the filled last candle
     levels: list[dict] = []               # swing highs (dir +1) and lows (dir -1) that a close may pass and price then come back to
     zones: list[dict] = []
@@ -521,7 +564,7 @@ def analyse(df: pd.DataFrame, swing: int = 3, max_age: int = 200, brk_atr: float
             if l[j] < l[j - k:j].min() and l[j] <= l[j + 1:i + 1].min():
                 note(j, "low", False, i)
                 levels.append({"dir": -1, "price": float(l[j]), "i": j, "broken": None, "left": False})
-        d = int(ways[i]) if pull else 0                        # the pullback inside the trend
+        d = int(ways[i]) if pull and not testing[i] else 0     # the pullback inside the trend (not read while a reversal is on trial)
         if d != pb["d"] or not d:
             pb = {"d": d, "top": i, "low": None, "lh": None, "on": False}
         else:
@@ -751,10 +794,11 @@ def analyse(df: pd.DataFrame, swing: int = 3, max_age: int = 200, brk_atr: float
         return ways[i] != -d and (not i or ways[i - 1] != -d)
 
     boxed = lambda i: i > 0 and boxes[i - 1] is not None             # SIDEWAYS when candle `i` opened: only the box's edges are traded     # noqa: E731
+    quiet = lambda i: abs(testing[i]) == 1 and (not boxed(i) or broke[i] != 0)      # a reversal on trial that has not failed: nothing (a sideways box keeps its edges)     # noqa: E731
     for z in zones:
         d = 1 if z["kind"] == "demand" else -1
-        z["confirms"] = [i for i in z["confirms"] if not boxed(i) and sided(i, d) and (i, d) not in held_back and (i, -d) not in surge]
-    extra = [x for x in extra if (x["why"] == "momentum" or not boxed(x["i"])) and (sided(x["i"], x["dir"]) or (x["why"] == "momentum" and boxed(x["i"]))) and (x["why"] == "pin" or (x["i"], x["dir"]) not in held_back)
+        z["confirms"] = [i for i in z["confirms"] if not boxed(i) and not quiet(i) and sided(i, d) and (i, d) not in held_back and (i, -d) not in surge]
+    extra = [x for x in extra if not (quiet(x["i"]) and not (x["why"] == "momentum" and boxed(x["i"]))) and (x["why"] == "momentum" or not boxed(x["i"])) and (sided(x["i"], x["dir"]) or (x["why"] == "momentum" and boxed(x["i"]))) and (x["why"] == "pin" or (x["i"], x["dir"]) not in held_back)
              and (x["why"] in ("pin", "lower", "turn", "swing", "momentum") or (x["i"], x["dir"]) not in pulling) and (x["i"], -x["dir"]) not in surge]
     stood = {(x["i"], x["dir"]) for x in extra if x["why"] in ("fill", "swing")}       # a follow-through needs its filled candle to have signalled
     extra = [x for x in extra if x["why"] != "follow" or (x["i"] - 1, x["dir"]) in stood]
@@ -931,6 +975,8 @@ def watch(df: pd.DataFrame, within: float = 1.0, **params) -> list[dict]:
     if way:                                                           # ONE SIDE ONLY: the trend's side, and no signal from a candle that closes past `flip`
         state: dict = {}
         _ways(df, cfg, state)
+        if state.get("quiet"):                                        # a reversal on trial that has not failed: the running candle gives no signal
+            return []
         flip = state.get("flip")
         breaks = next((x["level"] for x in out if x["kind"] == "lower"), None)      # a candle closing past it starts the pullback: the set-ups it holds back give none then
         early = breaks if flip is None else flip if breaks is None else (max if way > 0 else min)(flip, breaks)
