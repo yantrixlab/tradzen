@@ -110,6 +110,14 @@
       ctx.beginPath(); ctx.moveTo(X(index(v.t)), y); ctx.lineTo(right, y); ctx.stroke();
       ctx.fillStyle = COL.level; ctx.fillText('LEVEL', right - 44, y - 8);
     }
+    ctx.strokeStyle = COL.mark; ctx.setLineDash([2, 3]);
+    for (const p of data.pins || []) {                      // the tip of a pin bar's wick: open until a candle fills it
+      if (p.price > hi || p.price < lo || (p.t1 !== null && p.t1 < first)) continue;
+      const x0 = X(index(p.t)), x1 = p.t1 === null ? right : X(index(p.t1)), y = Y(p.price);
+      ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(x1, y); ctx.stroke();
+      ctx.fillStyle = COL.mark; ctx.fillText(p.t1 === null ? 'PIN WICK OPEN' : 'FILLED', x0 + 4, p.dir > 0 ? y + 9 : y - 9);
+    }
+    ctx.setLineDash([]);
     ctx.strokeStyle = COL.line; ctx.lineWidth = 1; ctx.globalAlpha = 0.7;
     const zz = zigzag((data.swings || []).filter((s) => s.t >= first));
     if (zz.length > 1) { ctx.beginPath(); zz.forEach((s, i) => (i ? ctx.lineTo(X(index(s.t)), Y(s.price)) : ctx.moveTo(X(index(s.t)), Y(s.price)))); ctx.stroke(); }
@@ -206,7 +214,7 @@
         if (!on || want !== symbol + '|' + tf) return;                  // the pair changed while the answer was on its way
         if (!res) why = 'the extension did not answer - reload this tab';
         else if (!res.ok) why = res.why || res.err || 'no answer from the server';
-        else { marks = { zones: res.zones, signals: res.signals, swings: res.swings, breaks: res.breaks, levels: res.levels, range: res.range }; marked = stamp; why = ''; }
+        else { marks = { zones: res.zones, signals: res.signals, swings: res.swings, breaks: res.breaks, levels: res.levels, pins: res.pins, range: res.range }; marked = stamp; why = ''; }
         if (why) retryAt = Date.now() + 3000;
         paint();
       } finally { busy = false; }

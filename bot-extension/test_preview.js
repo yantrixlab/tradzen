@@ -44,6 +44,12 @@ r = recorder();
 P.draw(r.ctx, { ...data, range: null }, 1200, 600);
 assert(!r.texts().includes('SIDEWAYS'));
 
+// ---- a pin bar's wick, open and filled
+r = recorder();
+P.draw(r.ctx, { ...data, pins: [{ t: candles[30].t, t1: null, price: 10.05, dir: 1 }, { t: candles[20].t, t1: candles[25].t, price: 10.04, dir: -1 }, { t: candles[20].t, t1: null, price: 99, dir: 1 }] }, 1200, 600);
+assert(r.texts().includes('PIN WICK OPEN') && r.texts().includes('FILLED'), r.texts().join());
+assert.strictEqual(r.texts().filter((x) => x === 'PIN WICK OPEN').length, 1, 'the far one is left out');
+
 // ---- a narrow chart shows the newest candles only
 r = recorder();
 const small = P.draw(r.ctx, data, 300, 300);

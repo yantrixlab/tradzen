@@ -124,7 +124,8 @@ def _structure_shift_zones() -> dict:
     """The trader's own drawing rule (shiftzones.py). A zone is drawn where a move that shifted the structure started, or where a strong candle left a small base. Price leaves and
     comes back; CONFIRMATION = after the last opposite candle that TOUCHED the zone, a firm first candle of the zone's colour, or later one that closes beyond it, or candles that cover 70% of it with their wicks; the bot trades the NEXT candle. A zone
     signals every time that happens until a close goes through it. A SIDEWAYS market comes first: inside its box only the edges are traded. Otherwise trades go only with the structure: CALL after it breaks upward, PUT after it breaks downward, never the other side until it breaks again. A bounce from a zone that one firm candle takes back whole is traded the other way when the structure allows it. A breakout covered again that holds above the old level, a failed bounce and a filled last
-    candle are signals with the trend, and so is a trend candle straight after such a fill."""
+    candle are signals with the trend, and so is a trend candle straight after such a fill. A pin bar that breaks the last trend candle at the end of a push is traded with the trend
+    once its wick is filled."""
     return _single([{"id": "zn", "type": "shift"}], "zn.call == 1", "zn.put == 1", "With the trend: a zone or swing level answered, a bounce that failed or was taken back, or a candle / swing filled", min_candles=30)
 
 

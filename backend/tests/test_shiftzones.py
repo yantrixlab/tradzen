@@ -573,3 +573,49 @@ def test_the_preview_marks_the_candles_it_is_given(tmp_path):
     assert not eng.series, "nothing is stored"
     assert eng.shift_marks([], 60)["have"] == 0 and eng.shift_marks(given[:1], 60)["signals"] == []
     eng.close()
+
+
+# ---- the pin bar at the end of a push whose wick is filled
+def candle(o, c, high=None, low=None):
+    return (o, max(o, c) + 0.03 if high is None else high, min(o, c) - 0.03 if low is None else low, c)
+
+
+PIN = candle(14.0, 13.96, high=14.02, low=13.5)                                    # a red hammer: hardly any body, its wick under the low of the green candle before it
+WAIT = [candle(13.9, 13.95, low=13.75), candle(13.95, 13.75, low=13.7)]            # the wick is not reached yet
+FILL = candle(13.75, 13.45)                                                        # red, down to 13.42: under the pin bar's 13.5
+PUSH = BASE + [PIN]
+
+
+def test_a_pin_bar_that_ends_a_push_is_traded_once_its_wick_is_filled():
+    cs = PUSH + WAIT + [FILL]
+    pin, fill = len(BASE), len(cs) - 1
+    got = shiftzones.analyse(frame(cs))
+    assert [(p["i"], p["dir"], p["state"], p["end"]) for p in got["pins"]] == [(pin, 1, "filled", fill)]
+    assert [x["i"] for x in got["extra"] if x["why"] == "pin"] == [fill]
+    assert not [s for s in signals(cs, **{}) if pin <= s[0] < fill], "nothing is bought while the wick is open"
+    assert shiftzones.compute(frame(cs)).call.iloc[fill] == 1
+    assert shiftzones.compute(frame(mirror(cs))).put.iloc[fill] == 1                # down-trend: a green pin bar, filled by a green candle
+
+
+def test_without_the_pin_rule_the_pin_bar_itself_was_bought():
+    f = shiftzones.compute(frame(PUSH), pin_within=0)
+    assert f.call.iloc[len(BASE)] == 1, "the filled-candle rule"
+    assert shiftzones.compute(frame(PUSH)).call.iloc[len(BASE)] == 0
+
+
+def test_the_pin_rule_needs_a_red_fill_in_time_after_a_real_push():
+    cs = PUSH + WAIT + [FILL]
+    pins = lambda rows, **kw: [x["i"] for x in shiftzones.analyse(frame(rows), **kw)["extra"] if x["why"] == "pin"]
+    assert not pins(PUSH + WAIT + [candle(13.45, 13.75, low=13.4)]), "a green candle filled it"
+    assert not pins(PUSH + WAIT + [candle(13.75, 13.55, low=13.5)]), "only touched: not filled"
+    assert not pins(cs, pin_within=2), "too long ago"
+    assert not pins(cs, pin_move=50), "no real push before it: not a clear trend"
+    assert not pins(BASE + [candle(14.0, 13.6, low=13.5)] + WAIT + [FILL]), "a plain red candle is no pin bar"
+    assert not [x for x in shiftzones.analyse(frame(RANGE + [candle(11.9, 11.86, high=11.92, low=11.4)]))["pins"] if x["i"] == len(RANGE)], "sideways"
+
+
+def test_the_meter_shows_the_open_wick_and_nothing_else_of_that_side():
+    w = shiftzones.watch(frame(PUSH + WAIT))
+    assert [(x["kind"], x["dir"]) for x in w] == [("pin", "CALL")], w
+    assert abs(w[0]["level"] - 13.5) < 1e-9 and w[0]["reach"] < 13.5 and w[0]["ref"][1:] == list(PIN) and w[0]["left"] == 7
+    assert not [x for x in shiftzones.watch(frame(PUSH + WAIT + [FILL])) if x["kind"] == "pin"], "filled: said once"

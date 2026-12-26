@@ -538,4 +538,16 @@ assert.deepStrictEqual(C.parseOrders('balance/update', { liveBalance: 5 }), []);
   assert.strictEqual(run(true, 5).action, 'skip', 'not as the trade at once: the fresh start waits for a signal');
 }
 
+// ---- a pin bar's wick waiting to be filled: the other colour than the trade has to get under it
+{
+  const w = { kind: 'pin', dir: 'CALL', level: 13.5, reach: 13.46, ref: [0, 14, 14.02, 13.5, 13.96], left: 5 };
+  const at = (x, o, h, l, c) => C.setupState([x], { o, h, l, c });
+  assert.strictEqual(at(w, 13.75, 13.77, 13.4, 13.45).stage, 'ready');
+  assert.strictEqual(at(w, 13.75, 13.77, 13.6, 13.65).stage, 'building', 'red, but not down there yet');
+  assert.strictEqual(at(w, 13.45, 13.8, 13.4, 13.75).stage, 'waiting', 'green: it does not count');
+  const d = { kind: 'pin', dir: 'PUT', level: 26.5, reach: 26.54, ref: [0, 26, 26.5, 25.98, 26.04], left: 5 };
+  assert.strictEqual(at(d, 26.25, 26.6, 26.23, 26.55).stage, 'ready');
+  assert.strictEqual(at(d, 26.25, 26.4, 26.23, 26.35).stage, 'building');
+}
+
 console.log('core tests passed');

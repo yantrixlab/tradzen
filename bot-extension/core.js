@@ -542,6 +542,14 @@
         checks: [{ k: 'zone', label: `Bounce at ${call ? 'supply' : 'demand'}`, ok: true }, { k: 'colour', label: call ? 'Green candle' : 'Red candle', ok: colour },
           { k: 'beyond', label: 'Takes the bounce back', ok: colour && past }, { k: 'body', label: 'Strong body', ok: colour && big }, { k: 'calm', label: 'Not exhaustion', ok: colour && calm }] };
     }
+    if (w.kind === 'pin') {
+      const colour = call ? c < o : c > o, reached = call ? l <= w.reach + eps : h >= w.reach - eps, ready = colour && reached;
+      const from = call ? Math.min(w.ref[1], w.ref[4]) : Math.max(w.ref[1], w.ref[4]), span = Math.abs(from - w.reach), covers = reached ? 1 : span > 0 ? Math.min(1, Math.max(0, (call ? from - l : h - from) / span)) : 0;
+      const score = ready ? 100 : colour ? Math.min(95, Math.round(15 + 80 * covers)) : reached ? 25 : 10;
+      return { stage: ready ? 'ready' : colour ? 'building' : 'waiting', dir: w.dir, score, item: w, covers, reached,
+        checks: [{ k: 'zone', label: `Pin bar in the ${call ? 'up' : 'down'}-trend`, ok: true }, { k: 'colour', label: call ? 'Red candle' : 'Green candle', ok: colour },
+          { k: 'cover', label: 'Fills the pin bar wick', ok: colour && reached }] };
+    }
     if (w.kind === 'follow') {
       const colour = call ? c > o : c < o;
       return { stage: colour ? 'ready' : 'waiting', dir: w.dir, score: colour ? 100 : 10, item: w,
