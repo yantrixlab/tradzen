@@ -31,6 +31,8 @@ turns the trend up, long before the top of the whole fall). THE OTHER SIDE COMIN
 (price no further than FRESH ATR beyond the close that made it, no bounce of its own behind it), a close past the first bounce takes the break back: the old side has shown its
 strength again. A pullback here is a swing of either size below: `swing` candles each side, or a single candle where the colour turns.
 A close past the last MAJOR swing high / low (`trend_swing` candles each side) turns it too.
+CLEARLY PAST: every one of these turns needs the close `turn_break` ATR beyond the level (0.6 of an average candle). A close that only just gets past a small bounce in a
+flat stretch turns nothing.
 
 ONE SIDE ONLY: in an up-trend there are CALLs only, in a down-trend PUTs only, until a close breaks the structure the other way. The candle that does the breaking trades neither
 way: the trade comes after it, when price comes back and the new side answers.
@@ -93,7 +95,7 @@ FIELDS = ["call", "put", "dz_lo", "dz_hi", "sz_lo", "sz_hi"]
 RANGE_LOOK = 80                             # candles: the oldest swing a new sideways box is built on
 FRESH = 1.0                                 # ATR: a break that has carried price no further than this can still be taken back by the first bounce after it
 # `against_body` / `against_atr` no longer do anything (there are no trades against the trend): strategies saved with them must still load
-DEFAULTS = {"swing": 3, "max_age": 200, "brk_atr": 0.05, "leave_atr": 0.4, "turn_atr": 0.15, "confirm_within": 4, "min_body": 0.4, "max_wick": 0.45, "cover": 0.7, "reject_body": 0.5, "reject_atr": 0.25, "trend_swing": 5, "against_body": 0.6, "against_atr": 0.8, "weak_wick": 0.45, "break_body": 0.6, "break_atr": 0.5, "break_max_atr": 2.5, "fill_run": 1, "fill_min": 0.9, "fill_max": 1.15, "fill_body": 0.2, "swing_run": 3, "swing_pull": 5, "swing_body": 0.5, "retest_tol": 0.1, "retest_age": 100, "retest_gap": 2, "held_wick": 0.3, "swing_depth": 2.0, "swing_age": 60, "base_atr": 0.5, "depart_atr": 1.2, "min_zone_atr": 0.8, "max_zone_atr": 2.5, "atr_n": 14, "range_on": 1, "range_min": 10, "range_hold": 4, "range_height": 2.5, "range_back": 0.65, "range_chop": 2.5, "range_edge": 0.3, "range_room": 0.4}
+DEFAULTS = {"swing": 3, "max_age": 200, "brk_atr": 0.05, "leave_atr": 0.4, "turn_atr": 0.15, "confirm_within": 4, "min_body": 0.4, "max_wick": 0.45, "cover": 0.7, "reject_body": 0.5, "reject_atr": 0.25, "trend_swing": 5, "against_body": 0.6, "against_atr": 0.8, "weak_wick": 0.45, "break_body": 0.6, "break_atr": 0.5, "break_max_atr": 2.5, "fill_run": 1, "fill_min": 0.9, "fill_max": 1.15, "fill_body": 0.2, "swing_run": 3, "swing_pull": 5, "swing_body": 0.5, "retest_tol": 0.1, "retest_age": 100, "retest_gap": 2, "held_wick": 0.3, "swing_depth": 2.0, "swing_age": 60, "base_atr": 0.5, "depart_atr": 1.2, "min_zone_atr": 0.8, "max_zone_atr": 2.5, "atr_n": 14, "range_on": 1, "range_min": 10, "range_hold": 4, "range_height": 2.5, "range_back": 0.65, "range_chop": 2.5, "range_edge": 0.3, "range_room": 0.4, "turn_break": 0.6}
 
 
 def _atr(df: pd.DataFrame, n: int) -> np.ndarray:
@@ -183,7 +185,7 @@ def _at_edges(o, h, l, c, a, i: int, box: tuple, cfg: dict) -> list[int]:
     return out
 
 
-def _trend(o: np.ndarray, h: np.ndarray, l: np.ndarray, c: np.ndarray, a: np.ndarray, k: int, s: int, turn_atr: float, state: dict | None = None, broke: np.ndarray | None = None) -> np.ndarray:
+def _trend(o: np.ndarray, h: np.ndarray, l: np.ndarray, c: np.ndarray, a: np.ndarray, k: int, s: int, turn_atr: float, state: dict | None = None, broke: np.ndarray | None = None, turn_break: float = 0.0) -> np.ndarray:
     """Per candle: +1 up, -1 down, 0 not known yet. Nothing looks ahead. Two things turn it: a BREAK OF STRUCTURE (in a down-trend a close above the high of the last bounce
     before the lowest low; in an up-trend a close under the low of the last pullback before the highest high) and a close past the last MAJOR swing high / low (`k` candles each
     side). A bounce / pullback is a swing with `s` candles each side or a single candle where the colour turns (a body of `turn_atr` ATR or more).
@@ -194,13 +196,14 @@ def _trend(o: np.ndarray, h: np.ndarray, l: np.ndarray, c: np.ndarray, a: np.nda
     colour, run = 0, 0                                          # the colour of the running leg and the candle it started on
     for i in range(len(c)):
         new = way                                               # FIRST the candle's close against the levels that stood when it opened (what `flip` says beforehand) ...
+        clear = turn_break * a[max(i - 1, 0)]                               # a close only just past a level is not a break of it
         if way:
             guard = _guard(highs if way < 0 else lows, end, since, (h[end] - c[since] if way > 0 else c[since] - l[end]) <= FRESH * a[since])
-            if guard is not None and (c[i] > h[guard] if way < 0 else c[i] < l[guard]):
+            if guard is not None and (c[i] > h[guard] + clear if way < 0 else c[i] < l[guard] - clear):
                 new = -way
-        if hi is not None and c[i] > hi:
+        if hi is not None and c[i] > hi + clear:
             new, hi = 1, None
-        if lo is not None and c[i] < lo:
+        if lo is not None and c[i] < lo - clear:
             new, lo = -1, None
         if broke is not None and broke[i]:                      # out of a sideways box: that is the way now
             new = int(broke[i])
@@ -236,14 +239,14 @@ def _trend(o: np.ndarray, h: np.ndarray, l: np.ndarray, c: np.ndarray, a: np.nda
             major = hi if way < 0 else lo
             found += [] if major is None else [float(major)]
             if found:
-                state["flip"] = min(found) if way < 0 else max(found)
+                state["flip"] = (min(found) if way < 0 else max(found)) - way * turn_break * float(a[-1])
     return out
 
 
 def _ways(df: pd.DataFrame, cfg: dict, state: dict | None = None) -> np.ndarray:
     o, h, l, c = (df[x].to_numpy(float) for x in ("open", "high", "low", "close"))
     a = _atr(df, cfg["atr_n"])
-    return _trend(o, h, l, c, a, max(1, int(cfg["trend_swing"])), max(1, int(cfg["swing"])), cfg["turn_atr"], state, _boxes(h, l, c, a, cfg)[1])
+    return _trend(o, h, l, c, a, max(1, int(cfg["trend_swing"])), max(1, int(cfg["swing"])), cfg["turn_atr"], state, _boxes(h, l, c, a, cfg)[1], cfg["turn_break"])
 
 
 def trend(df: pd.DataFrame, **params) -> int:
@@ -369,7 +372,7 @@ def analyse(df: pd.DataFrame, swing: int = 3, max_age: int = 200, brk_atr: float
             fill_max: float = 1.15, fill_body: float = 0.2, swing_run: int = 3, swing_pull: int = 5, swing_body: float = 0.5,
             retest_tol: float = 0.1, retest_age: int = 100, retest_gap: int = 2,
             against_body: float = 0.6, against_atr: float = 0.8, held_wick: float = 0.3, swing_depth: float = 2.0, swing_age: int = 60,
-            range_on: int = 1, range_min: int = 10, range_hold: int = 4, range_height: float = 2.5, range_back: float = 0.65, range_chop: float = 2.5, range_edge: float = 0.3, range_room: float = 0.4) -> dict:
+            range_on: int = 1, range_min: int = 10, range_hold: int = 4, range_height: float = 2.5, range_back: float = 0.65, range_chop: float = 2.5, range_edge: float = 0.3, range_room: float = 0.4, turn_break: float = 0.6) -> dict:
     """Everything the rule sees on `df`: {"zones": [...], "swings": [...], "breaks": [...], "atr": array}. Candle positions are row numbers."""
     o, h, l, c = (df[k].to_numpy(float) for k in ("open", "high", "low", "close"))
     n, k, max_age = len(c), max(1, int(swing)), int(max_age)
@@ -381,7 +384,7 @@ def analyse(df: pd.DataFrame, swing: int = 3, max_age: int = 200, brk_atr: float
     box_cfg = {"trend_swing": trend_swing, "brk_atr": brk_atr, "reject_atr": reject_atr, "max_wick": max_wick, "weak_wick": weak_wick, "range_on": range_on,
                "range_min": range_min, "range_hold": range_hold, "range_height": range_height, "range_back": range_back, "range_chop": range_chop, "range_edge": range_edge, "range_room": range_room}
     boxes, broke = _boxes(h, l, c, a, box_cfg)
-    ways = _trend(o, h, l, c, a, max(1, int(trend_swing)), k, turn_atr, None, broke)
+    ways = _trend(o, h, l, c, a, max(1, int(trend_swing)), k, turn_atr, None, broke, turn_break)
     extra: list[dict] = []                # signals that are not a zone's own: the failed bounce, the filled last candle
     levels: list[dict] = []               # swing highs (dir +1) and lows (dir -1) that a close may pass and price then come back to
     zones: list[dict] = []

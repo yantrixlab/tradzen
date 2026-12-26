@@ -373,10 +373,40 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     assert.strictEqual(p.page.stakeNow(), 100, 'the box goes back to the first stake');
     assert.strictEqual(p.bot.S.rx.n, 1, 'recovery trades are not counted as signals');
   }
+  const justClosed = () => Math.floor((NOW() + 0.5) / 60) * 60 - 60;          // the newest candle that has closed
+  {                                                              // the result arrives before the next candle's first price: the repeat waits, and the losing candle counts
+    const p = await rig({ recovery: 'mtg', mtgSteps: 2 });
+    const end = Math.floor(NOW() / 60) * 60, row = (t, c) => ({ t, o: 10, h: 10.2, l: 9.7, c, ok: true });
+    let heard = end - 0.4;                                       // the newest price is still inside the candle the trade ran on
+    p.w.TZB_BOOK.clockNow = () => end + 0.1;
+    p.w.TZB_BOOK.now = () => heard;
+    p.w.TZB_BOOK.candles = () => [row(end - 120, 10.1), row(end - 60, 9.8)];
+    const asked = () => p.sent.filter((m) => m.t === 'chart' && m.candles.some((c) => c[0] === end - 60));
+    p.state.judge = () => ({ ok: true, judged: { supported: true, dir: 'SKIP', trend: heard > end ? -1 : 1, watch: [] } });      // with that red candle counted, the trend is down
+    p.bot.handleSignal(signal({ id: 907 })); await p.confirm(1);
+    const before = asked().length;
+    await p.close(false); await sleep(120);
+    assert.deepStrictEqual([p.log.buy, asked().length - before], [1, 0], 'nothing is decided before the candle counts as closed');
+    heard = end + 0.2; await sleep(250);
+    assert(asked().length > before, 'the trend is asked with the losing candle in it');
+    assert.strictEqual(p.log.buy, 1, 'no CALL again: ' + p.bot.S.status.text);
+    assert(/the trend is now down, so no CALL again/.test(p.bot.S.status.text), p.bot.S.status.text);
+  }
+  {                                                              // the losing candle never arrived (a gap): an older "up" is not trusted
+    const p = await rig({ recovery: 'mtg', mtgSteps: 2 });
+    p.w.TZB_BOOK.candles = () => [{ t: justClosed() - 120, o: 10, h: 10.2, l: 9.9, c: 10.1, ok: true }];
+    p.w.TZB_BOOK.now = () => NOW();
+    p.bot.S.judging = true;                                      // (the meter does not ask anything itself here)
+    p.bot.S.judge = { ok: true, symbol: 'USDDZD_otc', tf: 60, t: justClosed() - 60, trend: 1, watch: [] };
+    p.bot.handleSignal(signal({ id: 908 })); await p.confirm(1);
+    await p.close(false); await sleep(150);
+    assert.strictEqual(p.log.buy, 1, 'not repeated unchecked: ' + p.bot.S.status.text);
+    assert(/could not be checked on the last candle, so no CALL again/.test(p.bot.S.status.text), p.bot.S.status.text);
+  }
   {                                                              // the trend has turned down since the CALL: the loss is not repeated as another CALL
     const p = await rig({ recovery: 'mtg', mtgSteps: 2 });
     let way = 1;
-    p.w.TZB_BOOK.candles = () => [{ t: Math.floor(NOW()) - 120, o: 10, h: 10.2, l: 9.9, c: 10.1, ok: true }];      // the chart this tab holds
+    p.w.TZB_BOOK.candles = () => [{ t: justClosed(), o: 10, h: 10.2, l: 9.9, c: 10.1, ok: true }];      // the chart this tab holds
     p.w.TZB_BOOK.now = () => NOW();
     p.state.judge = () => ({ ok: true, judged: { supported: true, dir: 'SKIP', trend: way, watch: [] } });
     p.bot.handleSignal(signal({ id: 905 })); await p.confirm(1);
@@ -391,7 +421,7 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
   }
   {                                                              // the market has gone sideways since the CALL: no blind repeat, only an edge signal
     const p = await rig({ recovery: 'mtg', mtgSteps: 2 });
-    p.w.TZB_BOOK.candles = () => [{ t: Math.floor(NOW()) - 120, o: 10, h: 10.2, l: 9.9, c: 10.1, ok: true }];
+    p.w.TZB_BOOK.candles = () => [{ t: justClosed(), o: 10, h: 10.2, l: 9.9, c: 10.1, ok: true }];
     p.w.TZB_BOOK.now = () => NOW();
     p.state.judge = () => ({ ok: true, judged: { supported: true, dir: 'SKIP', trend: 1, range: { top: 11, bottom: 10 }, watch: [] } });
     p.bot.handleSignal(signal({ id: 906 })); await p.confirm(1);

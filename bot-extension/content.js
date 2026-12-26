@@ -642,17 +642,27 @@
     if (end - now < Math.max(5, tf / 2)) end += tf;
     return { ...ev, early: false, watch: null, baseId: from, id: `${from}-m${lad.step}-${Math.floor(now) % 100000}`, t: now, target_t: now, expire_t: end, mtg: lad.step };
   }
+  /** The end of the newest candle that has closed by Quotex's clock. The broker's result of a trade can arrive a moment BEFORE the first price of the next candle, while the
+   *  candle the trade ran on still looks like it is running: wait briefly for that price, so the candle that lost the trade is counted. */
+  async function lastClose(book, symbol, tf) {
+    const end = Math.floor(((book.clockNow(symbol) || nowS()) + 0.5) / tf) * tf, until = Date.now() + 2500;
+    while (book.now(symbol) && book.now(symbol) < end && Date.now() < until) await sleep(60);      // (a chart with no prices at all: nothing to wait for)
+    return end;
+  }
   /** Has the trend turned against the trade about to be repeated? The new word for it ('up' / 'down'), 'sideways' when the market is in a range now (only its edges are traded,
-   *  and only on a signal), or false. Asked of the server on this chart's newest candles; when it does not answer, the last answer for this chart counts. A strategy without a
-   *  trend never says so. */
+   *  and only on a signal), 'unchecked' when the newest closed candle could not be judged, or false. Asked of the server with every closed candle, the one just traded
+   *  included; when it does not answer, the meter's answer counts only if it has that candle too. A strategy without a trend never says so. */
   async function trendTurned(ev) {
     const book = window.TZB_BOOK, key = acct().strategies[0];
     if (!book || !/^\d+$/.test(key || '') || !ev.symbol || ev.symbol !== pageSymbol()) return false;
-    const tf = ev.tf || 60, now = book.now(ev.symbol), rows = book.candles(ev.symbol, tf, 700).filter((c) => c.t + tf <= now);
-    const res = rows.length ? await send({ t: 'chart', symbol: ev.symbol, tf, strategy: +key, candles: rows.slice(-650).map((c) => [c.t, c.o, c.h, c.l, c.c]) }) : null;
-    const last = res && res.ok && res.judged ? res.judged : S.judge && S.judge.ok && S.judge.symbol === ev.symbol && S.judge.tf === tf ? S.judge : null;
-    if (last && last.range) return 'sideways';
-    const seen = last ? last.trend : null;
+    const tf = ev.tf || 60, end = await lastClose(book, ev.symbol, tf), rows = book.candles(ev.symbol, tf, 700).filter((c) => c.t + tf <= end);
+    const got = rows.length > 0 && rows[rows.length - 1].t + tf === end;
+    const res = got ? await send({ t: 'chart', symbol: ev.symbol, tf, strategy: +key, candles: rows.slice(-650).map((c) => [c.t, c.o, c.h, c.l, c.c]) }) : null;
+    const held = S.judge && S.judge.ok && S.judge.symbol === ev.symbol && S.judge.tf === tf ? S.judge : null;
+    const last = res && res.ok && res.judged ? res.judged : held && held.t >= end ? held : null;
+    if (!last) return held && typeof held.trend === 'number' ? 'unchecked' : false;
+    if (last.range) return 'sideways';
+    const seen = last.trend;
     return (ev.direction === 'CALL' && seen < 0) ? 'down' : (ev.direction === 'PUT' && seen > 0) ? 'up' : false;
   }
   /** A trade of the run has its result: place the recovery trade at once ("next candle"), else put the stake the bot would use next into Quotex's Investment box.
@@ -664,7 +674,8 @@
     const last = S.ladderEv && String(S.ladderEv.sig) === String(e.sig) ? S.ladderEv.ev : null;
     const again = last && (!C.noLimit(acct()) || (last.mtg ? e.status === 'draw' : e.status === 'loss'));      // (a draw of the one trade at once lost nothing: it is taken again)
     const turned = lad.step && acct().mtgWhen === 'next' && again ? await trendTurned(last) : false;
-    if (turned) setStatus('idle', `${C.recoveryName(acct())} step ${lad.step}: ${turned === 'sideways' ? 'the market is sideways now' : `the trend is now ${turned}`}, so no ${last.direction} again. Waiting for a new signal.`);
+    if (turned && S.ledger.some((t) => t.status === 'open')) return;               // a new signal was taken while the trend was being asked: it carries the stake
+    if (turned) setStatus('idle', `${C.recoveryName(acct())} step ${lad.step}: ${turned === 'sideways' ? 'the market is sideways now' : turned === 'unchecked' ? 'the trend could not be checked on the last candle' : `the trend is now ${turned}`}, so no ${last.direction} again. Waiting for a new signal.`);
     else if (lad.step && acct().mtgWhen === 'next' && again && nowS() - (e.expireAt || 0) < 30) {
       await handleSignal(reentry(S.ladderEv.ev, lad));
       if (S.ledger.some((t) => t.status === 'open')) return;                        // placed. If a limit or the page stopped it, the box still has to show what comes next
