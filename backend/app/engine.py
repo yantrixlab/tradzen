@@ -1653,7 +1653,7 @@ class Engine:
     def judge_chart(self, d: dict, sym: str, tf: int, candles: list[list[float]]) -> dict:
         """One strategy on the newest of the candles the caller supplies ([t, o, h, l, c], oldest first): the chart a user's own tab holds, so that what is marked there is what
         their bot acts on. Judged the way the live signals are, gap guard included, but nothing is recorded: these candles are the caller's and touch no one else's record."""
-        out = {"supported": False, "t": None, "dir": "SKIP", "reason": "", "signal": None, "near": False, "watch": None, "trend": None, "range": None}
+        out = {"supported": False, "t": None, "dir": "SKIP", "reason": "", "signal": None, "near": False, "watch": None, "trend": None, "range": None, "pullback": 0, "momentum": 0}
         spec = d["spec"]
         if tf not in (*TFS, *FAST_TFS) or spec["kind"] == "meta" or d["key"] == momentum_ai.AI_KEY or not self._in_scope(spec, sym) or (tf in TFS and tf not in spec["timeframes"]):
             return out
@@ -1671,6 +1671,9 @@ class Engine:
             seen = evaluator.build_df(evaluator.tail_for(spec, rows, rows[-400:]))
             out["watch"], out["trend"], out["range"] = shiftzones.watch(seen)[:10], shiftzones.trend(seen), shiftzones.sideways(seen)
             out["near"] = any(not w.get("far") for w in out["watch"])
+            an = shiftzones.analyse(seen)
+            out["pullback"] = an["pullback"]["d"] if an["pullback"]["on"] else 0
+            out["momentum"] = sum(d for i, d in an["surge"] if i == len(seen) - 1)          # +1 / -1: a run off a live zone
         if res.direction == "SKIP":
             return out
         sent = self.sentiment.get(sym)

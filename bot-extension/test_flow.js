@@ -419,6 +419,26 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     assert(/the trend is now down, so no CALL again/.test(p.bot.S.status.text), p.bot.S.status.text);
     assert.strictEqual(p.page.stakeNow(), 240, 'the run is kept: the next signal gets the recovery stake');
   }
+  {                                                              // price is in a pullback: the strategy buys each new low, so the bot does not repeat on any candle
+    const p = await rig({ recovery: 'mtg', mtgSteps: 2 });
+    p.w.TZB_BOOK.candles = () => [{ t: justClosed(), o: 10, h: 10.2, l: 9.9, c: 10.1, ok: true }];
+    p.w.TZB_BOOK.now = () => NOW();
+    p.state.judge = () => ({ ok: true, judged: { supported: true, dir: 'SKIP', trend: 1, pullback: 1, watch: [] } });
+    p.bot.handleSignal(signal({ id: 909 })); await p.confirm(1);
+    await p.close(false); await sleep(120);
+    assert.strictEqual(p.log.buy, 1, 'no blind repeat in a pullback');
+    assert(/price is in a pullback, so no CALL again/.test(p.bot.S.status.text), p.bot.S.status.text);
+  }
+  {                                                              // price is running up from a demand zone: a lost PUT is not repeated against it
+    const p = await rig({ recovery: 'mtg', mtgSteps: 2 });
+    p.w.TZB_BOOK.candles = () => [{ t: justClosed(), o: 10, h: 10.3, l: 9.9, c: 10.2, ok: true }];
+    p.w.TZB_BOOK.now = () => NOW();
+    p.state.judge = () => ({ ok: true, judged: { supported: true, dir: 'SKIP', trend: -1, momentum: 1, watch: [] } });
+    p.bot.handleSignal(signal({ id: 912, direction: 'PUT' })); await p.confirm(1);
+    await p.close(false); await sleep(120);
+    assert.deepStrictEqual([p.log.buy, p.log.sell], [0, 1], 'no PUT again: ' + p.bot.S.status.text);
+    assert(/momentum is against it, so no PUT again/.test(p.bot.S.status.text), p.bot.S.status.text);
+  }
   {                                                              // the market has gone sideways since the CALL: no blind repeat, only an edge signal
     const p = await rig({ recovery: 'mtg', mtgSteps: 2 });
     p.w.TZB_BOOK.candles = () => [{ t: justClosed(), o: 10, h: 10.2, l: 9.9, c: 10.1, ok: true }];
@@ -513,6 +533,26 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     assert.strictEqual(p.bot.S.cfg.live.mtgSteps, 0);
   }
 
+  // ---- 11b. "after 1 candle": a candle that could be filled is no reason to stay; a set-up that has started is, for one candle only
+  {
+    const p = await start({ cfg: { account: 'demo', demo: { mode: 'auto', proof: 'off', autoSwitch: true, switchAfter: 1 } }, pageOpts: { chartLabels: ['15s'], openTabs: ['USD/DZD (OTC)', 'NZD/CHF (OTC)', 'GBP/JPY (OTC)'] } });
+    p.d.getElementById('wide').remove();
+    await p.bot.setEnabled(true); await p.bot.scanPairs();
+    const now = () => p.page.pair().name;
+    let t = NOW() + 1;
+    const candleClosed = async (watch) => { t += 15; p.bot.S.judge = { ok: true, key: `${now().slice(0, 7).replace('/', '')}_otc|15|7`, at: Date.now(), t, dir: 'SKIP', near: true, watch }; await p.bot.scanPairs(); await sleep(150); await p.bot.scanPairs(); };
+    const loose = [{ kind: 'cover', dir: 'CALL', level: 1 }, { kind: 'fill', dir: 'CALL', level: 1 }, { kind: 'zone', dir: 'CALL', lo: 1, hi: 2, level: null }];
+    const before = now();
+    await candleClosed(loose); await sleep(30);
+    for (let i = 0; i < 100 && p.bot.S.switching; i++) await sleep(50);          // (the tab is being selected: nothing is counted until it is,)
+    await sleep(1100); await p.bot.scanPairs();                                   // (and the page's pair name is read once a second)
+    assert.notStrictEqual(now(), before, 'nothing has started: on to the next tab after one candle: ' + p.bot.S.status.text);
+    const here = now(), waiting = [{ kind: 'zone', dir: 'CALL', lo: 1, hi: 2, level: 1.5 }];
+    await candleClosed(waiting); assert.strictEqual(now(), here, 'a candle waits to be beaten: one more candle');
+    await candleClosed(waiting); await sleep(30);
+    assert.notStrictEqual(now(), here, 'but no longer than that');
+  }
+
   // ---- 11. no setup on this pair: the next open pair tab is looked at; not while price waits at a zone, not while a trade is open
   {
     const p = await start({ cfg: { account: 'demo', demo: { mode: 'auto', proof: 'off', autoSwitch: true, switchAfter: 2 } }, pageOpts: { chartLabels: ['15s'], openTabs: ['USD/DZD (OTC)', 'NZD/CHF (OTC)', 'GBP/JPY (OTC)'] } });
@@ -524,8 +564,8 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     const candleClosed = async (o = {}) => { t += 15; p.bot.S.judge = { ok: true, key: `${now().slice(0, 7).replace('/', '')}_otc|15|7`, at: Date.now(), t, dir: 'SKIP', near: false, ...o }; await p.bot.scanPairs(); await sleep(150); await p.bot.scanPairs(); };         // (the page's own timer looks too: give a switch under way time to finish)
     assert.strictEqual(now(), 'NZD/CHF (OTC)');
     await candleClosed(); assert.strictEqual(now(), 'NZD/CHF (OTC)', 'one quiet candle of two');
-    await candleClosed({ near: true }); await candleClosed({ near: true }); await candleClosed({ near: true });
-    assert.strictEqual(now(), 'NZD/CHF (OTC)', 'price is at a zone: it waits');
+    await candleClosed({ near: true }); await candleClosed({ near: true });
+    assert.strictEqual(now(), 'NZD/CHF (OTC)', 'a set-up has started: it waits, two candles at most');
     p.bot.S.ledger.push({ account: 'demo', status: 'open', expireAt: NOW() + 30, ts: NOW(), stake: 1 });
     await candleClosed(); assert.strictEqual(now(), 'NZD/CHF (OTC)', 'never while a trade is open');
     p.bot.S.ledger.pop();

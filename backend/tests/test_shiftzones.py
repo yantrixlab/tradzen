@@ -391,7 +391,7 @@ def test_a_broken_swing_low_come_back_to_and_answered_is_a_put():
     down = chart(14, 12, 12.8, 11, per=6)                               # a swing low at 12, closed under, price away at 11
     back = [candle(11.0, 11.45), candle(11.45, 11.96)]                   # up again to the level
     red = [candle(11.96, 11.4)]                                         # and sellers take it back
-    only = {"fill_run": 99, "swing_run": 99, "swing_depth": 1e9}
+    only = {"fill_run": 99, "swing_run": 99, "swing_depth": 1e9, "mom_look": 0}
     assert shiftzones.trend(frame(down)) == -1
     assert signals(down + back + red, **only)[-1] == (len(down) + 2, "PUT"), signals(down + back + red, **only)
     assert signals(mirror(down + back + red), **only)[-1] == (len(down) + 2, "CALL")
@@ -483,6 +483,19 @@ def test_the_watch_list_says_what_the_running_candle_has_to_do():
                     low, high = sorted((x["level"], x["room"]))
                     if ((c > o if call else c < o) and (l <= x["reach"] if call else h >= x["reach"]) and (x["turned"] or tail >= x["wick"] * (h - l))
                             and abs(c - o) >= x["size"] and back <= x["max_wick"] * (h - l) and low <= c <= high):
+                        got.add(x["dir"])
+                    continue
+                if x["kind"] == "momentum":                          # a run off a live zone goes on
+                    body = abs(c - o)
+                    if (c > o and c > x["level"] if call else c < o and c < x["level"]) and body >= x["body"] * (h - l) and body >= x["size"] and body > x["beat"]:
+                        got.add(x["dir"])
+                    continue
+                if x["kind"] == "lower":                             # a pullback: one more low broken
+                    if (c < o and c < x["level"] if call else c > o and c > x["level"]) and (x["floor"] is None or (c >= x["floor"] if call else c <= x["floor"])):
+                        got.add(x["dir"])
+                    continue
+                if x["kind"] == "turn":
+                    if x["prior"] and (c > o and c > x["level"] if call else c < o and c < x["level"]):
                         got.add(x["dir"])
                     continue
                 if x["kind"] == "follow":
@@ -619,3 +632,67 @@ def test_the_meter_shows_the_open_wick_and_nothing_else_of_that_side():
     assert [(x["kind"], x["dir"]) for x in w] == [("pin", "CALL")], w
     assert abs(w[0]["level"] - 13.5) < 1e-9 and w[0]["reach"] < 13.5 and w[0]["ref"][1:] == list(PIN) and w[0]["left"] == 7
     assert not [x for x in shiftzones.watch(frame(PUSH + WAIT + [FILL])) if x["kind"] == "pin"], "filled: said once"
+
+
+# ---- a pullback with its own structure: lower high, lower low
+FALL = BASE + [candle(14.0, 13.6), candle(13.6, 13.2), candle(13.2, 13.55), candle(13.55, 13.3)]          # down from the top, a bounce (the lower high), down again
+ONE = FALL + [candle(13.3, 12.9)]                                                                          # closes under the low at 13.17: a lower low
+TWO = ONE + [candle(12.9, 13.2), candle(13.2, 13.0), candle(13.0, 12.6)]                                   # and one more
+OVER = TWO + [candle(12.6, 12.95), candle(12.95, 13.4)]                                                    # two green candles, past the last lower high (13.23)
+
+
+def why(cs, **params):
+    return [(x["i"], x["why"], x["dir"]) for x in shiftzones.analyse(frame(cs), **params)["extra"] if x["i"] >= len(BASE)]
+
+
+def test_each_low_broken_in_a_pullback_is_bought_and_two_green_candles_end_it():
+    first, second, over = len(ONE) - 1, len(TWO) - 1, len(OVER) - 1
+    assert why(OVER) == [x for x in why(OVER) if x[0] < first] + [(first, "lower", 1), (second, "lower", 1), (over, "turn", 1)]
+    assert [s for s in signals(OVER, **{}) if s[0] >= first] == [(first, "CALL"), (second, "CALL"), (over, "CALL")]
+    assert [s for s in signals(mirror(OVER), **{}) if s[0] >= first] == [(first, "PUT"), (second, "PUT"), (over, "PUT")]       # down-trend: higher highs
+    assert not [x for x in why(OVER, pull=0) if x[1] in ("lower", "turn")]
+
+
+def test_a_low_broken_into_the_lower_half_of_a_demand_zone_is_not_bought():
+    z = demand_zone(BASE)
+    mid = (z["lo"] + z["hi"]) / 2
+    top_half, under = FALL + [candle(13.3, mid + 0.03)], FALL + [candle(13.3, mid - 0.03)]
+    assert (len(FALL), "lower", 1) in why(top_half)
+    assert not [x for x in why(under) if x[1] == "lower"]
+
+
+def test_the_meter_lists_the_broken_low_and_the_end_of_the_pullback():
+    w = next(x for x in shiftzones.watch(frame(FALL)) if x["kind"] == "lower")
+    assert w["dir"] == "CALL" and w["level"] < 13.17 and w["level"] > 13.1
+    inside = shiftzones.watch(frame(TWO + [candle(12.6, 12.95)]))
+    assert {x["kind"] for x in inside} <= {"zone", "fill", "lower", "turn", "pin"}, inside
+    t = next(x for x in inside if x["kind"] == "turn")
+    assert t["prior"] and t["dir"] == "CALL" and 13.2 < t["level"] < 13.3
+
+
+# ---- momentum from a live zone
+RUNUP = SETUP + chart(11.2, 13.0, per=6)                          # back on the demand zone at 11, then hard up from it
+WEAK, FIRM = candle(13.0, 12.85), candle(12.85, 13.2)
+
+
+def test_a_weak_candle_against_a_run_off_a_live_zone_is_taken_back_and_bought():
+    cs = RUNUP + [WEAK, FIRM]
+    at = len(cs) - 1
+    an = shiftzones.analyse(frame(cs))
+    assert an["boxes"][at - 1], "the case that matters: price is still inside a sideways box"
+    assert (at, "momentum", 1) in [(x["i"], x["why"], x["dir"]) for x in an["extra"]]
+    assert (at - 1, 1) in an["surge"], "buyers are still in charge on the weak red candle"
+    down = shiftzones.analyse(frame(mirror(cs)))
+    assert (at, "momentum", -1) in [(x["i"], x["why"], x["dir"]) for x in down["extra"]]
+    assert not [x for x in shiftzones.analyse(frame(cs), mom_look=0)["extra"] if x["why"] == "momentum"]
+    w = next(x for x in shiftzones.watch(frame(cs[:-1])) if x["kind"] == "momentum")
+    assert w["dir"] == "CALL" and abs(w["level"] - 13.0) < 1e-9, w
+    top = next(x for x in shiftzones.watch(frame(cs[:-1])) if x["kind"] == "edge" and x["dir"] == "PUT")
+    assert abs(top["flip"] - 13.0) < 1e-9, "the box top gives no PUT while the red candle holds above this"
+
+
+def test_nothing_is_sold_from_a_weak_candle_against_a_run_off_demand():
+    for seed in range(3):
+        an = shiftzones.analyse(frame(walk(1500, seed)))
+        said = [(x["i"], x["dir"]) for x in an["extra"]] + [(i, 1 if z["kind"] == "demand" else -1) for z in an["zones"] for i in z["confirms"]]
+        assert an["surge"] and not [(i, d) for i, d in said if (i, -d) in an["surge"]]

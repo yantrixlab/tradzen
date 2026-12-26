@@ -500,7 +500,7 @@
       }
       S.judgedStamp = stamp;
       if (!j.supported) { S.judge = { ok: false, why: 'this strategy or timeframe cannot be checked on the chart: only the server\'s own signals are used' }; return; }
-      S.judge = { ok: true, key: `${symbol}|${tf}|${key}`, at: Date.now(), t: last.t + tf, tf, symbol, dir: j.dir, near: !!j.near, trend: j.trend, range: j.range || null, watch: Array.isArray(j.watch) ? j.watch : null };
+      S.judge = { ok: true, key: `${symbol}|${tf}|${key}`, at: Date.now(), t: last.t + tf, tf, symbol, dir: j.dir, near: !!j.near, trend: j.trend, pullback: j.pullback, momentum: j.momentum, range: j.range || null, watch: Array.isArray(j.watch) ? j.watch : null };
       if (j.signal) await handleSignal(j.signal);
     } finally { S.judging = false; render(); }
   }
@@ -550,12 +550,13 @@
     const a = acct(), sc = S.scan;
     if (!a.autoSwitch || !sc) return '';
     if (sc.alone) return '<div class="tone-ask">Pair switching: open more currency pair tabs on Quotex (with a payout of your lowest or more).</div>';
-    return `<div class="mut">Pair switching: ${S.judge.near ? 'something can still signal here, so it waits' : `${sc.quiet} of ${a.switchAfter} candles without a setup`}.</div>`;
+    return `<div class="mut">Pair switching: ${sc.waiting ? 'a setup has started here, so it stays a little longer' : `${sc.quiet} of ${a.switchAfter} candles without a setup`}.</div>`;
   };
 
   // ------------------------------------------------------------------ nothing to trade here: look at another pair
-  const NEAR_MAX = 8;                                         // the most candles spent waiting beside a zone for its confirming candle
-  /** When "switch pair" is on: after `switchAfter` candles with no setup on the pair on screen, the next open pair tab is selected. A pair where price is at a zone is waited on.
+  const NEAR_MAX = 2;                                         // the most extra candles spent on a pair where a set-up has started (never more than `switchAfter`)
+  /** When "switch pair" is on: after `switchAfter` candles with no setup on the pair on screen, the next open pair tab is selected. A pair where a set-up has started
+   *  (core.setupStarted) is given a little longer.
    *  Never while a trade is open or being placed. */
   async function scanPairs() {
     const a = acct();
@@ -568,8 +569,10 @@
     if (j && j.ok && j.key.startsWith(`${symbol}|${tf}|`) && j.t >= sc.from && j.t !== sc.last) {          // only candles that closed while on this pair
       sc.last = j.t;
       if (j.dir === 'CALL' || j.dir === 'PUT') { sc.quiet = 0; sc.near = 0; }
-      else if (j.near && sc.near < NEAR_MAX) sc.near++;
-      else sc.quiet++;
+      else {
+        sc.waiting = (j.watch ? C.setupStarted(j.watch) : !!j.near) && sc.near < Math.min(NEAR_MAX, a.switchAfter);
+        if (sc.waiting) sc.near++; else sc.quiet++;
+      }
     }
     const silent = sc.last === null && Date.now() - sc.since > (a.switchAfter + 4) * tf * 1000;          // this pair could not be checked at all (no candles for it)
     if (sc.quiet < a.switchAfter && !silent) return;
@@ -662,6 +665,8 @@
     const last = res && res.ok && res.judged ? res.judged : held && held.t >= end ? held : null;
     if (!last) return held && typeof held.trend === 'number' ? 'unchecked' : false;
     if (last.range) return 'sideways';
+    if (last.momentum && (ev.direction === 'CALL') !== (last.momentum > 0)) return 'momentum';       // price is running hard the other way from a live zone
+    if (last.pullback && (ev.direction === 'CALL') === (last.pullback > 0)) return 'pullback';       // the strategy buys each new low there: not every candle
     const seen = last.trend;
     return (ev.direction === 'CALL' && seen < 0) ? 'down' : (ev.direction === 'PUT' && seen > 0) ? 'up' : false;
   }
@@ -675,7 +680,7 @@
     const again = last && (!C.noLimit(acct()) || (last.mtg ? e.status === 'draw' : e.status === 'loss'));      // (a draw of the one trade at once lost nothing: it is taken again)
     const turned = lad.step && acct().mtgWhen === 'next' && again ? await trendTurned(last) : false;
     if (turned && S.ledger.some((t) => t.status === 'open')) return;               // a new signal was taken while the trend was being asked: it carries the stake
-    if (turned) setStatus('idle', `${C.recoveryName(acct())} step ${lad.step}: ${turned === 'sideways' ? 'the market is sideways now' : turned === 'unchecked' ? 'the trend could not be checked on the last candle' : `the trend is now ${turned}`}, so no ${last.direction} again. Waiting for a new signal.`);
+    if (turned) setStatus('idle', `${C.recoveryName(acct())} step ${lad.step}: ${turned === 'sideways' ? 'the market is sideways now' : turned === 'unchecked' ? 'the trend could not be checked on the last candle' : turned === 'pullback' ? 'price is in a pullback' : turned === 'momentum' ? 'momentum is against it' : `the trend is now ${turned}`}, so no ${last.direction} again. Waiting for a new signal.`);
     else if (lad.step && acct().mtgWhen === 'next' && again && nowS() - (e.expireAt || 0) < 30) {
       await handleSignal(reentry(S.ladderEv.ev, lad));
       if (S.ledger.some((t) => t.status === 'open')) return;                        // placed. If a limit or the page stopped it, the box still has to show what comes next
@@ -1224,7 +1229,7 @@
   }
   /** The meter for a pin bar's wick waiting to be filled, a filled pullback being followed through, a breakout being covered again, a bounce about to be taken back or to fail, a candle / swing about to be filled, or a swing level come back to. */
   function otherCard(j, s, live, rem, stop, trend) {
-    const w = s.item, up = s.dir === 'CALL', brk = w.kind === 'break', retest = w.kind === 'retest', take = w.kind === 'take', kept = w.kind === 'held', pin = w.kind === 'pin', follow = w.kind === 'follow', cover = w.kind === 'cover', what = w.what === 'swing' ? 'swing' : w.what === 'two' ? 'two candles' : 'candle';
+    const w = s.item, up = s.dir === 'CALL', brk = w.kind === 'break', retest = w.kind === 'retest', take = w.kind === 'take', kept = w.kind === 'held', pin = w.kind === 'pin', lower = w.kind === 'lower', momentum = w.kind === 'momentum', turn = w.kind === 'turn', follow = w.kind === 'follow', cover = w.kind === 'cover', what = w.what === 'swing' ? 'swing' : w.what === 'two' ? 'two candles' : 'candle';
     const title = s.stage === 'both' ? 'Both sides at once: no signal' : `${up ? '▲ CALL' : '▼ PUT'} ${s.stage === 'ready' ? 'ready' : s.stage === 'building' ? 'building' : 'waiting'}`;
     const colour = up ? 'green' : 'red', swing = up ? 'swing high' : 'swing low';
     if (w.kind === 'edge') {
@@ -1237,7 +1242,10 @@
         + `<div class="mt-f">How much of your rule this candle meets now. Not a chance of winning. ${esc(trend)}</div>`, s.score);
     }
     const need = s.stage === 'both' ? 'Strength both ways is indecision.'
-      : s.stage === 'ready' ? (stop ? 'Ready, but the bot is paused and will not trade it.' : `${pin ? 'The pin bar wick is filled' : kept ?'The old ' + swing + ' held' : take ? (up ? 'Buyers' : 'Sellers') + ' took the whole bounce back' : brk ? 'The weak bounce is failing' : follow ? (up ? 'Buyers' : 'Sellers') + ' answered the filled pullback' : cover ? `The last ${up ? 'green' : 'red'} candle is covered` : retest ? 'The old ' + swing + ' held' : `The last ${what} ${w.what === 'two' ? 'are' : 'is'} filled`}. If it closes like this, the bot ${up ? 'buys' : 'sells'} at the next open.`)
+      : s.stage === 'ready' ? (stop ? 'Ready, but the bot is paused and will not trade it.' : `${momentum ? (up ? 'Buyers' : 'Sellers') + ' are still in charge' : lower ? 'A new ' + (up ? 'lower low' : 'higher high') + ' in the pullback' : turn ? 'The pullback is over' : pin ? 'The pin bar wick is filled' : kept ?'The old ' + swing + ' held' : take ? (up ? 'Buyers' : 'Sellers') + ' took the whole bounce back' : brk ? 'The weak bounce is failing' : follow ? (up ? 'Buyers' : 'Sellers') + ' answered the filled pullback' : cover ? `The last ${up ? 'green' : 'red'} candle is covered` : retest ? 'The old ' + swing + ' held' : `The last ${what} ${w.what === 'two' ? 'are' : 'is'} filled`}. If it closes like this, the bot ${up ? 'buys' : 'sells'} at the next open.`)
+      : momentum ? `Price is running ${up ? 'up from a demand' : 'down from a supply'} zone: a firm ${colour} candle closing ${up ? 'above' : 'below'} ${price(w.level)} takes the ${up ? 'red' : 'green'} one back.`
+      : lower ? `Pullback: a ${up ? 'red' : 'green'} candle closing ${up ? 'under' : 'over'} ${price(w.level)} ${up ? 'buys' : 'sells'}.`
+      : turn ? `Two ${colour} candles, closing ${up ? 'above' : 'below'} ${price(w.level)}, end the pullback.`
       : pin ? `The pin bar wick is still open: a ${up ? 'red' : 'green'} candle reaching ${price(w.reach)} fills it.`
       : retest ? (s.touched ?`At the old ${swing} ${price(w.level)}: needs a firm ${colour} candle that takes back ${Math.round(w.cover * 100)}% of the last ${up ? 'red' : 'green'} one.`
         : `Needs to come back ${up ? 'down' : 'up'} to the old ${swing} ${price(w.level)}, then a firm ${colour} candle.`)
@@ -1250,7 +1258,7 @@
       : `${up ? 'Up' : 'Down'}-trend: a ${up ? 'red' : 'green'} candle reaching ${price(w.level)} fills the last ${what}.`;
     const chips = `<div class="mt-ch">${s.checks.map((c) => `<span class="${c.ok ? 'ok' : ''}">${c.ok ? '✓' : '○'} ${esc(c.label)}</span>`).join('')}</div>`;
     return card(up ? 'up' : 'dn', s.stage, title, need, rem,
-      picture({ dir: s.dir, beat: { o: w.ref[1], h: w.ref[2], l: w.ref[3], c: w.ref[4] }, beatName: pin ? 'pin bar' : kept ? 'breakout' : follow ? 'fill' : cover ? `last ${up ? 'green' : 'red'}` : brk ? 'weak bounce' : take ? 'bounce' : retest ? `last ${up ? 'red' : 'green'}` : 'last ' + what, signal: live, zone: brk || take ? w : null, level: brk || follow ? null : cover ? s.reach : w.level }) + chips +
+      picture({ dir: s.dir, beat: { o: w.ref[1], h: w.ref[2], l: w.ref[3], c: w.ref[4] }, beatName: momentum || lower || turn ? 'last' : pin ? 'pin bar' : kept ? 'breakout' : follow ? 'fill' : cover ? `last ${up ? 'green' : 'red'}` : brk ? 'weak bounce' : take ? 'bounce' : retest ? `last ${up ? 'red' : 'green'}` : 'last ' + what, signal: live, zone: brk || take ? w : null, level: brk || follow ? null : cover ? s.reach : w.level }) + chips +
       `<div class="mt-f">How much of your rule this candle meets now. Not a chance of winning. ${esc(trend)}</div>`, s.score);
   }
   const price = (v) => +(+v).toFixed(v >= 100 ? 3 : 5);

@@ -550,4 +550,37 @@ assert.deepStrictEqual(C.parseOrders('balance/update', { liveBalance: 5 }), []);
   assert.strictEqual(at(d, 26.25, 26.4, 26.23, 26.35).stage, 'building');
 }
 
+// ---- a pullback: one more low broken, or two candles that end it
+{
+  const at = (w, o, h, l, c) => C.setupState([w], { o, h, l, c }).stage;
+  const low = { kind: 'lower', dir: 'CALL', level: 13.1, floor: 11.2, ref: [0, 13.3, 13.4, 13.2, 13.25] };
+  assert.strictEqual(at(low, 13.25, 13.3, 12.9, 13.0), 'ready');
+  assert.strictEqual(at(low, 13.25, 13.3, 13.15, 13.2), 'building', 'red, not under the low yet');
+  assert.strictEqual(at(low, 13.0, 13.3, 12.9, 13.2), 'waiting', 'green');
+  assert.strictEqual(at(low, 13.25, 13.3, 11.0, 11.1), 'building', 'through the zone: not bought');
+  const turn = { kind: 'turn', dir: 'CALL', level: 13.23, prior: true, ref: [0, 12.6, 13.0, 12.55, 12.95] };
+  assert.strictEqual(at(turn, 12.95, 13.45, 12.9, 13.4), 'ready');
+  assert.strictEqual(at({ ...turn, prior: false }, 12.95, 13.45, 12.9, 13.4), 'building', 'only one green candle so far');
+  assert(C.setupStarted([turn]) && !C.setupStarted([low]));
+}
+
+// ---- momentum from a live zone: the weak candle against it is taken back whole
+{
+  const at = (w, o, h, l, c) => C.setupState([w], { o, h, l, c }).stage;
+  const m = { kind: 'momentum', dir: 'CALL', level: 13.0, body: 0.6, size: 0.05, beat: 0.15, ref: [0, 13.0, 13.03, 12.82, 12.85] };
+  assert.strictEqual(at(m, 12.85, 13.23, 12.82, 13.2), 'ready');
+  assert.strictEqual(at(m, 12.85, 13.0, 12.82, 12.95), 'building', 'green, has not taken the red one back');
+  assert.strictEqual(at(m, 12.85, 12.9, 12.6, 12.7), 'waiting', 'red');
+  assert(C.setupStarted([m]) && !C.setupStarted([{ ...m, far: true }]));
+}
+
+// ---- is a pair worth one more candle?
+{
+  const st = C.setupStarted;
+  assert(!st(null) && !st([]));
+  assert(!st([{ kind: 'cover', level: 1 }, { kind: 'fill', level: 1 }, { kind: 'held', level: 1 }, { kind: 'zone', level: null }]), 'what almost every chart has');
+  assert(st([{ kind: 'zone', level: 1 }]) && st([{ kind: 'follow' }]) && st([{ kind: 'pin', far: false }]) && st([{ kind: 'edge', far: false }]) && st([{ kind: 'retest', reach: null }]));
+  assert(!st([{ kind: 'pin', far: true }, { kind: 'edge', far: true }, { kind: 'retest', reach: 1.2 }]), 'still a way to go');
+}
+
 console.log('core tests passed');

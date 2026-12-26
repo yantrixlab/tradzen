@@ -327,6 +327,12 @@
       && !has(a.block, t.name) && (!names(a.allow).length || has(a.allow, t.name)));
   }
 
+  /** Has a set-up really started in the server's watch list, so that this pair is worth one more candle? A zone with a candle waiting to be beaten, a pullback just filled, a pin
+   *  bar wick or a range edge the price is close to, a broken swing level the price is back at. A candle or run that COULD be filled, or price merely near a zone, is not: almost
+   *  every chart has one of those, and waiting on them left the bot sitting on one pair. */
+  const setupStarted = (watch) => (watch || []).some((w) => (!w.kind || w.kind === 'zone' ? w.level !== null && w.level !== undefined
+    : w.kind === 'follow' || (w.kind === 'turn' && w.prior) || (w.kind === 'momentum' && !w.far) || ((w.kind === 'pin' || w.kind === 'edge') && !w.far) || (w.kind === 'retest' && (w.reach === null || w.reach === undefined))));
+
   // ------------------------------------------------------------------ the decision
   const SKIP = (code, why, extra) => ({ action: 'skip', code, why, ...extra });
   const names = (s) => String(s || '').split(/[,\s;]+/).map((x) => x.trim().toLowerCase()).filter(Boolean);
@@ -550,6 +556,23 @@
         checks: [{ k: 'zone', label: `Pin bar in the ${call ? 'up' : 'down'}-trend`, ok: true }, { k: 'colour', label: call ? 'Red candle' : 'Green candle', ok: colour },
           { k: 'cover', label: 'Fills the pin bar wick', ok: colour && reached }] };
     }
+    if (w.kind === 'momentum') {
+      const colour = call ? c > o : c < o, past = call ? c > w.level : c < w.level, big = rng > 0 && body >= w.body * rng - eps && body >= w.size - eps && body > w.beat, ready = colour && past && big;
+      return { stage: ready ? 'ready' : colour ? 'building' : 'waiting', dir: w.dir, score: ready ? 100 : colour ? 40 + 25 * (past + big) : 10, item: w, past, big,
+        checks: [{ k: 'zone', label: `Momentum from ${call ? 'demand' : 'supply'}`, ok: true }, { k: 'colour', label: call ? 'Green candle' : 'Red candle', ok: colour },
+          { k: 'beyond', label: `Closes ${call ? 'above' : 'below'}`, ok: colour && past }, { k: 'body', label: 'Takes it back', ok: colour && big }] };
+    }
+    if (w.kind === 'lower') {
+      const colour = call ? c < o : c > o, past = call ? c < w.level : c > w.level, held = typeof w.floor !== 'number' || (call ? c >= w.floor : c <= w.floor), ready = colour && past && held;
+      return { stage: ready ? 'ready' : colour ? 'building' : 'waiting', dir: w.dir, score: ready ? 100 : colour ? 50 : 10, item: w, past,
+        checks: [{ k: 'zone', label: `Pullback in the ${call ? 'up' : 'down'}-trend`, ok: true }, { k: 'colour', label: call ? 'Red candle' : 'Green candle', ok: colour },
+          { k: 'cover', label: `Breaks the last ${call ? 'low' : 'high'}`, ok: colour && past }, { k: 'floor', label: 'Zone holds', ok: held }] };
+    }
+    if (w.kind === 'turn') {
+      const colour = call ? c > o : c < o, past = call ? c > w.level : c < w.level, ready = colour && past && !!w.prior;
+      return { stage: ready ? 'ready' : colour ? 'building' : 'waiting', dir: w.dir, score: ready ? 100 : colour ? (w.prior ? 70 : 40) : 10, item: w, past,
+        checks: [{ k: 'zone', label: 'First candle', ok: !!w.prior }, { k: 'colour', label: call ? 'Second green' : 'Second red', ok: colour }, { k: 'beyond', label: `Closes ${call ? 'above' : 'below'}`, ok: colour && past }] };
+    }
     if (w.kind === 'follow') {
       const colour = call ? c > o : c < o;
       return { stage: colour ? 'ready' : 'waiting', dir: w.dir, score: colour ? 100 : 10, item: w,
@@ -642,6 +665,6 @@
     return null;
   }
 
-  const api = { KOKORO_VOICES, kokoroVoice, TARGET_KINDS, dayStart, targetOf, rankVoices, pickVoice, pauseReason, expiryPlan, setupState, switchCandidates, noLimit, RECOVERY, FIB, ladderState, recoveryStake, ladderPlan, recoveryName, DEFAULT_ACCOUNT, DEFAULT_GLOBAL, PROOF, MODES, STAKE_KINDS, normalizeAccount, normalizeConfig, breakEven, wilson, recordOf, proofOf, explain, dayKey, todayStats, decide, settle, parseOrders, pct, money, norm, reportDelta, decisionKey, strategyKey, speech };
+  const api = { KOKORO_VOICES, kokoroVoice, TARGET_KINDS, dayStart, targetOf, rankVoices, pickVoice, pauseReason, expiryPlan, setupState, setupStarted, switchCandidates, noLimit, RECOVERY, FIB, ladderState, recoveryStake, ladderPlan, recoveryName, DEFAULT_ACCOUNT, DEFAULT_GLOBAL, PROOF, MODES, STAKE_KINDS, normalizeAccount, normalizeConfig, breakEven, wilson, recordOf, proofOf, explain, dayKey, todayStats, decide, settle, parseOrders, pct, money, norm, reportDelta, decisionKey, strategyKey, speech };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.TZB_CORE = api;
 })(typeof window !== 'undefined' ? window : globalThis);
