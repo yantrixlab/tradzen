@@ -12,7 +12,7 @@ from test_tenancy import balance, closed  # noqa: E402
 
 
 def qh(uid: str) -> str:
-    """What the extension sends: SHA-256 of the account number with the fixed prefix (see extension/background.js)."""
+    """What the extension sends: SHA-256 of the account number with the fixed prefix (see bot-extension/feed.js)."""
     return hashlib.sha256(("tradzen-qx-v1:" + uid).encode()).hexdigest()
 
 

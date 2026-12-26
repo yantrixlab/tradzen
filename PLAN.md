@@ -8,7 +8,7 @@
   and only enabled for signals if it shows an out-of-sample edge over break-even.
 
 ## 0b. Phase 0 result (browser route confirmed, 2026-11-10)
-- pyquotex login from this PC is blocked by a Cloudflare challenge (403) → **primary route is now the read-only browser extension** (`extension/`),
+- pyquotex login from this PC is blocked by a Cloudflare challenge (403) → **primary route is now the read-only browser extension** (then `extension/`, now `bot-extension/`),
   which observes the logged-in tab's own socket `wss://ws2.quotex.com/socket.io/` (socket.io; binary frames = `0x04` + JSON).
 - Confirmed live on demo-trade: 92 instruments (62 OTC, 30 live – all live closed at the time of the test), payout 20–95 %.
 - Tick stream `quotes/stream`: `[[symbol, serverTs, price, dir(0/1)]]`, ≈2.4 ticks/s on AUDNZD_otc, max gap 1.5 s. OTC candles are continuous
