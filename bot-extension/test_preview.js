@@ -31,6 +31,12 @@ const yellow = r.calls.filter((c) => c[0] === 'strokeRect' && c[2].stroke === '#
 assert.strictEqual(yellow.length, 1, 'the signal candle is boxed in yellow');
 assert(r.texts().includes(data.forming.c.toFixed(3)) || r.texts().some((t) => String(t).startsWith('10.05')), 'the last price is the running candle: ' + r.texts().join());
 
+// ---- a zone marked by an engulfed candle has its own colour
+r = recorder();
+P.draw(r.ctx, { ...data, zones: [{ ...data.zones[0], engulf: true }, { kind: 'supply', lo: 10.07, hi: 10.1, t0: candles[10].t, born: candles[11].t, t1: null, why: null, engulf: true }] }, 1200, 600);
+const edges = r.calls.filter((c) => c[0] === 'strokeRect').map((c) => c[2].stroke);
+assert(edges.includes('#00d5ff') && edges.includes('#ff9500') && !edges.includes('#22ff55') && !edges.includes('#ff1f8f'), edges.join());
+
 // ---- swing levels price may come back to are drawn as lines
 r = recorder();
 P.draw(r.ctx, { ...data, levels: [{ t: candles[30].t, price: 10.05, dir: -1 }, { t: candles[30].t, price: 99, dir: -1 }] }, 1200, 600);

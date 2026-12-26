@@ -1235,7 +1235,7 @@
   }
   /** The meter for a pin bar's wick waiting to be filled, a filled pullback being followed through, a breakout being covered again, a bounce about to be taken back or to fail, a candle / swing about to be filled, or a swing level come back to. */
   function otherCard(j, s, live, rem, stop, trend) {
-    const w = s.item, up = s.dir === 'CALL', brk = w.kind === 'break', retest = w.kind === 'retest', take = w.kind === 'take', kept = w.kind === 'held', pin = w.kind === 'pin', lower = w.kind === 'lower', momentum = w.kind === 'momentum', turn = w.kind === 'turn', follow = w.kind === 'follow', cover = w.kind === 'cover', what = w.what === 'swing' ? 'swing' : w.what === 'two' ? 'two candles' : 'candle';
+    const w = s.item, up = s.dir === 'CALL', brk = w.kind === 'break', retest = w.kind === 'retest', take = w.kind === 'take', kept = w.kind === 'held', pin = w.kind === 'pin', lower = w.kind === 'lower', momentum = w.kind === 'momentum', turn = w.kind === 'turn', rejected = w.kind === 'rejected', follow = w.kind === 'follow', cover = w.kind === 'cover', what = w.what === 'swing' ? 'swing' : w.what === 'two' ? 'two candles' : 'candle';
     const title = s.stage === 'both' ? 'Both sides at once: no signal' : `${up ? '▲ CALL' : '▼ PUT'} ${s.stage === 'ready' ? 'ready' : s.stage === 'building' ? 'building' : 'waiting'}`;
     const colour = up ? 'green' : 'red', swing = up ? 'swing high' : 'swing low';
     if (w.kind === 'edge') {
@@ -1248,7 +1248,8 @@
         + `<div class="mt-f">How much of your rule this candle meets now. Not a chance of winning. ${esc(trend)}</div>`, s.score);
     }
     const need = s.stage === 'both' ? 'Strength both ways is indecision.'
-      : s.stage === 'ready' ? (stop ? 'Ready, but the bot is paused and will not trade it.' : `${momentum ? (up ? 'Buyers' : 'Sellers') + ' are still in charge' : lower ? 'A new ' + (up ? 'lower low' : 'higher high') + ' in the pullback' : turn ? 'The pullback is over' : pin ? 'The pin bar wick is filled' : kept ?'The old ' + swing + ' held' : take ? (up ? 'Buyers' : 'Sellers') + ' took the whole bounce back' : brk ? 'The weak bounce is failing' : follow ? (up ? 'Buyers' : 'Sellers') + ' answered the filled pullback' : cover ? `The last ${up ? 'green' : 'red'} candle is covered` : retest ? 'The old ' + swing + ' held' : `The last ${what} ${w.what === 'two' ? 'are' : 'is'} filled`}. If it closes like this, the bot ${up ? 'buys' : 'sells'} at the next open.`)
+      : s.stage === 'ready' ? (stop ? 'Ready, but the bot is paused and will not trade it.' : `${rejected ? (up ? 'Buyers' : 'Sellers') + ' took the zone and ' + (up ? 'sellers' : 'buyers') + ' could not answer' : momentum ? (up ? 'Buyers' : 'Sellers') + ' are still in charge' : lower ? 'A new ' + (up ? 'lower low' : 'higher high') + ' in the pullback' : turn ? 'The pullback is over' : pin ? 'The pin bar wick is filled' : kept ?'The old ' + swing + ' held' : take ? (up ? 'Buyers' : 'Sellers') + ' took the whole bounce back' : brk ? 'The weak bounce is failing' : follow ? (up ? 'Buyers' : 'Sellers') + ' answered the filled pullback' : cover ? `The last ${up ? 'green' : 'red'} candle is covered` : retest ? 'The old ' + swing + ' held' : `The last ${what} ${w.what === 'two' ? 'are' : 'is'} filled`}. If it closes like this, the bot ${up ? 'buys' : 'sells'} at the next open.`)
+      : rejected ? `${up ? 'A green candle engulfed one at demand' : 'A red candle engulfed one at supply'}: a ${up ? 'red' : 'green'} one that stays ${up ? 'above' : 'below'} ${price(w.level)} without a new ${up ? 'low' : 'high'} ${up ? 'buys' : 'sells'}.`
       : momentum ? `Price is running ${up ? 'up from a demand' : 'down from a supply'} zone: a firm ${colour} candle closing ${up ? 'above' : 'below'} ${price(w.level)} takes the ${up ? 'red' : 'green'} one back.`
       : lower ? `Pullback: a ${up ? 'red' : 'green'} candle closing ${up ? 'under' : 'over'} ${price(w.level)} ${up ? 'buys' : 'sells'}.`
       : turn ? `Two ${colour} candles, closing ${up ? 'above' : 'below'} ${price(w.level)}, end the pullback.`
@@ -1264,7 +1265,7 @@
       : `${up ? 'Up' : 'Down'}-trend: a ${up ? 'red' : 'green'} candle reaching ${price(w.level)} fills the last ${what}.`;
     const chips = `<div class="mt-ch">${s.checks.map((c) => `<span class="${c.ok ? 'ok' : ''}">${c.ok ? '✓' : '○'} ${esc(c.label)}</span>`).join('')}</div>`;
     return card(up ? 'up' : 'dn', s.stage, title, need, rem,
-      picture({ dir: s.dir, beat: { o: w.ref[1], h: w.ref[2], l: w.ref[3], c: w.ref[4] }, beatName: momentum || lower || turn ? 'last' : pin ? 'pin bar' : kept ? 'breakout' : follow ? 'fill' : cover ? `last ${up ? 'green' : 'red'}` : brk ? 'weak bounce' : take ? 'bounce' : retest ? `last ${up ? 'red' : 'green'}` : 'last ' + what, signal: live, zone: brk || take ? w : null, level: brk || follow ? null : cover ? s.reach : w.level }) + chips +
+      picture({ dir: s.dir, beat: { o: w.ref[1], h: w.ref[2], l: w.ref[3], c: w.ref[4] }, beatName: rejected ? 'engulfing' : momentum || lower || turn ? 'last' : pin ? 'pin bar' : kept ? 'breakout' : follow ? 'fill' : cover ? `last ${up ? 'green' : 'red'}` : brk ? 'weak bounce' : take ? 'bounce' : retest ? `last ${up ? 'red' : 'green'}` : 'last ' + what, signal: live, zone: brk || take || rejected ? w : null, level: brk || follow ? null : cover ? s.reach : w.level }) + chips +
       `<div class="mt-f">How much of your rule this candle meets now. Not a chance of winning. ${esc(trend)}</div>`, s.score);
   }
   const price = (v) => +(+v).toFixed(v >= 100 ? 3 : 5);

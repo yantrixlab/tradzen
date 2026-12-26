@@ -331,7 +331,7 @@
    *  bar wick or a range edge the price is close to, a broken swing level the price is back at. A candle or run that COULD be filled, or price merely near a zone, is not: almost
    *  every chart has one of those, and waiting on them left the bot sitting on one pair. */
   const setupStarted = (watch) => (watch || []).some((w) => (!w.kind || w.kind === 'zone' ? w.level !== null && w.level !== undefined
-    : w.kind === 'follow' || (w.kind === 'turn' && w.prior) || (w.kind === 'momentum' && !w.far) || ((w.kind === 'pin' || w.kind === 'edge') && !w.far) || (w.kind === 'retest' && (w.reach === null || w.reach === undefined))));
+    : w.kind === 'follow' || (w.kind === 'turn' && w.prior) || w.kind === 'rejected' || (w.kind === 'momentum' && !w.far) || ((w.kind === 'pin' || w.kind === 'edge') && !w.far) || (w.kind === 'retest' && (w.reach === null || w.reach === undefined))));
 
   // ------------------------------------------------------------------ the decision
   const SKIP = (code, why, extra) => ({ action: 'skip', code, why, ...extra });
@@ -572,6 +572,12 @@
       const colour = call ? c > o : c < o, past = call ? c > w.level : c < w.level, ready = colour && past && !!w.prior;
       return { stage: ready ? 'ready' : colour ? 'building' : 'waiting', dir: w.dir, score: ready ? 100 : colour ? (w.prior ? 70 : 40) : 10, item: w, past,
         checks: [{ k: 'zone', label: 'First candle', ok: !!w.prior }, { k: 'colour', label: call ? 'Second green' : 'Second red', ok: colour }, { k: 'beyond', label: `Closes ${call ? 'above' : 'below'}`, ok: colour && past }] };
+    }
+    if (w.kind === 'rejected') {                 // after an engulfing at a zone: the other colour, short of its open, no new high (low)
+      const colour = call ? c < o : c > o, short_ = call ? c > w.level : c < w.level, held = call ? l >= w.cap - eps : h <= w.cap + eps, ready = colour && short_ && held;
+      return { stage: ready ? 'ready' : colour ? 'building' : 'waiting', dir: w.dir, score: ready ? 100 : colour ? 40 + 25 * (short_ + held) : 10, item: w, short: short_, held,
+        checks: [{ k: 'zone', label: `Engulfed at ${call ? 'demand' : 'supply'}`, ok: true }, { k: 'colour', label: call ? 'Red candle' : 'Green candle', ok: colour },
+          { k: 'back', label: 'Not taken back', ok: colour && short_ }, { k: 'floor', label: `No new ${call ? 'low' : 'high'}`, ok: held }] };
     }
     if (w.kind === 'follow') {
       const colour = call ? c > o : c < o;

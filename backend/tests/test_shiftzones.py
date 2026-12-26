@@ -60,7 +60,7 @@ SETUP = BASE + BACK
 
 
 def demand_zone(cs):
-    return next(z for z in shiftzones.analyse(frame(cs))["zones"] if z["kind"] == "demand" and abs(z["lo"] - 10.97) < 0.05)
+    return next(z for z in shiftzones.analyse(frame(cs))["zones"] if z["kind"] == "demand" and z["from"] != "engulf" and abs(z["lo"] - 10.97) < 0.05)
 
 
 def test_the_break_of_the_last_high_draws_demand_where_that_move_started():
@@ -438,8 +438,9 @@ def test_a_market_going_back_and_forth_is_sideways_and_one_leg_there_and_back_is
     assert shiftzones.sideways(frame(out)) is None and shiftzones.trend(frame(out)) == 1
     down = RANGE + chart(12.6, 11.5, per=4)
     assert shiftzones.sideways(frame(down)) is None and shiftzones.trend(frame(down), prove=0) == -1
-    assert shiftzones.trend(frame(down)) == 1, "out of the bottom once: not proven"
-    assert shiftzones.trend(frame(down + chart(11.5, 11.9, per=2) + chart(11.9, 11.0, per=3))) == -1     # a pullback and a second lower low
+    assert shiftzones.trend(frame(down), prove_run=0) == 1, "out of the bottom once: not proven"
+    assert shiftzones.trend(frame(down + chart(11.5, 11.9, per=2) + chart(11.9, 11.0, per=3)), prove_run=0) == -1     # a pullback and a second lower low
+    assert shiftzones.trend(frame(down)) == -1, "four strong red candles back to back prove it on their own"
 
 
 def test_in_a_sideways_market_only_the_edges_are_traded():
@@ -500,6 +501,10 @@ def test_the_watch_list_says_what_the_running_candle_has_to_do():
                     continue
                 if x["kind"] == "turn":
                     if x["prior"] and (c > o and c > x["level"] if call else c < o and c < x["level"]):
+                        got.add(x["dir"])
+                    continue
+                if x["kind"] == "rejected":                          # the candle after an engulfing at a zone: no new high (low), not taken back
+                    if (c < o and c > x["level"] and l >= x["cap"] if call else c > o and c < x["level"] and h <= x["cap"]):
                         got.add(x["dir"])
                     continue
                 if x["kind"] == "follow":
@@ -725,4 +730,59 @@ def test_a_break_that_fails_to_make_the_second_high_gives_the_old_side_again():
     assert [x for x in every(again) if x[0] >= len(TURNING)] == [(len(again) - 1, "PUT")], every(again)
     assert [x for x in every(mirror(again)) if x[0] >= len(TURNING)] == [(len(again) - 1, "CALL")]
     assert shiftzones.trend(frame(failed + [candle(11.25, 12.1)])) == 1                # it can still be proven later
+
+
+# ---- engulfed candles, a rejection at a zone, and strength as proof
+def test_a_big_candle_that_takes_a_whole_one_back_marks_it_as_a_zone():
+    up = chart(10, 12, 11, 14, per=8)
+    green = candle(14.0, 14.3, 14.35, 13.95)
+    big = candle(14.3, 13.2)                                                           # red, closing under the whole green candle
+    cs = up + [green, big]
+    z = [x for x in shiftzones.analyse(frame(cs))["zones"] if x["engulf"] and x["base"] == len(cs) - 2]
+    assert [(x["kind"], round(x["lo"], 2), round(x["hi"], 2)) for x in z] == [("supply", 13.95, 14.35)], z
+    d = [x for x in shiftzones.analyse(frame(mirror(cs)))["zones"] if x["engulf"] and x["base"] == len(cs) - 2]
+    assert [x["kind"] for x in d] == ["demand"], d
+    assert not [x for x in shiftzones.analyse(frame(cs), engulf_atr=0)["zones"] if x["engulf"]]
+    short = up + [green, candle(14.3, 13.97)]                                          # does not close past its low
+    assert not [x for x in shiftzones.analyse(frame(short))["zones"] if x["engulf"] and x["base"] == len(cs) - 2]
+
+
+# a down-trend that left a supply zone behind, then a rally back to it
+SELL = chart(16, 12, 13, 10, per=8)
+
+
+def at_supply():
+    """(the chart up to the engulfing candle, the supply zone it stands at)"""
+    zone = next(z for z in shiftzones.analyse(frame(SELL))["zones"] if z["kind"] == "supply" and z["end"] is None)
+    lo = zone["lo"]
+    rally = chart(10, lo - 0.45, per=8)
+    green = candle(lo - 0.45, lo + 0.15, lo + 0.2, lo - 0.48)                           # reaches into the zone
+    red = candle(lo + 0.15, lo - 0.6)                                                   # and is taken back whole
+    return SELL + rally + [green, red], zone
+
+
+def test_a_green_candle_that_fails_after_an_engulfing_at_supply_is_a_put():
+    cs, zone = at_supply()
+    lo = zone["lo"]
+    weak = cs + [candle(lo - 0.6, lo - 0.3)]                                            # up, but no higher high and the red one is not taken back
+    at = len(weak) - 1
+    said = [(x["i"], x["dir"]) for x in shiftzones.analyse(frame(weak))["extra"] if x["why"] == "rejected"]
+    assert (at, -1) in said, said
+    assert (at, "PUT") in every(weak) and (at, "CALL") not in every(weak)
+    assert (at, "CALL") in every(mirror(weak))
+    strong = cs + [candle(lo - 0.6, lo + 0.3)]                                          # the buyers take it all back: nothing of the kind
+    assert not [x for x in shiftzones.analyse(frame(strong))["extra"] if x["why"] == "rejected" and x["i"] == at]
+    assert not [x for x in shiftzones.analyse(frame(weak), rejected=0)["extra"] if x["why"] == "rejected"]
+    w = next(x for x in shiftzones.watch(frame(cs)) if x["kind"] == "rejected")
+    assert w["dir"] == "PUT" and abs(w["cap"] - (lo + 0.2)) < 1e-9 and abs(w["level"] - (lo + 0.15)) < 1e-9, w
+
+
+def test_three_strong_candles_back_to_back_prove_a_break_without_a_second_high():
+    two = TURNING + [candle(10.7, 11.4), candle(11.4, 11.8)]                             # the break and one more strong one
+    three = two + [candle(11.8, 12.2)]
+    assert shiftzones.trend(frame(two)) == -1 and shiftzones.trend(frame(three)) == 1
+    assert shiftzones.trend(frame(mirror(three))) == -1
+    assert shiftzones.trend(frame(three), prove_run=0) == -1
+    small = two + [candle(11.8, 11.82)]                                                  # the third one is a nothing
+    assert shiftzones.trend(frame(small)) == -1
 

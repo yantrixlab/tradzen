@@ -1698,7 +1698,7 @@ class Engine:
         t = lambda i: rows[i]["t"]                        # noqa: E731
         box = an["boxes"][-1]                             # the sideways box price is in now, if it is
         out["range"] = None if box is None else {"top": box[0], "bottom": box[1], "t0": t(box[2])}
-        out["zones"] = [{"kind": z["kind"], "lo": z["lo"], "hi": z["hi"], "t0": t(z["base"]), "born": t(z["born"]), "t1": None if z["end"] is None else t(z["end"]), "why": z["why"]}
+        out["zones"] = [{"kind": z["kind"], "lo": z["lo"], "hi": z["hi"], "t0": t(z["base"]), "born": t(z["born"]), "t1": None if z["end"] is None else t(z["end"]), "why": z["why"], "engulf": z["engulf"]}
                         for z in an["zones"] if z["end"] is None or z["end"] >= first]
         found = {(i, "CALL" if z["kind"] == "demand" else "PUT") for z in an["zones"] for i in z["confirms"] if i >= first}
         found |= {(x["i"], "CALL" if x["dir"] > 0 else "PUT") for x in an["extra"] if x["i"] >= first}

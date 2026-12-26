@@ -10,7 +10,7 @@
   'use strict';
   const EVERY = 300;               // ms between redraws; a new pair or timeframe redraws at once
   const TOP_CLEAR = 142;           // px from the top of the window left free for Quotex's header and pair tabs
-  const COL = { bg: '#0f1424', grid: 'rgba(255,255,255,.06)', text: '#8a94a8', up: '#22c55e', dn: '#ef4444', demand: '#22ff55', supply: '#ff1f8f', label: '#ffe600', mark: '#ffe600', level: '#39ff14', line: '#ffffff', price: '#3b9dff' };
+  const COL = { bg: '#0f1424', grid: 'rgba(255,255,255,.06)', text: '#8a94a8', up: '#22c55e', dn: '#ef4444', demand: '#22ff55', supply: '#ff1f8f', engulfDemand: '#00d5ff', engulfSupply: '#ff9500', label: '#ffe600', mark: '#ffe600', level: '#39ff14', line: '#ffffff', price: '#3b9dff' };
 
   /** Where Quotex's chart is: the page's biggest canvas, running on to the right as far as the trade panel, below the pair tabs. */
   function chartRect(doc, win) {
@@ -80,12 +80,12 @@
     for (const z of data.zones || []) {
       if ((z.t1 !== null && z.t1 < first) || z.lo > hi || z.hi < lo) continue;
       const x0 = X(index(z.t0)) - slot / 2, x1 = z.t1 === null ? right : X(index(z.t1)) + slot / 2;
-      const y0 = clampY(z.hi), y1 = clampY(z.lo), col = z.kind === 'demand' ? COL.demand : COL.supply;
+      const y0 = clampY(z.hi), y1 = clampY(z.lo), col = z.kind === 'demand' ? (z.engulf ? COL.engulfDemand : COL.demand) : (z.engulf ? COL.engulfSupply : COL.supply);     // an engulfed candle: its own colour
       const open = z.t1 === null, traded = z.why === 'used';
       ctx.globalAlpha = open ? 0.13 : traded ? 0.08 : 0.03; ctx.fillStyle = col; ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
       ctx.globalAlpha = open || traded ? 0.95 : 0.35; ctx.strokeStyle = col; ctx.lineWidth = 1.5;
       ctx.setLineDash(open || traded ? [] : [3, 4]); ctx.strokeRect(x0, y0, x1 - x0, y1 - y0); ctx.setLineDash([]);
-      if ((open || traded) && x1 - x0 > 48 && y1 - y0 > 9) { ctx.fillStyle = COL.label; ctx.fillText(z.kind === 'demand' ? 'DEMAND' : 'SUPPLY', x0 + 6, (y0 + y1) / 2); }
+      if ((open || traded) && x1 - x0 > 48 && y1 - y0 > 9) { ctx.fillStyle = COL.label; ctx.fillText((z.engulf ? 'ENGULF ' : '') + (z.kind === 'demand' ? 'DEMAND' : 'SUPPLY'), x0 + 6, (y0 + y1) / 2); }
       ctx.globalAlpha = 1; zones++;
     }
 

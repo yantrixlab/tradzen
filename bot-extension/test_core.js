@@ -564,6 +564,17 @@ assert.deepStrictEqual(C.parseOrders('balance/update', { liveBalance: 5 }), []);
   assert(C.setupStarted([turn]) && !C.setupStarted([low]));
 }
 
+// ---- rejected at a zone: after the engulfing candle, one the other way that makes no new high and does not take it back
+{
+  const w = { kind: 'rejected', dir: 'PUT', lo: 12, hi: 12.4, level: 12.15, cap: 12.2, ref: [0, 12.15, 12.16, 11.4, 11.45] };
+  const st = (o, h, l, c) => C.setupState([w], { o, h, l, c });
+  assert.strictEqual(st(11.45, 11.9, 11.4, 11.8).stage, 'ready');
+  assert.strictEqual(st(11.45, 12.3, 11.4, 11.8).stage, 'building', 'a new high: the buyers are not finished');
+  assert.strictEqual(st(11.45, 12.2, 11.4, 12.18).stage, 'building', 'the red candle is taken back');
+  assert.strictEqual(st(11.45, 11.5, 11.0, 11.1).stage, 'waiting');
+  assert(C.setupStarted([w]), 'worth one more candle');
+}
+
 // ---- momentum from a live zone: the weak candle against it is taken back whole
 {
   const at = (w, o, h, l, c) => C.setupState([w], { o, h, l, c }).stage;
