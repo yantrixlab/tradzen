@@ -25,12 +25,12 @@
 
   const DEFAULT_ACCOUNT = {
     demo: {
-      mode: 'auto', stakeKind: 'fixed', stake: 1, stakePct: 1, maxStake: 10, maxStakePct: 100, recovery: 'off', mtgSteps: 1, mtgWhen: 'next', mtgAim: 'loss', mtgAtOpen: true, mtgSwitch: false, mtgSwitchAt: 2,
+      mode: 'auto', stakeKind: 'fixed', stake: 1, stakePct: 1, maxStake: 10, maxStakePct: 100, recovery: 'off', mtgSteps: 1, mtgWhen: 'next', mtgAim: 'loss', mtgAtOpen: true, mtgSwitch: false, mtgSwitchAt: 2, mtgSwitchEach: true,
       timeMode: 'auto', autoSwitch: false, switchAfter: 3, winRest: true, trendOnly: true, closeTabs: true, waitPrice: false, waitSec: 3, earlyEntry: false, earlySec: 1, testing: false, proof: 'off', minSample: 30, minPayout: 70, tiers: 'AB', otc: true, live: true, allow: '', block: '', strategies: [],
       maxTrades: 50, maxLosses: 5, dailyLoss: 0, targetKind: 'amount', dailyTarget: 0, dailyTargetPct: 0, cooldown: 0, maxLate: 8, followGuard: true, followChart: true, expiry: 'candle', expirySec: 60,
     },
     live: {
-      mode: 'confirm', stakeKind: 'fixed', stake: 1, stakePct: 1, maxStake: 2, maxStakePct: 2, recovery: 'off', mtgSteps: 1, mtgWhen: 'next', mtgAim: 'loss', mtgAtOpen: false, mtgSwitch: false, mtgSwitchAt: 2,
+      mode: 'confirm', stakeKind: 'fixed', stake: 1, stakePct: 1, maxStake: 2, maxStakePct: 2, recovery: 'off', mtgSteps: 1, mtgWhen: 'next', mtgAim: 'loss', mtgAtOpen: false, mtgSwitch: false, mtgSwitchAt: 2, mtgSwitchEach: true,
       timeMode: 'auto', autoSwitch: false, switchAfter: 3, winRest: true, trendOnly: true, closeTabs: true, waitPrice: false, waitSec: 3, earlyEntry: false, earlySec: 1, testing: false, proof: 'proven', minSample: 100, minPayout: 80, tiers: 'A', otc: true, live: true, allow: '', block: '', strategies: [],
       maxTrades: 10, maxLosses: 2, dailyLoss: 5, targetKind: 'amount', dailyTarget: 0, dailyTargetPct: 0, cooldown: 60, maxLate: 6, followGuard: true, followChart: true, expiry: 'candle', expirySec: 60,
     },
@@ -63,7 +63,7 @@
       stake: num(r.stake, d.stake, 0.01, 100000), stakePct: num(r.stakePct, d.stakePct, 0.01, 100), maxStake: num(r.maxStake, d.maxStake, 0.01, 100000), maxStakePct: num(r.maxStakePct, d.maxStakePct, 0.01, 100),
       recovery: oneOf(r.recovery, RECOVERY, d.recovery), mtgSteps: Math.round(num(r.mtgSteps, d.mtgSteps, 0, 3)),          // 0 = no limit (MTG only)
       mtgWhen: oneOf(r.mtgWhen, MTG_WHEN, d.mtgWhen), mtgAim: oneOf(r.mtgAim, AIMS, d.mtgAim), mtgAtOpen: bool(r.mtgAtOpen, d.mtgAtOpen),
-      mtgSwitch: bool(r.mtgSwitch, d.mtgSwitch), mtgSwitchAt: Math.round(num(r.mtgSwitchAt, d.mtgSwitchAt, 1, 2)),
+      mtgSwitch: bool(r.mtgSwitch, d.mtgSwitch), mtgSwitchAt: Math.round(num(r.mtgSwitchAt, d.mtgSwitchAt, 1, 2)), mtgSwitchEach: bool(r.mtgSwitchEach, d.mtgSwitchEach),
       timeMode: oneOf(r.timeMode, TIME_MODES, d.timeMode), autoSwitch: bool(r.autoSwitch, d.autoSwitch), closeTabs: bool(r.closeTabs, d.closeTabs), switchAfter: Math.round(num(r.switchAfter, d.switchAfter, 1, 20)),
       winRest: bool(r.winRest, d.winRest), trendOnly: bool(r.trendOnly, d.trendOnly),
       waitPrice: bool(r.waitPrice, d.waitPrice), waitSec: Math.round(num(r.waitSec, d.waitSec, 1, 20)),
@@ -271,6 +271,17 @@
   const noLimit = (a) => a.recovery === 'mtg' && a.mtgSteps === 0;
   /** "Change pair on a loss": has the run lost enough to leave the pair? `lost` = trades of the run lost so far: 1 = the signal's trade, 2 = the first recovery trade too. */
   const leavesPair = (a, lost) => a.recovery !== 'off' && a.mtgSwitch && lost >= a.mtgSwitchAt;
+  /** "Count on each chart": the trades of the run lost in a row on the chart of `e`, up to and with `e`. A draw neither counts nor ends the row. */
+  function lostOn(trades, account, e) {
+    const rows = (trades || []).filter((t) => t.account === account && !t.test && t.step !== undefined && t.ts <= e.ts && ['win', 'loss', 'draw'].includes(t.status)).sort((x, y) => y.ts - x.ts);
+    let lost = 0;
+    for (const t of rows) {
+      if (t.symbol !== e.symbol || t.status === 'win') break;
+      if (t.status === 'loss') lost++;
+      if (!t.step) break;                                  // the run began with this trade
+    }
+    return lost;
+  }
   const SHOWN_STEPS = 6;                                       // how far the panel's table goes when there is no limit
 
   /**
@@ -340,7 +351,7 @@
 
   /** How good a chart is to wait on: how close the strategy's set-up is, whether it has a clear trend, and how straight price has moved over the last 30 candles (0 = up and
    *  down to nowhere, 100 = one straight line). `judge` is the server's answer about that chart, `rows` its candles, the running one last. It ranks charts to look at; it is not
-   *  a chance of winning. -> { score, strength, trend: 1 | -1 | 0 } */
+   *  a chance of winning. -> { score, strength, trend: 1 | -1 | 0, power: the straightness in the trend's favour, range: sideways } */
   function pairRead(judge, rows) {
     const j = judge || {}, list = (rows || []).slice(-31);
     let path = 0;
@@ -351,7 +362,14 @@
     const setup = (list.length ? setupState(j.watch, list[list.length - 1]).score : 0) || 0;
     const against = trend && move && Math.sign(move) !== trend;          // price has been going the other way: that straightness counts half
     const score = Math.round(0.4 * (setupStarted(j.watch) ? setup : setup / 2) + 0.4 * (against ? strength / 2 : strength) + (trend ? 20 : 0));
-    return { score, strength, trend };
+    return { score, strength, trend, power: against ? Math.round(strength / 2) : strength, range: !!j.range };
+  }
+
+  /** Pairs in the order to look at them: a clear trend first, the strongest of those first; then no clear trend, then sideways, then the ones not read yet. With `byTrend`
+   *  false ("Trending charts only" off) the scan's own score decides. */
+  function rankPairs(list, byTrend = true) {
+    const group = (r) => (r.trend ? 0 : r.trend === undefined ? 3 : r.range ? 2 : 1);
+    return [...(list || [])].sort((x, y) => (byTrend ? group(x) - group(y) || (y.power || 0) - (x.power || 0) : 0) || (y.score || 0) - (x.score || 0) || (y.payout || 0) - (x.payout || 0));
   }
 
   const REST_WINS = 2, REST_CANDLES = 2;
@@ -721,6 +739,6 @@
     return null;
   }
 
-  const api = { restUntil, trendBroke, KOKORO_VOICES, kokoroVoice, TARGET_KINDS, dayStart, targetOf, rankVoices, pickVoice, pauseReason, expiryPlan, setupState, setupStarted, switchCandidates, pairRead, noLimit, leavesPair, RECOVERY, FIB, ladderState, recoveryStake, ladderPlan, recoveryName, DEFAULT_ACCOUNT, DEFAULT_GLOBAL, PROOF, MODES, STAKE_KINDS, normalizeAccount, normalizeConfig, breakEven, wilson, recordOf, proofOf, explain, dayKey, todayStats, decide, settle, parseOrders, pct, money, norm, reportDelta, decisionKey, strategyKey, speech };
+  const api = { restUntil, trendBroke, lostOn, rankPairs, KOKORO_VOICES, kokoroVoice, TARGET_KINDS, dayStart, targetOf, rankVoices, pickVoice, pauseReason, expiryPlan, setupState, setupStarted, switchCandidates, pairRead, noLimit, leavesPair, RECOVERY, FIB, ladderState, recoveryStake, ladderPlan, recoveryName, DEFAULT_ACCOUNT, DEFAULT_GLOBAL, PROOF, MODES, STAKE_KINDS, normalizeAccount, normalizeConfig, breakEven, wilson, recordOf, proofOf, explain, dayKey, todayStats, decide, settle, parseOrders, pct, money, norm, reportDelta, decisionKey, strategyKey, speech };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.TZB_CORE = api;
 })(typeof window !== 'undefined' ? window : globalThis);

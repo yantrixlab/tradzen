@@ -61,6 +61,10 @@ With **Structure Shift Zones**, the Bot tab shows a **Setup meter** while a cand
 The bot presses as soon as the signal candle has closed; the Log says how many seconds after the open it pressed. **Marginal entry** (Settings, off by default) waits up to the seconds you pick for a price a tenth of the signal candle better than the open (lower for CALL, higher for PUT) and takes the trade as it is when that does not come. A later entry ends a few seconds after the signal's candle.
 
 ## Switching pairs when there is no setup
+**Switched off by the admin:** the extension asks the server every 5 seconds whether your account may use the bot (the **Bot** feature). Switched off, the bot stops, its window disappears from Quotex, its signal alerts go quiet and nothing is pressed, switched or closed. Switched on again, it comes back stopped. An access token the server no longer accepts stops it the same way, with a note to sign in again.
+
+**Pairs tab:** every pair tab open on Quotex, the strongest trend first (up or down), then charts with no clear trend, then sideways ones. **Scan all pairs now** reads them all and ends on the best one; a tap on a row opens that chart. The top card of the Bot tab says which way the chart on screen is going.
+
 Settings → **Trending charts only** (on by default). No trade is taken while the chart is sideways. As soon as the chart on screen goes sideways, or its trend turns (a break of structure), the bot looks at every other pair tab you have open and waits on the one with the clearest trend (this one is ranked too). It does not scan again for **Switch after** candles.
 
 Settings → **Rest after two wins** (on by default). After two wins in a row on one chart, that chart is sat out for the next 2 candles, so the next trade is taken on a new set-up.
@@ -113,6 +117,7 @@ Settings → **After a loss**, per account, off by default. Choose 1, 2 or 3 ste
 * A win ends the run, a draw repeats the step, an unknown result ends it. **Start over** forgets the run; a new day does too.
 * It changes the size of the bets, not the odds. One run that loses every step costs all its stakes: 100 / 113 / 240 / 509 is 962 at 89%, and 1,217 at 77%. Try it on demo first.
 - **Change pair on a loss** (off by default): once the run has lost as much as you pick (the first trade, or recovery step 1 too), the chart moves to your next open pair tab at once (and, with Switch pair on, goes on to scan the others and settle on the best). Nothing is repeated on the pair that lost; the next step waits for a signal, and the bot goes through your other tabs until one gives it. With no other tab to move to, it waits for a new signal where it is.
+  - **Count on each chart** (on by default, with **Change after** set to the recovery step): every chart the run goes to gets its own trade and one recovery step, then the bot moves on. So it goes: chart A first trade and step 1, chart B step 2 and step 3, chart C step 4 and step 5. Off: after the first change, each further loss moves on at once. With **Trending charts only** on, the chart it moves to is the clearest trend among your open tabs.
 
 ## Honest limits
 * **No edge is promised.** Tradzen's own studies found no forward edge on OTC candles (about 50%); break-even at an 83-92% payout is 52-55%. The proof gate exists so the bot sits out strategies that have not shown more. A bot that trades every signal will lose money at a coin-flip win rate.

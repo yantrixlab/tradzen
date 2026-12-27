@@ -369,11 +369,11 @@ assert.deepStrictEqual(C.parseOrders('balance/update', { liveBalance: 5 }), []);
   // ranking the charts a scan looked at: a straight move in a clear trend beats price going nowhere
   const bars = (closes) => closes.map((c, i) => ({ t: i * 60, o: c, h: c + 0.5, l: c - 0.5, c }));
   const straight = C.pairRead({ trend: 1, watch: [] }, bars([1, 2, 3, 4, 5])), choppy = C.pairRead({ trend: 1, watch: [] }, bars([3, 4, 3, 4, 3]));
-  assert.deepStrictEqual(straight, { score: 60, strength: 100, trend: 1 });
-  assert.deepStrictEqual(choppy, { score: 20, strength: 0, trend: 1 });
+  assert.deepStrictEqual(straight, { score: 60, strength: 100, trend: 1, power: 100, range: false });
+  assert.deepStrictEqual(choppy, { score: 20, strength: 0, trend: 1, power: 0, range: false });
   assert.strictEqual(C.pairRead({ trend: -1, watch: [] }, bars([1, 2, 3, 4, 5])).score, 40, 'moving against its trend: the straightness counts half');
   assert.strictEqual(C.pairRead({ trend: 1, range: { top: 5, bottom: 1 } }, bars([1, 2, 3, 4, 5])).trend, 0, 'sideways is no trend');
-  assert.deepStrictEqual(C.pairRead(null, []), { score: 0, strength: 0, trend: 0 });
+  assert.deepStrictEqual(C.pairRead(null, []), { score: 0, strength: 0, trend: 0, power: 0, range: false });
 }
 
 // the running candle against the rule
@@ -640,6 +640,23 @@ assert.deepStrictEqual(C.parseOrders('balance/update', { liveBalance: 5 }), []);
   assert.strictEqual(run({ ev: sig({ target_t: NOW, trend: -1 }) }).action, 'trade');
   assert.deepStrictEqual([C.trendBroke({ range: { top: 1 }, trend: 1 }, 1), C.trendBroke({ trend: -1 }, 1), C.trendBroke({ trend: 1 }, 1), C.trendBroke({ trend: 1 }, undefined), C.trendBroke({ trend: null }, 1)],
     ['sideways', 'turned', '', '', '']);
+}
+
+// ---- "count on each chart": the losses that move the bot on are those on the chart it is on
+{
+  const t = (ts, symbol, status, step) => ({ account: 'demo', ts, symbol, status, step });
+  const run = [t(1, 'A', 'loss', 0), t(2, 'A', 'loss', 1), t(3, 'B', 'loss', 2), t(4, 'B', 'loss', 3)];
+  assert.deepStrictEqual(run.map((e) => C.lostOn(run, 'demo', e)), [1, 2, 1, 2]);
+  assert.strictEqual(C.lostOn([...run.slice(0, 3), t(4, 'B', 'draw', 3)], 'demo', t(4, 'B', 'draw', 3)), 1, 'a draw does not count');
+  assert.strictEqual(C.lostOn([t(1, 'A', 'loss', 1), t(2, 'A', 'win', 2), t(3, 'A', 'loss', 0)], 'demo', t(3, 'A', 'loss', 0)), 1, 'a new run counts from its first trade');
+}
+
+// ---- the order of the pairs: strongest trend first, then no trend, sideways, not read
+{
+  const r = (name, trend, power, o = {}) => ({ name, trend, power, score: 0, ...o });
+  const list = [{ name: 'unread' }, r('side', 0, 90, { range: true }), r('weak', -1, 20), r('none', 0, 50), r('strong', 1, 70)];
+  assert.deepStrictEqual(C.rankPairs(list).map((x) => x.name), ['strong', 'weak', 'none', 'side', 'unread']);
+  assert.strictEqual(C.rankPairs([r('a', 1, 80), r('b', 0, 0, { score: 60 })], false)[0].name, 'b', 'with "trending charts only" off the scan score decides');
 }
 
 console.log('core tests passed');

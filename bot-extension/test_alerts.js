@@ -42,5 +42,7 @@ const signal = (x = {}) => ({ kind: 'signal', id: 1, t: now(), name: 'EUR/USD (O
   b = boot(); await b.ctx.alertsHandle([{ kind: 'guard', id: 2, t: now(), level: 'danger', title: 'Stop', message: 'Loss limit reached' }], 7, 0);
   assert.strictEqual(b.sounds[0].kind, 'gstop'); assert.strictEqual(b.notes[0].requireInteraction, true);
   b = boot({ resultSound: false }); await b.ctx.alertsHandle([signal({ kind: 'result', status: 'win' })], 7, 0); assert.strictEqual(b.sounds.length, 0); assert.strictEqual(b.cards.length, 1);
+  // the admin switched "Bot" off for the account: nothing at all
+  b = boot({ botLock: 'off' }); await b.ctx.alertsHandle([signal()], 7, 0); assert.deepStrictEqual([b.cards.length, b.sounds.length, b.notes.length], [0, 0, 0]);
   console.log('alerts tests passed');
 })().catch((e) => { console.error(e); process.exit(1); });

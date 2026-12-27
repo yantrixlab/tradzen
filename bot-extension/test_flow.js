@@ -33,6 +33,7 @@ async function start({ cfg = {}, pageOpts = {} } = {}) {
     if (m.t === 'poll') return { ok: true, err: '', skew: 0, armedUntil: state.armedUntil, killed: state.killed, events: [], seq: 1, ctx: null };
     if (m.t === 'kill') { state.killed = m.why; state.armedUntil = 0; return { ok: true }; }
     if (m.t === 'resume') { state.killed = null; return { ok: true }; }
+    if (m.t === 'access') return state.access || { known: true, locked: '' };
     if (m.t === 'arm') { state.armedUntil = Math.floor(NOW()) + m.minutes * 60; return { ok: true, armedUntil: state.armedUntil }; }
     if (m.t === 'disarm') { state.armedUntil = 0; return { ok: true }; }
     return null;
@@ -544,6 +545,32 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     const two = await p.confirm(3);
     assert.deepStrictEqual([two.stake, two.step, two.symbol], [240, 2, symbol], 'step 2 goes on the new pair, on its signal');
   }
+  {                                                              // "count on each chart", no step limit: every chart gets its trade and one step, then the next chart
+    const p = await onPair({ mtgSteps: 0, stake: 2, trendOnly: false, testing: true });      // (as on demo testing: no day limits)
+    const here = () => { const name = p.page.pair().name; return { name, symbol: name.slice(0, 7).replace('/', '') + '_otc' }; };
+    const took = [];
+    let n = 0;
+    for (let chart = 0; chart < 3; chart++) {
+      const pair = here();
+      p.bot.handleSignal(signal({ id: 940 + chart, ...pair }));
+      const first = await p.confirm(++n); await p.close(false);
+      const second = await p.confirm(++n);                       // at once, on the same chart
+      took.push([first.step, first.symbol === pair.symbol, second.step, second.symbol === pair.symbol]);
+      await p.close(false); await moved(p, pair.name);
+      assert.notStrictEqual(p.page.pair().name, pair.name, `chart ${chart + 1} is left after its two tries: ${p.bot.S.status.text}`);
+      assert.strictEqual(p.log.buy, n, 'and nothing more is pressed on it');
+    }
+    assert.deepStrictEqual(took, [[0, true, 1, true], [2, true, 3, true], [4, true, 5, true]]);
+  }
+  {                                                              // switched off: once it has left, every further loss moves on
+    const p = await onPair({ mtgSwitchEach: false, stake: 2, trendOnly: false });
+    p.bot.handleSignal(signal({ id: 950 })); await p.confirm(1); await p.close(false); await p.confirm(2);
+    let from = p.page.pair().name; await p.close(false); await moved(p, from);
+    from = p.page.pair().name;
+    p.bot.handleSignal(signal({ id: 951, name: from, symbol: from.slice(0, 7).replace('/', '') + '_otc' })); await p.confirm(3);
+    p.bot.S.cfg.demo.mtgSteps = 5; await p.close(false); await moved(p, from);
+    assert.deepStrictEqual([p.log.buy, p.page.pair().name !== from], [3, true], p.bot.S.status.text);
+  }
   {                                                              // after the first loss: no repeat at all, and no late signal of the pair just left
     const p = await onPair({ mtgSwitchAt: 1 });
     p.bot.handleSignal(signal({ id: 933 })); const e = await p.confirm(1); e.expireAt = NOW();
@@ -751,6 +778,39 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     assert.strictEqual(now(), 'GBP/JPY (OTC)', 'the others are all sideways: the one with a trend is this one');
     p.bot.S.cfg.demo.trendOnly = false; await candleClosed(sideways); await candleClosed(sideways); await candleClosed(sideways);
     assert(!p.bot.S.hunt && now() === 'GBP/JPY (OTC)', 'off: it stays');
+    assert.strictEqual(p.log.buy + p.log.sell, 0, 'looking never trades');
+  }
+
+  // ---- 11c. the Pairs tab: "Scan all pairs now" reads every tab, lists them strongest trend first, and a row opens its chart; the top card says which way the market goes
+  {
+    const p = await start({ cfg: { account: 'demo', demo: { mode: 'auto', proof: 'off', trendOnly: false } }, pageOpts: { chartLabels: ['15s'], openTabs: ['USD/DZD (OTC)', 'NZD/CHF (OTC)', 'GBP/JPY (OTC)'] } });
+    p.d.getElementById('wide').remove();
+    await p.bot.setEnabled(true);
+    const now = () => p.page.pair().name;
+    const symbol = () => `${now().slice(0, 7).replace('/', '')}_otc`;
+    const t = NOW() + 1;
+    const judged = (o = {}) => ({ ok: true, key: `${symbol()}|15|7`, symbol: symbol(), tf: 15, at: Date.now(), t, dir: 'SKIP', near: false, trend: 0, ...o });
+    const el = () => p.d.getElementById('tzb-host').shadowRoot;
+    const show = (tab) => { p.bot.S.ui.tab = tab; p.bot.render(true); return el().getElementById('c'); };
+    const names = () => [...show('pairs').querySelectorAll('.pr .pn2 b')].map((x) => x.textContent);
+    assert.strictEqual(names().length, 3, 'every open tab is listed, before any scan');
+    assert(/not read yet/.test(show('pairs').textContent));
+    p.bot.S.judge = judged({ range: { top: 2, bottom: 1 }, trend: 1 });
+    show('pairs').querySelector('[data-a="scan"]').click(); await sleep(20);
+    assert(p.bot.S.hunt && p.bot.S.hunt.manual, p.bot.S.status.text);
+    const reads = { 'GBP/JPY (OTC)': { trend: -1 }, 'USD/DZD (OTC)': { trend: 0 } };
+    for (let i = 0; i < 300 && p.bot.S.hunt; i++) { if (p.bot.S.hunt.name) p.bot.S.judge = judged(reads[now()]); await p.bot.scanPairs(); await sleep(10); }
+    assert(!p.bot.S.hunt, 'the scan you asked for runs to its end though both scan settings are off: ' + p.bot.S.status.text);
+    await sleep(1100);
+    assert.strictEqual(now(), 'GBP/JPY (OTC)', p.bot.S.status.text);
+    assert.deepStrictEqual(names(), ['GBP/JPY (OTC)', 'USD/DZD (OTC)', 'NZD/CHF (OTC)'], 'the trend first, then no trend, then sideways');
+    const text = show('pairs').textContent;
+    assert(/Downtrend/.test(text) && /No clear trend/.test(text) && /Sideways/.test(text) && /3 of 3 read/.test(text), text);
+    assert(/Downtrend/.test(show('bot').querySelector('.pc').textContent), 'the top card says it too');
+    show('pairs').querySelector('[data-v="USD/DZD (OTC)"]').click();
+    for (let i = 0; i < 300 && now() !== 'USD/DZD (OTC)'; i++) await sleep(10);
+    await sleep(100);
+    assert.strictEqual(now(), 'USD/DZD (OTC)', p.bot.S.status.text);
     assert.strictEqual(p.log.buy + p.log.sell, 0, 'looking never trades');
   }
 
@@ -1089,6 +1149,27 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     e.d.getElementById('time').value = hhmm(NOW() + 120); e.w.confirm = () => true;
     assert.strictEqual(await e.bot.testTap('CALL'), true, e.bot.S.status.text); assert.strictEqual(e.log.buy, 1);
     assert.strictEqual(e.bot.S.ledger[0].expireAt % 60, 0); assert(e.bot.S.ledger[0].expireAt - NOW() >= 29 && /^\d\d:\d\d$/.test(e.d.getElementById('time').value));
+  }
+
+  // ---- 14. the admin switches "Bot" off for the account while it runs: it stops, the window goes, nothing is pressed; on again, it comes back stopped
+  {
+    const p = await start({ cfg: { account: 'demo', demo: { mode: 'auto', proof: 'off', maxLate: 8, autoSwitch: true, switchAfter: 1 } }, pageOpts: { chartLabels: ['1m'], openTabs: ['USD/DZD (OTC)', 'NZD/CHF (OTC)'] } });
+    p.d.getElementById('wide').remove();
+    await p.bot.setEnabled(true);
+    const host = () => p.d.getElementById('tzb-host');
+    p.state.access = { known: false, locked: '' }; await p.bot.checkAccess();
+    assert(p.bot.S.cfg.enabled && host().style.display !== 'none', 'a server that does not answer changes nothing');
+    p.state.access = { known: true, locked: 'off' }; await p.bot.checkAccess();
+    assert.deepStrictEqual([p.bot.S.cfg.enabled, host().style.display, p.mem.botLock], [false, 'none', 'off']);
+    const pair = p.page.pair().name;
+    await p.bot.setEnabled(true); await p.bot.handleSignal(signal({ id: 1401 })); await p.bot.testTap('CALL'); await p.bot.scanPairs(); await p.bot.tidyTabs(); await sleep(100);
+    assert.deepStrictEqual([p.bot.S.cfg.enabled, p.log.buy + p.log.sell, p.page.pair().name, p.page.tabs().length, host().style.display], [false, 0, pair, 2, 'none'], p.bot.S.status.text);
+    p.state.access = { known: true, locked: 'signin' }; await p.bot.checkAccess();
+    assert(host().style.display !== 'none' && /Sign in again/.test(host().shadowRoot.getElementById('c').textContent), 'a refused token says so');
+    assert.strictEqual(host().shadowRoot.getElementById('tabs').style.display, 'none');
+    p.state.access = { known: true, locked: '' }; await p.bot.checkAccess();
+    assert(host().style.display !== 'none' && !p.bot.S.cfg.enabled, 'back, and stopped');
+    assert(/Start/.test(host().shadowRoot.getElementById('c').textContent));
   }
 
   console.log('flow tests passed');

@@ -70,6 +70,17 @@ async function chartData(m) {
   }
 }
 
+/** May this account use the bot at all (the admin's "Bot" switch)? The server's word, from /api/me. locked: '' = yes, 'off' = switched off for this account,
+ *  'signin' = the access token is not accepted. known: false = no answer, so whatever was known stays. */
+async function access() {
+  try {
+    const j = await api('/api/me', await conn(), { timeout: 5000 });
+    return { known: true, locked: j && j.features && j.features['menu.bot'] === false ? 'off' : '' };
+  } catch (e) {
+    return /HTTP 401/.test(String((e && e.message) || e)) ? { known: true, locked: 'signin' } : { known: false, locked: '' };
+  }
+}
+
 async function poll(m) {
   const st = await session.get(['armedUntil', 'killed']);
   const out = { ok: lastOk, err: lastErr, skew, armedUntil: st.armedUntil || 0, killed: st.killed || null, events: [], seq: m.after, ctx: null, feedAge: undefined };
@@ -128,6 +139,7 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
       case 'report': return reply(await report(m));
       case 'strategies': return reply(await strategies(m));
       case 'chart': return reply(await chartData(m));
+      case 'access': return reply(await access());
       case 'tts': return reply(await tts(m));
       case 'kill': await session.set({ killed: String(m.why || 'stopped').slice(0, 300), armedUntil: 0 }); return reply({ ok: true });
       case 'resume': await chrome.storage.session.remove('killed'); return reply({ ok: true });

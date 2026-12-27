@@ -242,6 +242,17 @@ def _setup_route_checks():
     t0 = _t.time(); got = ext.get(f"/api/bot/signals?after={feed['seq']}&wait=10", headers=tok).json(); dt = _t.time() - t0
     assert 0.2 <= dt < 2.0 and len(got["events"]) == 1 and got["seq"] == feed["seq"] + 1, ("a new signal ends the wait at once", dt)
 
+    # the admin switches "Bot" off for this user: the same token is refused on every bot route at once, and /api/me tells the extension so
+    uid = next(u["id"] for u in adm.get("/api/users").json() if u["username"] == tr.get("/api/me").json()["user"]["username"])
+    assert ext.get("/api/me", headers=tok).json()["features"]["menu.bot"] is True
+    assert adm.put(f"/api/users/{uid}/features", json={"overrides": {"menu.bot": False}}, headers=H).status_code == 200
+    assert ext.get("/api/me", headers=tok).json()["features"]["menu.bot"] is False
+    off = [ext.get("/api/bot/signals?after=0", headers=tok), ext.get("/api/bot/setup", headers=tok), ext.post("/api/bot/report", json={"trades": [], "decisions": [], "status": None}, headers={**H, **tok}),
+           ext.post("/api/bot/chart", json={"symbol": "EURUSD_otc", "tf": 60, "candles": []}, headers={**H, **tok})]
+    assert [r.status_code for r in off] == [403, 403, 403, 403], [r.text for r in off]
+    assert adm.put(f"/api/users/{uid}/features", json={"overrides": {}}, headers=H).status_code == 200
+    assert ext.get("/api/bot/signals?after=0", headers=tok).status_code == 200
+
     # withdrawing it takes it off the list again
     assert adm.put(f"/api/strategies/{sid}/bot", json={"on": False}, headers=H).status_code == 200
     assert ext.get("/api/bot/setup", headers=tok).json()["strategies"] == []

@@ -35,6 +35,7 @@ function soundFor(ev) {
 
 async function alertsHandle(events, tabId, skew) {
   const cfg = await alertSettings(), now = Date.now() / 1000 + (skew || 0);
+  if (cfg.botLock === 'off') return;                              // the admin switched "Bot" off for this account (content.js asks the server): no cards, sounds or notifications
   for (const ev of events) {
     if (ev.kind === 'guard' && cfg.guard === false) continue;
     if ((ev.kind === 'session' || ev.session_id != null) && cfg.sessions === false) continue;      // live-session alerts switched off in the popup

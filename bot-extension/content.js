@@ -19,7 +19,7 @@
   const S = {
     cfg: C.normalizeConfig(null), ledger: [], decisions: [], ui: { x: 24, y: 150, min: false, tab: 'bot' },
     conn: { ok: null, err: '' }, skew: 0, armedUntil: 0, killed: null, bal: { live: null, demo: null }, early: {}, shot: null,
-    status: { tone: 'idle', text: 'Loading…' }, current: null, awaiting: null, pending: null, busyExec: false, result: null, check: null, ctx: { guard: null, advice: null, chart: null }, open: {}, feedAge: undefined, rx: { n: 0, mine: 0, last: 0 }, activity: {}, probe: {}, activityAt: 0,
+    locked: '', status: { tone: 'idle', text: 'Loading…' }, current: null, awaiting: null, pending: null, busyExec: false, result: null, check: null, ctx: { guard: null, advice: null, chart: null }, open: {}, feedAge: undefined, rx: { n: 0, mine: 0, last: 0 }, activity: {}, probe: {}, activityAt: 0,
     seen: new Set(), lastSeq: null, known: {}, knownAt: 0, tidy: { since: {}, failed: {}, mutedAt: 0, screen: null, last: 0, shutUsed: false },
   };
   let page = PG.create(document, window, S.cfg.selectors);
@@ -150,6 +150,7 @@
   }
 
   async function handleSignal(ev) {
+    if (S.locked) return;
     if (!ev || ev.kind !== 'signal' || S.seen.has(String(ev.id))) return;
     if (!ev.mtg) {                                                                   // one signal per candle: the server's own and the chart's answer are the same trade
       const twin = `${ev.symbol}|${ev.tf}|${ev.target_t}|${C.strategyKey(ev)}`;
@@ -288,7 +289,7 @@
     },
     list() { try { return (window.speechSynthesis && window.speechSynthesis.getVoices && window.speechSynthesis.getVoices()) || []; } catch (_) { return []; } },
     say(text, force) {
-      if (!text || (S.cfg.voice === 'off' && !force)) return false;
+      if (!text || S.locked || (S.cfg.voice === 'off' && !force)) return false;
       if (this.kokoro()) { this.ask('say', text).then((r) => { if (!r || !r.ok) this.browserSay(text); }).catch(() => this.browserSay(text)); return true; }
       return this.browserSay(text);
     },
@@ -354,6 +355,7 @@
     if (ev.early && !stillReady(ev)) return fail(ev, { step: 'decision', why: 'The signal candle turned before it closed: no trade.' });
     const side = plan.d.side, btn = page.button(side);
     if (!btn) return fail(ev, { step: 'button', why: `The ${side === 'CALL' ? 'Buy' : 'Sell'} button was not found.` });
+    if (S.locked) return;                                                           // switched off while the page was being set
     if (plan.clock) plan.sec = Math.max(1, Math.round(plan.until - nowS()));       // what is left of the candle at the press
     const entry = { id: 'p' + ev.id, ts: nowS(), account: S.cfg.account, symbol: ev.symbol, name: ev.name, side, stake: plan.stake, payout: plan.d.payout, status: 'open', net: null, sig: ev.id, strategy: ev.strategy, bal: snapshot(false).balance,
                     why: plan.d.explain.short + (plan.d.step ? ` · ${C.recoveryName(acct())} step ${plan.d.step}` : ''), expireAt: plan.until || nowS() + plan.sec, confirmed: false, price: priceNow(ev.symbol, ev.tf) };
@@ -417,6 +419,7 @@
    *  steps as a real signal (stake box, time box, button, broker confirmation, result) but does not use a strategy and cannot be started by the server: only your own click on the panel. */
   async function testTap(side) {
     const a = S.cfg.demo, s = snapshot(), label = side === 'CALL' ? 'Buy' : 'Sell', bad = (t) => { setStatus('bad', 'Test tap: ' + t); render(true); return false; };
+    if (S.locked) return bad('the bot is not available to this account.');
     if (S.busyExec || S.pending) return bad('another order is being placed right now.');
     if (S.ledger.some((t) => t.status === 'open' && t.expireAt > nowS() - 5)) return bad('a trade is still open. Wait until it has finished.');
     if (s.account !== 'demo') return bad('this works on the DEMO account only, and this page is on ' + (s.account ? s.account.toUpperCase() : 'an unknown account') + '.');
@@ -502,6 +505,7 @@
     if (stamp === S.judgedStamp || (late && !visit)) return;               // (an old candle could not be traded: it is only asked about to rank a tab the scan is looking at)
     if (visit && book.heard(symbol) * 1000 < visit.since - 1500) return;   // (wait for this tab's own prices: what the book holds from the last visit is stale)
     S.judging = true;
+    const onScreen = page.pair().name;
     try {
       const res = await send({ t: 'chart', symbol, tf, strategy: +key, candles: rows.slice(-650).map((c) => [c.t, c.o, c.h, c.l, c.c]) });
       const j = res && res.ok ? res.judged : null;
@@ -512,6 +516,10 @@
       S.judgedStamp = stamp;
       if (!j.supported) { S.judge = { ok: false, why: 'this strategy or timeframe cannot be checked on the chart: only the server\'s own signals are used' }; return; }
       S.judge = { ok: true, key: `${symbol}|${tf}|${key}`, at: Date.now(), t: last.t + tf, tf, symbol, dir: j.dir, near: !!j.near, trend: j.trend, pullback: j.pullback, momentum: j.momentum, range: j.range || null, watch: Array.isArray(j.watch) ? j.watch : null };
+      if (onScreen && page.pair().name === onScreen && pageSymbol() === symbol) {          // (still the chart that was asked about)
+        const tab = page.tabs().find((t) => page.sameName(t.name, onScreen));
+        noteRead(onScreen, S.judge, rows.slice(-40), tf, tab && tab.payout);
+      }
       if (j.signal && !late) await handleSignal(j.signal);
     } finally { S.judging = false; render(); }
   }
@@ -571,7 +579,15 @@
 
   // ------------------------------------------------------------------ a lost run leaves its pair
   /** A run that left its pair and is still waiting to be won back: the other pairs are gone through until one gives a signal, as with "switch pair if no setup". */
-  const movedAway = () => C.leavesPair(acct(), ladderNow().step);
+  /** How many losses count towards leaving the chart of trade `e`: those on that chart ("count on each chart"), else all of the run's. */
+  const lostFor = (e, trades = S.ledger) => (acct().mtgSwitchEach ? C.lostOn(trades, S.cfg.account, e) : e.step + 1);
+  const movedAway = () => {
+    const a = acct(), lad = ladderNow();
+    if (!lad.step) return false;
+    if (!a.mtgSwitchEach) return C.leavesPair(a, lad.step);
+    const last = [...S.ledger].reverse().find((t) => t.account === S.cfg.account && !t.test && t.step !== undefined && ['win', 'loss', 'draw'].includes(t.status));
+    return !!last && C.leavesPair(a, lostFor(last));
+  };
   /** "Change pair on a loss": the chart goes to the next open pair tab at once. The next recovery step waits there for a signal; nothing is repeated on the pair that lost. */
   async function leavePair(e, lad) {
     const a = acct(), from = e.name || e.symbol, owed = lad.step ? ` ${C.money(lad.owed)} to win back:` : '';
@@ -586,7 +602,7 @@
       let r;
       try { r = await S.switching; } finally { S.switching = null; S.scan = null; snapshot(); render(true); }
       if (r.ok) {
-        if (a.autoSwitch && list.length > 1) { S.judgedStamp = ''; S.hunt = { queue: list.filter((t) => t !== next && !(Date.now() - bad[t.name] < 600000)), total: list.length, results: [], name: next.name, since: Date.now() }; }
+        if ((a.autoSwitch || a.trendOnly) && list.length > 1) { S.judgedStamp = ''; S.hunt = { queue: list.filter((t) => t !== next && !(Date.now() - bad[t.name] < 600000)), total: list.length, results: [], name: next.name, since: Date.now() }; }
         return;
       }
       bad[next.name] = Date.now();
@@ -596,6 +612,15 @@
   }
 
   // ------------------------------------------------------------------ nothing to trade here: look at another pair
+  const keyOf = (name) => String(name || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  /** What was last read on a pair's chart, for the Pairs tab and the trend tag. */
+  function noteRead(name, judge, rows, tf, payout) {
+    const read = { name, payout: payout || 0, ...C.pairRead(judge, rows) };
+    if (name && judge && (judge.trend === 1 || judge.trend === -1 || judge.trend === 0 || judge.range)) (S.reads || (S.reads = {}))[keyOf(name)] = { ...read, tf, at: nowS() };
+    return read;
+  }
+  const readOf = (name) => { const r = (S.reads || {})[keyOf(name)]; return r && r.tf === chartNow() ? r : null; };
+  const trendTag = (r) => (!r ? '' : r.range ? '<span class="tr side">↔ Sideways</span>' : r.trend > 0 ? '<span class="tr up">▲ Uptrend</span>' : r.trend < 0 ? '<span class="tr dn">▼ Downtrend</span>' : '<span class="tr">No clear trend</span>');
   const NEAR_MAX = 2;                                         // the most extra candles spent on a pair where a set-up has started (never more than `switchAfter`)
   const LOOK_FOR = 4000;                                      // ms a tab is given to show its prices and be judged, while the tabs are scanned
   /** When "switch pair" is on: after `switchAfter` candles with no setup on the pair on screen, EVERY other open pair tab is looked at, one after another, each ranked
@@ -603,7 +628,7 @@
    *  longer. With "Trending charts only" on, the scan also runs as soon as the chart on screen goes sideways or its trend turns. Never while a trade is open or being placed. */
   async function scanPairs() {
     const a = acct(), idle = a.autoSwitch || movedAway();
-    if (!(idle || a.trendOnly) || !S.cfg.enabled || S.killed) { S.scan = null; S.hunt = null; return; }
+    if (!(idle || a.trendOnly || (S.hunt && S.hunt.manual)) || !S.cfg.enabled || S.killed) { S.scan = null; S.hunt = null; return; }      // (a scan you asked for runs whatever is switched off)
     if (S.busyExec || S.awaiting || S.pending || S.ledger.some((t) => t.status === 'open' && t.expireAt > nowS() - 5)) { S.hunt = null; return; }      // a trade: the scan ends where it is
     if (S.judging || S.switching) return;
     if (S.hunt) snapshot();                                    // (the scan must see the pair that is on screen now, not the one read a second ago)
@@ -649,7 +674,7 @@
     if (!j.range && j.trend) seen[key] = j.trend;
     if (!broke || (S.trendScanned && j.t - S.trendScanned < acct().switchAfter * tf)) return false;
     const from = snapshot(false).pair, tab = page.tabs().find((t) => page.sameName(t.name, from));
-    const here = { name: from, payout: (tab && tab.payout) || 0, ...C.pairRead(j, window.TZB_BOOK.candles(symbol, tf, 40)) };
+    const here = noteRead(from, j, window.TZB_BOOK.candles(symbol, tf, 40), tf, tab && tab.payout);
     if (!startHunt(from, broke === 'sideways' ? `${from} has gone sideways` : `The trend on ${from} has turned`, here)) return false;
     S.trendScanned = j.t;
     return true;
@@ -663,7 +688,7 @@
       const j = S.judge;
       if (j && j.ok && j.symbol === symbol && j.tf === tf && j.at >= h.since) {
         const tab = page.tabs().find((t) => page.sameName(t.name, h.name));
-        h.results.push({ name: h.name, payout: (tab && tab.payout) || 0, ...C.pairRead(j, book ? book.candles(symbol, tf, 40) : []) });
+        h.results.push(noteRead(h.name, j, book ? book.candles(symbol, tf, 40) : [], tf, tab && tab.payout));
         if (!j.range && j.trend) (S.trends || (S.trends = {}))[`${symbol}|${tf}`] = j.trend;            // (what it reads now is nothing new when the chart comes back to it)
       } else if (Date.now() - h.since < LOOK_FOR) return;
       h.name = null;
@@ -678,8 +703,7 @@
       return;
     }
     S.hunt = null;
-    const trending = (r) => (acct().trendOnly && r.trend ? 1 : 0);                                    // (a chart with a clear trend comes before any without one)
-    const ranked = h.results.sort((x, y) => trending(y) - trending(x) || y.score - x.score || y.payout - x.payout), best = ranked[0];
+    const ranked = C.rankPairs(h.results, acct().trendOnly), best = ranked[0];                     // (the order the Pairs tab shows, with trending charts only)
     S.shortlist = ranked.slice(0, 3);
     if (!best) { setStatus('idle', 'Scanned your tabs, but none of them could be checked. Waiting on this one.'); return; }
     const way = best.trend > 0 ? 'up-trend' : best.trend < 0 ? 'down-trend' : 'no clear trend';
@@ -796,7 +820,7 @@
     if (!S.cfg.enabled || S.killed || e.test || e.step === undefined || e.account !== S.cfg.account || acct().recovery === 'off') return;
     if (q && q.making && e.status === 'loss') await q.making;                     // the answer it asked for just before the close
     const lad = ladderNow();
-    if (e.status === 'loss' && C.leavesPair(acct(), e.step + 1)) {                 // (e.step: 0 = the signal's own trade, 1 = the first recovery trade)
+    if (e.status === 'loss' && C.leavesPair(acct(), lostFor(e))) {                 // (the tries on this chart are used up)
       S.left = { symbol: e.symbol, until: (e.expireAt || nowS()) + 5 };
       await leavePair(e, lad);
       await showNextStake(lad, e.base || e.stake, e.payout);
@@ -832,7 +856,7 @@
     if (!from || !book || !a.mtgAtOpen || a.recovery === 'off' || a.mtgWhen !== 'next' || a.mode !== 'auto' || !S.cfg.enabled || S.killed) return;
     const e = S.ledger.find((t) => t.status === 'open' && t.account === S.cfg.account && !t.test && t.confirmed && t.step !== undefined && String(t.sig) === String(from.sig));
     if (!e || (C.noLimit(a) && from.ev.mtg) || e.symbol !== pageSymbol()) return;       // (with no step limit: once at once, then a new signal)
-    if (C.leavesPair(a, e.step + 1)) return;                                            // (if this one loses, the run leaves the pair: nothing to make ready here)
+    if (C.leavesPair(a, lostFor(e, asLost(e)))) return;                                 // (if this one loses, the run leaves the pair: nothing to make ready here)
     const tf = from.ev.tf || 60, end = Math.round(e.expireAt / tf) * tf, now = book.clockNow(e.symbol);
     if (!now || Math.abs(e.expireAt - end) > 1.5 || end - now > SHOT_READY || now - end > 3) return;           // a trade that ends inside a candle has no open to hit
     const q = S.shot && S.shot.sig === e.sig ? S.shot : (S.shot = { sig: e.sig, entry: e, end });
@@ -928,7 +952,26 @@
     fx('bad'); setStatus('bad', 'STOPPED: ' + why);
     voice.sayKind('stop', { why });
   }
+  // ------------------------------------------------------------------ the admin's "Bot" switch
+  const ACCESS_EVERY = 5000;                                  // how often the server is asked whether this account may still use the bot
+  async function checkAccess() {
+    const r = await send({ t: 'access' });
+    if (r && r.known && r.locked !== S.locked) await applyLock(r.locked);
+  }
+  /** Switched off for this account ('off'): the bot stops, the window goes and nothing is pressed, switched or closed any more. A refused sign-in ('signin') does the same but leaves
+   *  the window up to say so. Switched on again, it comes back stopped: you press Start. */
+  async function applyLock(locked) {
+    S.locked = locked; store.set({ botLock: locked });
+    if (!locked) { lastHtml = ''; setStatus('idle', 'The bot is available again. Press Start when you are ready.'); return render(true); }
+    S.cfg.enabled = false; S.armedUntil = 0; S.awaiting = null; S.shot = null; S.hunt = null; S.scan = null; S.current = null; S.judge = null;
+    if (previewOn()) preview.set(false);
+    await saveCfg(); await send({ t: 'disarm' });
+    setStatus('bad', locked === 'off' ? 'The bot is switched off for your account.' : 'Sign in again in the Tradzen Bot popup: your access token is not accepted.');
+    render(true);
+  }
+
   async function setEnabled(on) {
+    if (on && S.locked) return;
     if (on) {
       if (S.killed) return setStatus('bad', 'Press "Resume" first, after checking why the bot was stopped.');
       const s = snapshot();
@@ -975,7 +1018,7 @@
   const sent = { trades: {}, decisions: new Set() };
   let reporting = false;
   async function report() {
-    if (reporting) return;
+    if (reporting || S.locked) return;
     reporting = true;
     try {
       const delta = C.reportDelta(S.ledger, S.decisions, sent);
@@ -1036,7 +1079,7 @@
   .tabs{position:relative;display:flex;margin:8px 10px 0;padding:2px;background:var(--s1);border:1px solid var(--line);border-radius:10px}
   .tab{all:unset;position:relative;z-index:1;flex:1;text-align:center;cursor:pointer;padding:4px 0;border-radius:8px;color:var(--mut);font-weight:650;font-size:11.5px;transition:color .25s}
   .tab:hover{color:#cfd5e3}.tab.on{color:#fff}
-  .ind{position:absolute;top:2px;bottom:2px;left:2px;width:calc((100% - 4px)/3);border-radius:8px;background:var(--s2);box-shadow:inset 0 0 0 1px rgba(255,255,255,.07),0 2px 8px rgba(0,0,0,.3);transition:transform .35s var(--ease)}
+  .ind{position:absolute;top:2px;bottom:2px;left:2px;width:calc((100% - 4px)/4);border-radius:8px;background:var(--s2);box-shadow:inset 0 0 0 1px rgba(255,255,255,.07),0 2px 8px rgba(0,0,0,.3);transition:transform .35s var(--ease)}
   #c.swap .stg{animation:tzb-rise .32s var(--ease) both;animation-delay:calc(var(--i,0)*28ms)}
   .b{padding:8px 10px 10px}
   .card{background:var(--s1);border:1px solid var(--line);border-radius:11px;padding:8px 9px;margin-bottom:7px;transition:border-color .3s,background .3s}
@@ -1059,6 +1102,12 @@
   .grid div b.tone-win{color:var(--up)}.grid div b.tone-bad{color:var(--dn)}
   .why{white-space:pre-wrap;line-height:1.48;color:#cdd3e1;max-height:190px;overflow:auto;scrollbar-width:thin;scrollbar-color:#2c3446 transparent;margin-top:5px}
   .side{font-weight:800;font-size:13px;letter-spacing:-.01em}.up{color:var(--up)}.dn{color:var(--dn)}
+  .tr{display:inline-block;padding:1px 7px;border-radius:999px;font-size:10px;font-weight:750;white-space:nowrap;background:var(--s2);color:#b4bccd}
+  span.tr.up{background:rgba(46,204,143,.15);color:var(--up)}span.tr.dn{background:rgba(255,92,100,.15);color:var(--dn)}span.tr.side{background:rgba(245,185,66,.14);color:var(--am)}
+  .pr{all:unset;box-sizing:border-box;display:flex;align-items:center;gap:8px;width:100%;cursor:pointer;background:var(--s1);border:1px solid var(--line);border-radius:10px;padding:6px 8px;margin-bottom:5px;transition:background .2s,border-color .2s}
+  .pr:hover{background:var(--s2)}.pr:focus-visible{outline:2px solid var(--acc);outline-offset:2px}.pr.on{border-color:var(--acc)}.pr.off{opacity:.55}
+  .pr .pn2{flex:1;min-width:0}.pr .pn2 b{display:block;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.pr .pn2 small{display:block;color:var(--mut);font-size:10px}
+  .pr .tv{display:flex;flex-direction:column;align-items:flex-end;gap:3px}.pr .bar2{width:62px;height:3px;border-radius:2px;background:rgba(255,255,255,.09);overflow:hidden}.pr .bar2 i{display:block;height:100%;background:currentColor}
   .tag{padding:1px 7px;border-radius:999px;font-size:9.5px;font-weight:800;letter-spacing:.06em}.tag.t{background:rgba(46,204,143,.14);color:var(--up)}.tag.s{background:var(--s2);color:#b4bccd}
   label{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:3px 0}label span{color:#b3bccd;flex:1;font-size:11.5px}
   input,select,textarea{background:rgba(0,0,0,.28);color:var(--tx);border:1px solid var(--line);border-radius:8px;padding:4px 7px;width:104px;font-size:11.5px;transition:border-color .2s,box-shadow .2s,background .2s}
@@ -1152,7 +1201,7 @@
   @media (prefers-reduced-motion:reduce){:host(.sys) *,:host(.sys) *::before,:host(.sys) *::after{animation-duration:.001s!important;animation-iteration-count:1!important;transition-duration:.001s!important}:host(.sys) .scan i{animation:none}}
   `;
 
-  const TABS = [['bot', 'Bot'], ['log', 'Log'], ['set', 'Settings']];
+  const TABS = [['bot', 'Bot'], ['pairs', 'Pairs'], ['log', 'Log'], ['set', 'Settings']];
   let host, root, bodyEl;
   function mount() {
     if (host) return;
@@ -1298,7 +1347,7 @@
     const state = stateOf(), len = a.expiry === 'candle' ? 'to candle end' : a.expirySec + ' s', stake = a.stakeKind === 'fixed' ? C.money(a.stake) : a.stakeKind === 'percent' ? a.stakePct + '%' : 'advice';
     const pay = snap.payout >= 1 && snap.payout <= 100 ? Math.round(snap.payout) : null, lowPay = pay !== null && pay < a.minPayout;
     h += `<div class="card pc stg" style="--i:1"><div class="bd ${cur ? (curUp ? 'up' : 'dn') : state[1] === 'scan' ? 'scan' : ''}"><svg viewBox="0 0 50 50" aria-hidden="true"><circle class="tr" cx="25" cy="25" r="21"/><circle class="pg" cx="25" cy="25" r="21" data-live="ring" data-mode="${cur ? 'sig' : 'candle'}" data-v="${cur ? Math.round(+cur.ev.strength || 0) : 0}"/></svg><div class="bt"><b>${cur ? Math.round(+cur.ev.strength || 0) : '–'}</b><small>${cur ? (curUp ? 'call' : 'put') : 'setup'}</small></div></div>
-      <div class="pi"><div class="pn ${S.pairFresh ? 'fresh' : ''}" title="The pair open on this page">${snap.pair ? esc(snap.pair) : '<span class="mut">No pair detected</span>'}</div>
+      <div class="pi"><div class="pn ${S.pairFresh ? 'fresh' : ''}" title="The pair open on this page">${snap.pair ? esc(snap.pair) : '<span class="mut">No pair detected</span>'}</div>${snap.pair ? trendTag(readOf(snap.pair)) : ''}
       <div class="chips"><span class="cp">⏱ ${len}</span><span class="cp">${stake}${a.recovery === 'off' ? '' : ' · ' + C.recoveryName(a) + ' ' + (C.noLimit(a) ? '∞' : a.mtgSteps)}</span><span class="cp ${lowPay ? 'warnc' : ''}" title="${lowPay ? 'Below your lowest payout: signals on this pair are skipped' : 'Payout'}">${pay ? '+' + pay + '%' : 'payout –'}</span><span class="cp">${a.mode === 'auto' ? 'Auto' : 'Ask me'}</span>${snap.balance !== null ? `<span class="cp mut" title="Balance on this page">${C.money(snap.balance)}</span>` : ''}</div></div></div>`;
     h += '<div class="meter" data-meter></div>';
     h += `<div class="state ${state[1]} stg" style="--i:2"><b>${state[0]}</b><small>${esc(S.status.text)}</small></div>`;
@@ -1331,6 +1380,47 @@
     return h;
   }
 
+  /** Every pair tab open on Quotex, the strongest trend first. A row moves the chart there. */
+  function pairsHtml() {
+    const a = acct(), tabs = page.tabs(), here = snapshot(false).pair, traded = new Set(C.switchCandidates(a, tabs, '').map((t) => t.name)), h0 = S.hunt;
+    const rows = tabs.map((t) => {
+      const r = readOf(t.name), why = traded.has(t.name) ? '' : t.payout && t.payout < a.minPayout ? `payout under ${a.minPayout}%` : 'left out by your settings';
+      return { ...(r || {}), name: t.name, payout: t.payout || 0, why, read: !!r };
+    });
+    const ranked = [...C.rankPairs(rows.filter((r) => !r.why)), ...C.rankPairs(rows.filter((r) => r.why))];
+    const status = h0 ? `Scanning ${h0.total - h0.queue.length} of ${h0.total}${h0.name ? ' (' + esc(h0.name) + ')' : ''}…` : !S.cfg.enabled ? 'Press Start on the Bot tab, then scan.' : `${rows.filter((r) => r.read).length} of ${rows.length} read. Tap a pair to open it.`;
+    let h = `<button class="btn stop" data-a="scan" style="margin-bottom:6px" ${!S.cfg.enabled || h0 ? 'disabled' : ''}>${h0 ? 'Scanning…' : 'Scan all pairs now'}</button><div class="mut sm" style="margin-bottom:6px">${status}</div>`;
+    if (!tabs.length) return h + '<div class="card mut">No pair tabs found on this page. Open some pairs on Quotex.</div>';
+    h += ranked.map((r) => {
+      const on = page.sameName(r.name, here), col = r.trend > 0 ? 'up' : r.trend < 0 ? 'dn' : '';
+      const sub = [r.payout ? r.payout + '%' : '', r.why || (r.read ? 'read ' + agoSpan(r.at) : 'not read yet'), on ? 'on screen' : ''].filter(Boolean).join(' · ');
+      return `<button class="pr ${on ? 'on' : ''} ${r.why ? 'off' : ''}" data-a="pick" data-v="${esc(r.name)}"><span class="pn2"><b>${esc(r.name)}</b><small>${sub}</small></span>`
+        + (r.read ? `<span class="tv">${trendTag(r)}<span class="bar2 ${col}" title="Strength ${r.power}%"><i style="width:${r.power}%"></i></span></span>` : '') + '</button>';
+    }).join('');
+    return h + '<div class="mut sm">The bar is how straight price has moved over the last 30 candles. It ranks charts; it is not a chance of winning.</div>';
+  }
+  /** "Scan all pairs now": the same look at every tab that the bot makes by itself, and it ends on the best one. */
+  function scanNow() {
+    if (!S.cfg.enabled || S.killed || S.hunt) return;
+    if (S.busyExec || S.awaiting || S.pending || S.ledger.some((t) => t.status === 'open' && t.expireAt > nowS() - 5)) return setStatus('idle', 'A trade is running: scan when it has finished.');
+    const from = snapshot().pair, symbol = pageSymbol(), tf = chartNow(), j = S.judge;
+    if (!from || !symbol || !tf) return setStatus('idle', 'No chart is detected on this page yet.');
+    const tab = page.tabs().find((t) => page.sameName(t.name, from));
+    const here = j && j.ok && j.symbol === symbol && j.tf === tf ? noteRead(from, j, window.TZB_BOOK.candles(symbol, tf, 40), tf, tab && tab.payout) : null;
+    if (!startHunt(from, 'Scan', here)) return setStatus('idle', 'No other pair tab to scan. Open more pairs on Quotex.');
+    S.hunt.manual = true; S.trendScanned = Math.floor(nowS() / tf) * tf;
+  }
+  /** A pair chosen in the list: the chart goes there, and the bot waits there as it would on any chart. */
+  async function pickPair(name) {
+    if (S.busyExec || S.awaiting || S.pending || S.switching) return setStatus('idle', 'The bot is busy with the page: try again in a moment.');
+    S.hunt = null; S.scan = null;
+    S.switching = page.selectPair(name, { add: false });
+    let r;
+    try { r = await S.switching; } finally { S.switching = null; S.judgedStamp = ''; snapshot(); }
+    const tf = chartNow();
+    if (tf) S.trendScanned = Math.floor(nowS() / tf) * tf;                  // (your pick is not scanned away from at once)
+    setStatus('idle', r.ok ? `Opened ${name}.` : `Could not open ${name}: ${r.why}`);
+  }
   function logHtml() {
     const rows = [...S.decisions].reverse().slice(0, 40);
     if (!rows.length) return '<div class="mut">No signals handled yet.</div>';
@@ -1392,6 +1482,7 @@
       if (a.mtgWhen === 'next') h += fr('Recovery at the open', chk('mtgAtOpen', a.mtgAtOpen), a.mode !== 'auto' ? 'needs the Fully automatic mode' : a.mtgAtOpen ? 'made ready as a losing trade ends, pressed as the next candle opens' : 'off: waits for Quotex\'s result first');
       h += fr('Change pair on a loss', chk('mtgSwitch', a.mtgSwitch), a.mtgSwitch ? 'the chart moves at once; the next step waits for a signal on another pair' : 'off: the run stays on its pair');
       if (a.mtgSwitch) h += fr('Change after', sel('mtgSwitchAt', [[1, 'the first loss'], [2, `${C.recoveryName(a)} step 1 is lost`]], a.mtgSwitchAt));
+      if (a.mtgSwitch && a.mtgSwitchAt > 1) h += fr('Count on each chart', chk('mtgSwitchEach', a.mtgSwitchEach), a.mtgSwitchEach ? `every chart gets its trade and one ${C.recoveryName(a)} step, then the next chart` : 'off: after the first change, each loss moves on');
       if (a.recovery === 'mtg') h += fr('A win gives back', sel('mtgAim', [['loss', 'Only the loss'], ['profit', 'Loss + profit']], a.mtgAim));
       h += recoveryHtml(a);
     }
@@ -1590,7 +1681,7 @@
   /** The zone preview over the Quotex chart: our own chart with the zones and signal candles (preview.js). */
   let preview = null;
   function showPreview(on) {
-    if (!PV) return;
+    if (!PV || (on && S.locked)) return;
     if (!preview) preview = PV.create(document, window, send, () => { store.set({ tzbPreview: false }); render(true); }, window.TZB_BOOK);
     preview.update(pageSymbol(), chartNow());
     preview.set(on);
@@ -1602,6 +1693,9 @@
     const w = root.getElementById('w'), chip = root.getElementById('chip'), live = S.cfg.account === 'live';
     w.classList.toggle('live', live);
     w.classList.toggle('min', !!S.ui.min); host.classList.toggle('sys', S.ui.motion === 'system');
+    host.style.display = S.locked === 'off' ? 'none' : '';                         // switched off by the admin: no window at all
+    root.getElementById('tabs').style.display = S.locked ? 'none' : '';
+    if (S.locked) { lastHtml = ''; bodyEl.innerHTML = '<div class="b"><div class="banner bad">Sign in again in the Tradzen Bot popup: your access token is not accepted.</div></div>'; return; }
     const scanning = stateOf()[1] === 'scan'; w.classList.toggle('scanning', scanning);
     { const pr = snapshot(false).pair || null, tfk = chartNow() || 0;
       if (lastPair !== null && pr !== lastPair) { S.ringShown = 0; S.pairFresh = true; S.pairPop = true; setTimeout(() => { S.pairFresh = false; }, 700); }
@@ -1617,7 +1711,7 @@
     if (S.ui.min) { paintLive(); return; }                           // folded away by CSS; the content is refreshed when it is opened again
     const ae = root.activeElement, keep = ae && bodyEl.contains(ae) && /^(SELECT|INPUT|TEXTAREA)$/.test(ae.tagName);
     if (keep && !force && !S.settingsDirty) { paintLive(); return; } // never rebuild while a drop-down is open or a field is being edited
-    const html = `<div class="b">${tab === 'bot' ? botHtml() : tab === 'log' ? logHtml() : settingsHtml()}</div>`;
+    const html = `<div class="b">${tab === 'bot' ? botHtml() : tab === 'pairs' ? pairsHtml() : tab === 'log' ? logHtml() : settingsHtml()}</div>`;
     if (html === lastHtml && !force) { paintLive(); return; }         // nothing changed: do not rebuild (it would close the sections you opened)
     const swap = lastTab !== tab;
     lastHtml = html; bodyEl.innerHTML = html;
@@ -1629,10 +1723,12 @@
   }
 
   async function onClick(e) {
-    const el = e.target.closest('[data-a]'); if (!el || el.disabled) return;
+    const el = e.target.closest('[data-a]'); if (!el || el.disabled || S.locked) return;
     const a = el.dataset.a, v = el.dataset.v;
     if (a === 'tab') { S.ui.tab = v; store.set({ ui: S.ui }); render(true); if (v === 'set') loadStrategies(false); }
     else if (a === 'acct') { await chooseAccount(v); render(true); }
+    else if (a === 'scan') { scanNow(); render(true); }
+    else if (a === 'pick') { await pickPair(v); render(true); }
     else if (a === 'goto') { location.href = v; }
     else if (a === 'toggle') await setEnabled(!S.cfg.enabled);
     else if (a === 'kill') await kill('You pressed the kill switch.');
@@ -1705,7 +1801,8 @@
 
   // ------------------------------------------------------------------ start
   async function init() {
-    const v = await store.get(['cfg', 'ledger', 'decisions', 'ui', 'known', 'tzbPreview']);
+    const v = await store.get(['cfg', 'ledger', 'decisions', 'ui', 'known', 'tzbPreview', 'botLock']);
+    S.locked = v.botLock === 'off' || v.botLock === 'signin' ? v.botLock : '';       // (a reload does not bring a switched-off bot back)
     S.known = v.known && typeof v.known === 'object' ? v.known : {};
     S.cfg = C.normalizeConfig(v.cfg); S.ledger = Array.isArray(v.ledger) ? v.ledger : []; S.decisions = Array.isArray(v.decisions) ? v.decisions : []; S.ui = { ...S.ui, ...(v.ui || {}) };
     if (S.cfg.enabled) { S.cfg.enabled = false; await saveCfg(); }                   // a page load never resumes trading by itself: you press Start
@@ -1714,6 +1811,8 @@
     try { chrome.storage.onChanged.addListener((ch, area) => { if (area === 'local' && ch.cfg && !S.busyExec) { const nv = C.normalizeConfig(ch.cfg.newValue); if (JSON.stringify(nv) !== JSON.stringify(S.cfg)) { S.cfg = nv; page = PG.create(document, window, S.cfg.selectors); S.settingsDirty = true; render(true); } } }); } catch (_) { /* ignore */ }
     loadStrategies(true).catch(() => {});
     voice.warm();
+    checkAccess().catch(() => {});
+    setInterval(() => { checkAccess().catch(() => {}); }, ACCESS_EVERY);
     setInterval(() => { if (voice.kokoro() && S.cfg.voice !== 'off' && (!S.tts || S.tts.state !== 'ready' || S.ui.tab === 'set')) voice.ask('status').catch(() => {}); }, 2000);
     if (v.tzbPreview) showPreview(true);                                        // left open last time
     const frame = () => { try { paintBars(); } catch (_) { /* a frame must never stop the next one */ } requestAnimationFrame(frame); }; requestAnimationFrame(frame);
@@ -1725,7 +1824,7 @@
     setInterval(() => { tidyTabs().catch(() => {}); }, 1000);
     setInterval(() => { try { paintMeter(); } catch (_) { /* the next one */ } }, 200);
     setInterval(() => { report().catch(() => {}); }, 4000);
-    window.__tzb = { earlyEntry, recoveryAtOpen, scanPairs, tidyTabs, paintMeter, betterPrice, judgeChart, playBeam, toast, testTap, paintLive, voice, S, decideNow, handleSignal, onHook, poll, tick, report, render, loadStrategies, kill, setEnabled, chooseAccount, fire, prepare };      // for the tests and for debugging in the console
+    window.__tzb = { checkAccess, earlyEntry, recoveryAtOpen, scanPairs, tidyTabs, paintMeter, betterPrice, judgeChart, playBeam, toast, testTap, paintLive, voice, S, decideNow, handleSignal, onHook, poll, tick, report, render, loadStrategies, kill, setEnabled, chooseAccount, fire, prepare };      // for the tests and for debugging in the console
     render(true);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
