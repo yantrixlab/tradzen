@@ -208,7 +208,7 @@ def test_the_trend_of_the_major_structure_decides_which_zones_are_traded():
     assert shiftzones.trend(frame(up)) == 1 and shiftzones.trend(frame(mirror(up))) == -1
     for seed in (3, 7, 11):                                                        # no trade of any kind against the trend as it stands at the signal candle's close
         cs = walk(1500, seed)
-        an = shiftzones.analyse(frame(cs), range_on=0)                              # (sideways trades both edges: tested on its own below)
+        an = shiftzones.analyse(frame(cs), range_on=0, grip=0)                      # (sideways trades both edges, a takeover trades against the trend: each tested on its own)
         ways = an["trend"]
         found = [(i, 1 if z["kind"] == "demand" else -1) for z in an["zones"] for i in z["confirms"]] + [(x["i"], x["dir"]) for x in an["extra"]]
         assert any(d > 0 for _, d in found) and any(d < 0 for _, d in found)

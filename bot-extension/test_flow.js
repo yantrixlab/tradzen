@@ -339,8 +339,8 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
   assert(!/REAL MONEY/.test(html) && !/data-a="acct"/.test(html), 'the account is chosen in Settings only, not on the Bot tab'); assert(/Not traded|Skipped/.test(html + t.bot.S.status.text), 'panel shows the reason for a skip');
   t.bot.S.ui.tab = 'set'; t.bot.render(true); assert(/Quotex real money/.test(t.w.document.getElementById('tzb-host').shadowRoot.getElementById('c').innerHTML), 'Settings has the account choice'); t.bot.S.ui.tab = 'bot'; t.bot.render(true);
   // ---- 9. MTG: after a loss the bot puts the recovery stake into the Investment box and places it on the next candle, at the pair's own payout
-  const rig = async (demo) => {
-    const p = await start({ cfg: { account: 'demo', demo: { mode: 'auto', proof: 'off', maxLate: 8, stake: 100, maxStake: 1000, strategies: ['7'], ...demo } } });
+  const rig = async (demo, pageOpts) => {
+    const p = await start({ cfg: { account: 'demo', demo: { mode: 'auto', proof: 'off', maxLate: 8, stake: 100, maxStake: 1000, strategies: ['7'], ...demo } }, pageOpts });
     const stake = p.d.getElementById('stake'), pay = p.d.querySelector('#pay span');
     p.payout = 0.89; pay.textContent = (20 * (1 + p.payout)).toFixed(2) + ' $';
     stake.addEventListener('change', () => { const v = parseFloat(stake.value); if (!Number.isNaN(v)) stake.value = Math.floor(v) + ' $'; });      // whole numbers only, as Quotex
@@ -508,10 +508,63 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     await p.result(first, false); await until(() => /the trend is now down/.test(p.bot.S.status.text));
     assert.strictEqual(p.log.buy, 1, p.bot.S.status.text);
   }
+  {                                                              // the run would leave the pair if this one loses: nothing is made ready on it
+    const { p, o } = await atOpen({ mtgSwitch: true, mtgSwitchAt: 1 }, 925);
+    o.clock = o.end - 3; o.price = 9.8; await sleep(250); o.clock = o.end + 0.1; await sleep(250);
+    assert.deepStrictEqual([p.asked(), p.log.buy], [0, 1]);
+  }
   {                                                              // switched off: the result is waited for, as before
     const { p, o } = await atOpen({ mtgAtOpen: false }, 924);
     o.clock = o.end - 3; o.price = 9.8; await sleep(250); o.clock = o.end + 0.1; await sleep(250);
     assert.deepStrictEqual([p.asked(), p.page.stakeNow(), p.log.buy], [0, 100, 1]);
+  }
+  // ---- 9c. change pair on a loss: the chart moves at once and the next recovery step waits for a signal on another pair
+  const tabs = () => ({ chartLabels: ['1m'], openTabs: ['USD/DZD (OTC)', 'NZD/CHF (OTC)', 'GBP/JPY (OTC)'] });
+  const onPair = async (demo) => { const p = await rig({ recovery: 'mtg', mtgSteps: 2, mtgSwitch: true, ...demo }, tabs()); p.d.getElementById('wide').remove(); return p; };
+  const moved = async (p, from) => { await until(() => p.page.pair().name !== from && !p.bot.S.switching); await sleep(1100); };      // (the pair name is read once a second)
+  {                                                              // after recovery step 1 is lost: one repeat on the pair, then away
+    const p = await onPair({});
+    p.bot.handleSignal(signal({ id: 931 })); await p.confirm(1); await p.close(false);
+    const one = await p.confirm(2);
+    assert.deepStrictEqual([one.stake, one.step, one.symbol], [113, 1, 'USDDZD_otc'], 'the first recovery trade stays on the pair');
+    const from = p.page.pair().name;
+    await p.close(false); await moved(p, from);
+    assert.notStrictEqual(p.page.pair().name, from, p.bot.S.status.text);
+    assert.strictEqual(p.log.buy, 2, 'nothing is repeated on the pair that lost');
+    assert(/Lost on USD\/DZD \(OTC\)\. 213\.00 to win back: moving to /.test(p.bot.S.status.text), p.bot.S.status.text);
+    assert.strictEqual(p.page.stakeNow(), 240, 'the next stake is shown');
+    const name = p.page.pair().name, symbol = name.slice(0, 7).replace('/', '') + '_otc';
+    p.bot.handleSignal(signal({ id: 932, symbol, name }));
+    const two = await p.confirm(3);
+    assert.deepStrictEqual([two.stake, two.step, two.symbol], [240, 2, symbol], 'step 2 goes on the new pair, on its signal');
+  }
+  {                                                              // after the first loss: no repeat at all, and no late signal of the pair just left
+    const p = await onPair({ mtgSwitchAt: 1 });
+    p.bot.handleSignal(signal({ id: 933 })); const e = await p.confirm(1); e.expireAt = NOW();
+    const from = p.page.pair().name;
+    await p.close(false); await moved(p, from);
+    assert.notStrictEqual(p.page.pair().name, from, p.bot.S.status.text);
+    await p.bot.handleSignal(signal({ id: 934 })); await sleep(100);
+    assert.strictEqual(p.log.buy, 1, p.bot.S.status.text);
+    assert.strictEqual(p.bot.S.decisions.at(-1).code, 'moved');
+
+    let t = NOW() + 60;                                          // the run waits: other pairs are gone through, though "switch pair if no setup" is off
+    const here = p.page.pair().name;
+    const quiet = async () => { t += 60; p.bot.S.judge = { ok: true, key: `${here.slice(0, 7).replace('/', '')}_otc|60|7`, at: Date.now(), t, dir: 'SKIP', near: false }; await p.bot.scanPairs(); await sleep(150); };
+    await p.bot.scanPairs(); await quiet(); await quiet(); await quiet();
+    await moved(p, here);
+    assert.notStrictEqual(p.page.pair().name, here, p.bot.S.status.text);
+    p.bot.S.ui.tab = 'set'; p.bot.render(true);
+    const set = p.d.getElementById('tzb-host').shadowRoot.getElementById('c').textContent;
+    assert(/Change pair on a loss/.test(set) && /Change after/.test(set) && /Switch after/.test(set), set.slice(0, 900));
+  }
+  {                                                              // no other pair to move to: it waits for a signal, and takes it where it is
+    const p = await rig({ recovery: 'mtg', mtgSteps: 2, mtgSwitch: true, mtgSwitchAt: 1, allow: 'USD/DZD' });      // (every other tab is one it may not trade)
+    p.bot.handleSignal(signal({ id: 935 })); await p.confirm(1); await p.close(false); await sleep(80);
+    assert.strictEqual(p.log.buy, 1);
+    assert(/no other pair tab to move to/.test(p.bot.S.status.text), p.bot.S.status.text);
+    p.bot.handleSignal(signal({ id: 936 }));
+    assert.strictEqual((await p.confirm(2)).step, 1);
   }
   {
     const p = await rig({ recovery: 'mtg', mtgSteps: 1, mtgWhen: 'signal' });

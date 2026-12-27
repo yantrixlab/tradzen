@@ -83,6 +83,11 @@ stands, price has run `mom_atr` ATR or more up from it and keeps two thirds of t
 gives no PUT then (not at supply, not at the top of a range), and a firm green candle that takes back a smaller red one whole is a CALL, whatever the structure says.
 Mirrored from a supply zone. `mom_look` = 0 switches it off.
 
+TAKEN OVER AT THE END OF A PUSH  no zone and no break of structure needed. Price has fallen `grip_fall` ATR or more to the lowest low of `grip_look` candles, the push ending in a BIG red
+candle (body `grip_big` ATR or more: the sellers have spent themselves), and straight off it come TWO green candles (bodies of `reject_atr` ATR), the second closing above the high of the first, that take `cover` of the last red candle back: the buyers have shown their
+strength. Only against a running trend (with it, the other set-ups do the work) and never in a sideways box. From there on no PUT is given (and the bot stops repeating one), and every strong green candle that closes above the high before it is a CALL - also against the trend
+and while a reversal is on trial. It ends when price gives back a third of the run, or after `mom_look` candles. Mirrored for sellers at a top: PUT. `grip` = 0 switches it off.
+
 FIVE MORE SETUPS, all only with the trend (the failed bounce also with no trend):
   THE FAILED BOUNCE at a zone, a candle of the zone's colour that is mostly a wick (`weak_wick` of its range thrown back) and straight after it a firm candle the other way (body
                  `break_body` of its range and `break_atr` ATR, but no bigger than `break_max_atr` ATR: a huge candle is exhaustion). At demand that is a PUT: the buyers were
@@ -125,7 +130,7 @@ FIELDS = ["call", "put", "dz_lo", "dz_hi", "sz_lo", "sz_hi"]
 RANGE_LOOK = 80                             # candles: the oldest swing a new sideways box is built on
 FRESH = 1.0                                 # ATR: a break that has carried price no further than this can still be taken back by the first bounce after it
 # `against_body` / `against_atr` no longer do anything (there are no trades against the trend): strategies saved with them must still load
-DEFAULTS = {"swing": 3, "max_age": 200, "brk_atr": 0.05, "leave_atr": 0.4, "turn_atr": 0.15, "confirm_within": 4, "min_body": 0.4, "max_wick": 0.45, "cover": 0.7, "reject_body": 0.5, "reject_atr": 0.25, "trend_swing": 5, "against_body": 0.6, "against_atr": 0.8, "weak_wick": 0.45, "break_body": 0.6, "break_atr": 0.5, "break_max_atr": 2.5, "fill_run": 1, "fill_min": 0.9, "fill_max": 1.15, "fill_body": 0.2, "swing_run": 3, "swing_pull": 5, "swing_body": 0.5, "retest_tol": 0.1, "retest_age": 100, "retest_gap": 2, "held_wick": 0.3, "swing_depth": 2.0, "swing_age": 60, "base_atr": 0.5, "depart_atr": 1.2, "min_zone_atr": 0.8, "max_zone_atr": 2.5, "atr_n": 14, "range_on": 1, "range_min": 10, "range_hold": 4, "range_height": 2.5, "range_back": 0.65, "range_chop": 2.5, "range_edge": 0.3, "range_room": 0.4, "turn_break": 0.6, "pin_body": 0.3, "pin_wick": 0.55, "pin_size": 0.5, "pin_within": 10, "pin_fill": 0.1, "pin_move": 3.0, "pin_look": 15, "pull": 1, "mom_atr": 4.0, "mom_look": 15, "prove": 1, "prove_run": 3, "engulf_atr": 1.0, "rejected": 1}
+DEFAULTS = {"swing": 3, "max_age": 200, "brk_atr": 0.05, "leave_atr": 0.4, "turn_atr": 0.15, "confirm_within": 4, "min_body": 0.4, "max_wick": 0.45, "cover": 0.7, "reject_body": 0.5, "reject_atr": 0.25, "trend_swing": 5, "against_body": 0.6, "against_atr": 0.8, "weak_wick": 0.45, "break_body": 0.6, "break_atr": 0.5, "break_max_atr": 2.5, "fill_run": 1, "fill_min": 0.9, "fill_max": 1.15, "fill_body": 0.2, "swing_run": 3, "swing_pull": 5, "swing_body": 0.5, "retest_tol": 0.1, "retest_age": 100, "retest_gap": 2, "held_wick": 0.3, "swing_depth": 2.0, "swing_age": 60, "base_atr": 0.5, "depart_atr": 1.2, "min_zone_atr": 0.8, "max_zone_atr": 2.5, "atr_n": 14, "range_on": 1, "range_min": 10, "range_hold": 4, "range_height": 2.5, "range_back": 0.65, "range_chop": 2.5, "range_edge": 0.3, "range_room": 0.4, "turn_break": 0.6, "pin_body": 0.3, "pin_wick": 0.55, "pin_size": 0.5, "pin_within": 10, "pin_fill": 0.1, "pin_move": 3.0, "pin_look": 15, "pull": 1, "mom_atr": 4.0, "mom_look": 15, "grip": 1, "grip_look": 40, "grip_fall": 4.0, "grip_big": 1.5, "prove": 1, "prove_run": 3, "engulf_atr": 1.0, "rejected": 1}
 
 
 def _atr(df: pd.DataFrame, n: int) -> np.ndarray:
@@ -391,6 +396,33 @@ def _run(h, l, a, i: int, d: int, zones: list[dict], look: int, move: float) -> 
     return tip + d * max(move * float(a[i - 1]), abs(far - tip) * 2 / 3)
 
 
+def _grip(o, h, l, c, a, i: int, d: int, look: int, fall: float, cover: float, size: float, big: float) -> tuple[int, float] | None:
+    """Could candle `i` complete a takeover at the end of a push (`d` +1: buyers, at the low of a fall; -1: sellers, at the high of a rise)? Only the candles before it are
+    read: (the candle of that extreme, the price `i` has to close past), or None. See TAKEN OVER AT THE END OF A PUSH above."""
+    if i < 3:
+        return None
+    s = max(i - look, 0)
+    j = s + int(np.argmin(l[s:i]) if d > 0 else np.argmax(h[s:i]))
+    if i - j > 4 or (c[i - 1] - o[i - 1]) * d <= 0 or abs(c[i - 1] - o[i - 1]) < size * a[i - 2]:
+        return None
+    if not any((c[x] - o[x]) * d < 0 and abs(c[x] - o[x]) >= big * a[x - 1] for x in range(max(j - 2, 1), j + 1)):     # the push ends in a big candle: it has spent itself
+        return None
+    if (h[s:j + 1].max() - l[j] if d > 0 else h[j] - l[s:j + 1].min()) < fall * a[j]:
+        return None
+    r = next((x for x in range(i - 2, max(j - 3, -1), -1) if (c[x] - o[x]) * d < 0), None)        # the last candle of the push
+    if r is None:
+        return None
+    tall = cover * (h[r] - l[r])
+    return j, float(max(h[i - 1], l[r] + tall) if d > 0 else min(l[i - 1], h[r] - tall))
+
+
+def _keeps(h, l, j: int, i: int, d: int) -> float:
+    """The close the run off the extreme at `j` (seen up to candle `i`) has to hold: two thirds of it."""
+    tip = float(l[j] if d > 0 else h[j])
+    far = float(h[j:i + 1].max() if d > 0 else l[j:i + 1].min())
+    return tip + d * abs(far - tip) * 2 / 3
+
+
 def _passed(o, h, l, c, g: int, way: int, swings: list[dict], age: int, body: float, size: float) -> list[float]:
     """The swing highs (`way` +1; lows for -1) that candle `g` itself closed past, from at or behind its open. [] unless `g` is a firm candle of that colour: a body of
     `body` of its range and at least `size` (price)."""
@@ -477,7 +509,7 @@ def analyse(df: pd.DataFrame, swing: int = 3, max_age: int = 200, brk_atr: float
             retest_tol: float = 0.1, retest_age: int = 100, retest_gap: int = 2,
             against_body: float = 0.6, against_atr: float = 0.8, held_wick: float = 0.3, swing_depth: float = 2.0, swing_age: int = 60,
             range_on: int = 1, range_min: int = 10, range_hold: int = 4, range_height: float = 2.5, range_back: float = 0.65, range_chop: float = 2.5, range_edge: float = 0.3, range_room: float = 0.4, turn_break: float = 0.6,
-            pin_body: float = 0.3, pin_wick: float = 0.55, pin_size: float = 0.5, pin_within: int = 10, pin_fill: float = 0.1, pin_move: float = 3.0, pin_look: int = 15, pull: int = 1, mom_atr: float = 4.0, mom_look: int = 15, prove: int = 1, prove_run: int = 3, engulf_atr: float = 1.0, rejected: int = 1) -> dict:
+            pin_body: float = 0.3, pin_wick: float = 0.55, pin_size: float = 0.5, pin_within: int = 10, pin_fill: float = 0.1, pin_move: float = 3.0, pin_look: int = 15, pull: int = 1, mom_atr: float = 4.0, mom_look: int = 15, prove: int = 1, prove_run: int = 3, engulf_atr: float = 1.0, rejected: int = 1, grip: int = 1, grip_look: int = 40, grip_fall: float = 4.0, grip_big: float = 1.5) -> dict:
     """Everything the rule sees on `df`: {"zones": [...], "swings": [...], "breaks": [...], "atr": array}. Candle positions are row numbers."""
     o, h, l, c = (df[k].to_numpy(float) for k in ("open", "high", "low", "close"))
     n, k, max_age = len(c), max(1, int(swing)), int(max_age)
@@ -571,6 +603,7 @@ def analyse(df: pd.DataFrame, swing: int = 3, max_age: int = 200, brk_atr: float
     pb = {"d": 0, "top": 0, "low": None, "lh": None, "on": False}
     pulling: set[tuple[int, int]] = set()            # (candle, way) inside such a pullback
     surge: set[tuple[int, int]] = set()              # (candle, way) where momentum from a live zone runs that way
+    grips: dict[int, int | None] = {1: None, -1: None}      # way -> the candle of the extreme where that side took over, while it still holds
     filled: dict[int, int] = {}                      # candle -> the way of the filled candle / swing it completed
     shown: dict[int, int] = {}                       # candle -> the way it engulfed the candle before it at a zone (+1 up from demand, -1 down from supply)
     way, run = 0, 0                                  # the colour of the running leg (+1 up, -1 down) and the candle it started on
@@ -779,6 +812,22 @@ def analyse(df: pd.DataFrame, swing: int = 3, max_age: int = 200, brk_atr: float
                     and not any(x["dir"] == d == ways[i - 1] and x["holds"] and i - x["i"] <= pin_within for x in open_pins)):      # (an open pin wick comes first)
                 extra.append({"i": i, "dir": d, "why": "momentum"})   # the other side was weak: its candle is taken back whole
 
+        for d in (1, -1):                                     # taken over at the end of a push
+            got = _grip(o, h, l, c, a, i, d, int(grip_look), grip_fall, cover, reject_atr, grip_big) if grip and i and boxes[i - 1] is None and ways[i - 1] == -d else None     # only AGAINST the trend: with it, the other set-ups do the work
+            if got is not None and (c[i] - o[i]) * d > 0 and (c[i] - got[1]) * d > 0 and body[i] >= reject_atr * a[i - 1]:
+                grips[d], grips[-d] = got[0], None            # the second strong candle, past the first and most of the push's last: they have it
+            j = grips[d]
+            if j is None:
+                continue
+            if i - j > mom_look or (c[i] - _keeps(h, l, j, i - 1, d)) * d < 0:
+                grips[d] = None
+                continue
+            if (c[i] - o[i - 1]) * d < 0:                     # the last candle has been taken back whole: not strong on this one
+                continue
+            surge.add((i, d))
+            if (c[i] - o[i]) * d > 0 and (c[i] - (h[i - 1] if d > 0 else l[i - 1])) * d > 0 and body[i] >= min_body * rng[i] and body[i] >= reject_atr * a[i - 1]:
+                extra.append({"i": i, "dir": d, "why": "grip"})       # higher highs, strong: with them
+
         if i and body[i] >= depart_atr * a[i]:                 # 2) a strong candle leaving a base
             up = c[i] > o[i]
             j = i - 1
@@ -832,13 +881,13 @@ def analyse(df: pd.DataFrame, swing: int = 3, max_age: int = 200, brk_atr: float
     for z in zones:
         d = 1 if z["kind"] == "demand" else -1
         z["confirms"] = [i for i in z["confirms"] if not boxed(i) and not quiet(i) and sided(i, d) and (i, d) not in held_back and (i, -d) not in surge]
-    extra = [x for x in extra if not (quiet(x["i"]) and x["why"] != "rejected" and not (x["why"] == "momentum" and boxed(x["i"]))) and (x["why"] == "momentum" or not boxed(x["i"])) and (sided(x["i"], x["dir"]) or (x["why"] == "momentum" and boxed(x["i"]))) and (x["why"] == "pin" or (x["i"], x["dir"]) not in held_back)
+    extra = [x for x in extra if not (quiet(x["i"]) and x["why"] not in ("rejected", "grip") and not (x["why"] == "momentum" and boxed(x["i"]))) and (x["why"] == "momentum" or not boxed(x["i"])) and (sided(x["i"], x["dir"]) or x["why"] == "grip" or (x["why"] == "momentum" and boxed(x["i"]))) and (x["why"] == "pin" or (x["i"], x["dir"]) not in held_back)
              and (x["why"] in ("pin", "lower", "turn", "swing", "momentum", "rejected") or (x["i"], x["dir"]) not in pulling) and (x["i"], -x["dir"]) not in surge]
     stood = {(x["i"], x["dir"]) for x in extra if x["why"] in ("fill", "swing")}       # a follow-through needs its filled candle to have signalled
     extra = [x for x in extra if x["why"] != "follow" or (x["i"] - 1, x["dir"]) in stood]
     extra += [{"i": i, "dir": d, "why": "edge"} for i in range(1, n) if boxed(i) for d in _at_edges(o, h, l, c, a, i, boxes[i - 1], box_cfg) if (i, -d) not in surge]
     swings.sort(key=lambda s: s["i"])
-    return {"zones": zones, "swings": swings, "breaks": breaks, "atr": a, "extra": extra, "trend": ways, "levels": levels, "targets": targets, "boxes": boxes, "pins": pins, "pullback": pb, "surge": surge, "shown": shown}
+    return {"zones": zones, "swings": swings, "breaks": breaks, "atr": a, "extra": extra, "trend": ways, "levels": levels, "targets": targets, "boxes": boxes, "pins": pins, "pullback": pb, "surge": surge, "shown": shown, "grips": grips}
 
 
 def watch(df: pd.DataFrame, within: float = 1.0, **params) -> list[dict]:
@@ -892,11 +941,28 @@ def watch(df: pd.DataFrame, within: float = 1.0, **params) -> list[dict]:
             mom.append({"kind": "momentum", "dir": "CALL" if d > 0 else "PUT", "lo": None, "hi": None, "level": level, "ref": candle(i - 1), "left": 0, "body": cfg["reject_body"],
                         "size": float(cfg["reject_atr"] * atr), "beat": float(abs(c[-1] - o[-1])), "far": bool((level - close) * d > within * atr)})
 
+    holds = dict(bars)                          # way -> past this close the other side still has no say
+    took = []                                   # taken over at the end of a push: the next strong candle past the last one's high (low) is with them
+    for d, j in (an["grips"].items() if cfg["grip"] and an["boxes"][-1] is None else ()):
+        if j is not None and i - j <= cfg["mom_look"]:                  # they have it already: the next strong candle past the last one is with them
+            need = _keeps(h, l, j, i - 1, d)
+            bar = float(max(need, o[-1]) if d > 0 else min(need, o[-1]))      # (a candle that takes the last one back whole is not strong for them)
+            holds[d] = (min if d > 0 else max)(holds[d], bar) if d in holds else bar
+            level = float(max(need, h[-1]) if d > 0 else min(need, l[-1]))
+        else:                                                           # or the running candle is the second strong one, and takes over
+            got = _grip(o, h, l, c, an["atr"], i, d, int(cfg["grip_look"]), cfg["grip_fall"], cfg["cover"], cfg["reject_atr"], cfg["grip_big"]) if int(an["trend"][-1]) == -d else None
+            if got is None:
+                continue
+            level = got[1]
+            holds[d] = float((min if d > 0 else max)(holds[d], level)) if d in holds else level        # a candle that takes over gives nothing of the other side
+        took.append({"kind": "momentum", "grip": True, "dir": "CALL" if d > 0 else "PUT", "lo": None, "hi": None, "level": level, "ref": candle(i - 1), "left": 0, "body": cfg["min_body"],
+                     "size": float(cfg["reject_atr"] * atr), "beat": 0.0, "far": bool((level - close) * d > within * atr)})
+
     def held(items: list[dict]) -> list[dict]:
         for x in items:
             d = 1 if x["dir"] == "CALL" else -1
-            if -d in bars:
-                x["flip"] = bars[-d] if x.get("flip") is None else (max if d > 0 else min)(x["flip"], bars[-d])
+            if -d in holds:
+                x["flip"] = holds[-d] if x.get("flip") is None else (max if d > 0 else min)(x["flip"], holds[-d])
         return items
     box = an["boxes"][-1]
     if box:                                                           # SIDEWAYS: nothing but the two edges
@@ -907,7 +973,7 @@ def watch(df: pd.DataFrame, within: float = 1.0, **params) -> list[dict]:
             out.append({"kind": "edge", "dir": "CALL" if d > 0 else "PUT", "lo": bottom, "hi": top, "level": line, "reach": float(reach), "room": float(line + d * cfg["range_room"] * tall),
                         "far": bool((close - reach) * d > within * atr / 2), "ref": candle(i - 1), "turned": bool((c[-1] - o[-1]) * d <= 0), "left": 0,
                         "size": float(cfg["reject_atr"] * atr), "max_wick": cfg["max_wick"], "wick": cfg["weak_wick"]})
-        return sorted(held(out) + mom, key=lambda w: abs(close - w["level"]))
+        return sorted(held(out) + mom + took, key=lambda w: abs(close - w["level"]))
     d = an["shown"].get(i - 1)
     if cfg["rejected"] and d and i >= 3:
         kind = "demand" if d > 0 else "supply"
@@ -1021,7 +1087,7 @@ def watch(df: pd.DataFrame, within: float = 1.0, **params) -> list[dict]:
         state: dict = {}
         _ways(df, cfg, state)
         if state.get("quiet"):                                        # a reversal on trial that has not failed: only a rejection at a zone speaks
-            return [x for x in out if x["kind"] == "rejected" and x["dir"] == ("CALL" if way > 0 else "PUT")]
+            return took + held([x for x in out if x["kind"] == "rejected" and x["dir"] == ("CALL" if way > 0 else "PUT")])
         flip = state.get("flip")
         breaks = next((x["level"] for x in out if x["kind"] == "lower"), None)      # a candle closing past it starts the pullback: the set-ups it holds back give none then
         early = breaks if flip is None else flip if breaks is None else (max if way > 0 else min)(flip, breaks)
@@ -1031,6 +1097,7 @@ def watch(df: pd.DataFrame, within: float = 1.0, **params) -> list[dict]:
     idle = lambda w: w["kind"] == "zone" and w["level"] is None                 # nothing the running candle can do there yet   # noqa: E731
     at = lambda w: w["level"] if w["level"] is not None else close if w["kind"] != "zone" else w["hi"] if w["dir"] == "CALL" else w["lo"]          # noqa: E731
     out += mom
+    out += [x for x in took if not any(y["kind"] == "momentum" and y["dir"] == x["dir"] for y in out)]
     out.sort(key=lambda w: (idle(w), abs(close - at(w))))
     return out
 

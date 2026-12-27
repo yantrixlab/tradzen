@@ -159,6 +159,9 @@
     if (!ev.mtg) { S.rx.n++; S.rx.last = nowS(); S.rx.lag = Math.max(0, nowS() - (ev.t || nowS())); if (acct().strategies.includes(C.strategyKey(ev))) S.rx.mine++; }        // (a recovery trade is the bot's own, not a signal that arrived)
     learn(ev);
     if (!ev.mtg) await lastTradeDone(ev);
+    if (!ev.mtg && S.left && S.left.symbol === ev.symbol && (ev.target_t || nowS()) <= S.left.until) {   // (the pair the run has just left: its signal for this moment is let go)
+      S.seen.add(String(ev.id)); logDecision(ev, { action: 'skip', code: 'moved', why: 'Just lost on this pair: the bot is moving to another one.' }); return;
+    }
     const snap = snapshot();
     if (S.busyExec || S.awaiting) { S.seen.add(String(ev.id)); logDecision(ev, { action: 'skip', code: 'busy', why: 'Still working on the previous signal.' }); return; }
     const d = decideNow(ev, snap);
@@ -551,10 +554,32 @@
   };
   const switchText = () => {
     const a = acct(), sc = S.scan;
-    if (!a.autoSwitch || !sc) return '';
+    if (!(a.autoSwitch || movedAway()) || !sc) return '';
     if (sc.alone) return '<div class="tone-ask">Pair switching: open more pair tabs on Quotex (with a payout of your lowest or more).</div>';
     return `<div class="mut">Pair switching: ${sc.waiting ? 'a setup has started here, so it stays a little longer' : `${sc.quiet} of ${a.switchAfter} candles without a setup`}.</div>`;
   };
+
+  // ------------------------------------------------------------------ a lost run leaves its pair
+  /** A run that left its pair and is still waiting to be won back: the other pairs are gone through until one gives a signal, as with "switch pair if no setup". */
+  const movedAway = () => C.leavesPair(acct(), ladderNow().step);
+  /** "Change pair on a loss": the chart goes to the next open pair tab at once. The next recovery step waits there for a signal; nothing is repeated on the pair that lost. */
+  async function leavePair(e, lad) {
+    const a = acct(), from = e.name || e.symbol, owed = lad.step ? ` ${C.money(lad.owed)} to win back:` : '';
+    const bad = S.badTabs || (S.badTabs = {});
+    const others = () => C.switchCandidates(a, page.tabs(), snapshot(false).pair).filter((t) => !page.sameName(t.name, from) && !(Date.now() - bad[t.name] < 600000));
+    if (S.switching) await S.switching;
+    for (const next of others()) {
+      if (S.ledger.some((t) => t.status === 'open' && t.expireAt > nowS() - 5) || S.busyExec || S.awaiting || S.pending) return;
+      setStatus('idle', `Lost on ${from}.${owed} moving to ${next.name} and waiting for a signal.`);
+      S.switching = page.selectPair(next.name);
+      let r;
+      try { r = await S.switching; } finally { S.switching = null; S.scan = null; render(true); }
+      if (r.ok) return;
+      bad[next.name] = Date.now();
+    }
+    S.left = null;                                                               // nowhere to go: the next signal is taken where it comes
+    setStatus('skip', `Lost on ${from}.${owed} no other pair tab to move to, so the bot waits for a new signal. Open more pair tabs on Quotex.`);
+  }
 
   // ------------------------------------------------------------------ nothing to trade here: look at another pair
   const NEAR_MAX = 2;                                         // the most extra candles spent on a pair where a set-up has started (never more than `switchAfter`)
@@ -563,7 +588,7 @@
    *  Never while a trade is open or being placed. */
   async function scanPairs() {
     const a = acct();
-    if (!a.autoSwitch || !S.cfg.enabled || S.killed) { S.scan = null; return; }
+    if (!(a.autoSwitch || movedAway()) || !S.cfg.enabled || S.killed) { S.scan = null; return; }
     if (S.busyExec || S.awaiting || S.pending || S.judging || S.switching || S.ledger.some((t) => t.status === 'open' && t.expireAt > nowS() - 5)) return;
     const symbol = pageSymbol(), tf = chartNow();
     if (!symbol || !tf) return;
@@ -695,6 +720,12 @@
     if (!S.cfg.enabled || S.killed || e.test || e.step === undefined || e.account !== S.cfg.account || acct().recovery === 'off') return;
     if (q && q.making && e.status === 'loss') await q.making;                     // the answer it asked for just before the close
     const lad = ladderNow();
+    if (e.status === 'loss' && C.leavesPair(acct(), e.step + 1)) {                 // (e.step: 0 = the signal's own trade, 1 = the first recovery trade)
+      S.left = { symbol: e.symbol, until: (e.expireAt || nowS()) + 5 };
+      await leavePair(e, lad);
+      await showNextStake(lad, e.base || e.stake, e.payout);
+      return;
+    }
     const last = S.ladderEv && String(S.ladderEv.sig) === String(e.sig) ? S.ladderEv.ev : null;
     const again = last && (!C.noLimit(acct()) || (last.mtg ? e.status === 'draw' : e.status === 'loss'));      // (a draw of the one trade at once lost nothing: it is taken again)
     if (again && e.status === 'loss' && acct().mtgAtOpen && acct().mtgWhen === 'next' && shotReady(q) && lad.step === q.plan.d.step && await fireShot(q, 'made ready before the last candle closed')) return;
@@ -725,6 +756,7 @@
     if (!from || !book || !a.mtgAtOpen || a.recovery === 'off' || a.mtgWhen !== 'next' || a.mode !== 'auto' || !S.cfg.enabled || S.killed) return;
     const e = S.ledger.find((t) => t.status === 'open' && t.account === S.cfg.account && !t.test && t.confirmed && t.step !== undefined && String(t.sig) === String(from.sig));
     if (!e || (C.noLimit(a) && from.ev.mtg) || e.symbol !== pageSymbol()) return;       // (with no step limit: once at once, then a new signal)
+    if (C.leavesPair(a, e.step + 1)) return;                                            // (if this one loses, the run leaves the pair: nothing to make ready here)
     const tf = from.ev.tf || 60, end = Math.round(e.expireAt / tf) * tf, now = book.clockNow(e.symbol);
     if (!now || Math.abs(e.expireAt - end) > 1.5 || end - now > SHOT_READY || now - end > 3) return;           // a trade that ends inside a candle has no open to hit
     const q = S.shot && S.shot.sig === e.sig ? S.shot : (S.shot = { sig: e.sig, entry: e, end });
@@ -1256,7 +1288,7 @@
     h += fr('Lowest payout (%)', num('minPayout', a.minPayout));
     h += fr('Close untradeable tabs', chk('closeTabs', a.closeTabs), 'payout under your lowest, or market closed');
     h += fr('Switch pair if no setup', chk('autoSwitch', a.autoSwitch), 'goes through your open pair tabs');
-    if (a.autoSwitch) h += fr('Switch after', sel('switchAfter', [[1, '1 candle'], [2, '2 candles'], [3, '3 candles'], [5, '5 candles'], [10, '10 candles']], a.switchAfter), 'without a setup');
+    if (a.autoSwitch || (a.recovery !== 'off' && a.mtgSwitch)) h += fr('Switch after', sel('switchAfter', [[1, '1 candle'], [2, '2 candles'], [3, '3 candles'], [5, '5 candles'], [10, '10 candles']], a.switchAfter), 'without a setup');
     h += fr('Trade length', lenOpts);
     h += fr('Time box', sel('timeMode', [['auto', 'As Quotex shows it'], ['clock', 'Clock: ends with the candle'], ['timer', 'Timer: a duration']], a.timeMode), 'under 1 minute is always a timer');
     h += fr('Enter before the close', chk('earlyEntry', a.earlyEntry), a.earlyEntry ? 'the trade goes in as the signal candle is closing (zone strategies)' : 'off: waits for the candle to close');
@@ -1272,6 +1304,8 @@
       h += fr('Recovery trade', sel('mtgWhen', [['next', once ? 'Once at once, then signal' : 'Next candle'], ['signal', 'Next signal']], a.mtgWhen),
         a.mtgWhen !== 'next' ? 'waits for a signal' : once ? 'one more at once; if that loses, waits for a new signal' : 'same pair and side, at once');
       if (a.mtgWhen === 'next') h += fr('Recovery at the open', chk('mtgAtOpen', a.mtgAtOpen), a.mode !== 'auto' ? 'needs the Fully automatic mode' : a.mtgAtOpen ? 'made ready as a losing trade ends, pressed as the next candle opens' : 'off: waits for Quotex\'s result first');
+      h += fr('Change pair on a loss', chk('mtgSwitch', a.mtgSwitch), a.mtgSwitch ? 'the chart moves at once; the next step waits for a signal on another pair' : 'off: the run stays on its pair');
+      if (a.mtgSwitch) h += fr('Change after', sel('mtgSwitchAt', [[1, 'the first loss'], [2, `${C.recoveryName(a)} step 1 is lost`]], a.mtgSwitchAt));
       if (a.recovery === 'mtg') h += fr('A win gives back', sel('mtgAim', [['loss', 'Only the loss'], ['profit', 'Loss + profit']], a.mtgAim));
       h += recoveryHtml(a);
     }
@@ -1351,6 +1385,7 @@
     const need = s.stage === 'both' ? 'Strength both ways is indecision.'
       : s.stage === 'ready' ? (stop ? 'Ready, but the bot is paused and will not trade it.' : `${rejected ? (up ? 'Buyers' : 'Sellers') + ' took the zone and ' + (up ? 'sellers' : 'buyers') + ' could not answer' : momentum ? (up ? 'Buyers' : 'Sellers') + ' are still in charge' : lower ? 'A new ' + (up ? 'lower low' : 'higher high') + ' in the pullback' : turn ? 'The pullback is over' : pin ? 'The pin bar wick is filled' : kept ?'The old ' + swing + ' held' : take ? (up ? 'Buyers' : 'Sellers') + ' took the whole bounce back' : brk ? 'The weak bounce is failing' : follow ? (up ? 'Buyers' : 'Sellers') + ' answered the filled pullback' : cover ? `The last ${up ? 'green' : 'red'} candle is covered` : retest ? 'The old ' + swing + ' held' : `The last ${what} ${w.what === 'two' ? 'are' : 'is'} filled`}. If it closes like this, the bot ${up ? 'buys' : 'sells'} at the next open.`)
       : rejected ? `${up ? 'A green candle engulfed one at demand' : 'A red candle engulfed one at supply'}: a ${up ? 'red' : 'green'} one that stays ${up ? 'above' : 'below'} ${price(w.level)} without a new ${up ? 'low' : 'high'} ${up ? 'buys' : 'sells'}.`
+      : momentum && w.grip ? `${up ? 'Buyers' : 'Sellers'} are taking over after the ${up ? 'fall' : 'rise'}: a firm ${colour} candle closing ${up ? 'above' : 'below'} ${price(w.level)} goes with them.`
       : momentum ? `Price is running ${up ? 'up from a demand' : 'down from a supply'} zone: a firm ${colour} candle closing ${up ? 'above' : 'below'} ${price(w.level)} takes the ${up ? 'red' : 'green'} one back.`
       : lower ? `Pullback: a ${up ? 'red' : 'green'} candle closing ${up ? 'under' : 'over'} ${price(w.level)} ${up ? 'buys' : 'sells'}.`
       : turn ? `Two ${colour} candles, closing ${up ? 'above' : 'below'} ${price(w.level)}, end the pullback.`

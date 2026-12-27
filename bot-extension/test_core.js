@@ -274,6 +274,14 @@ assert.deepStrictEqual(C.parseOrders('balance/update', { liveBalance: 5 }), []);
   assert.deepStrictEqual([off.recovery, off.mtgSteps, off.mtgWhen, off.mtgAim], ['off', 1, 'next', 'loss']);
   assert.strictEqual(C.normalizeAccount({ recovery: 'mtg', mtgSteps: '9' }, 'demo').mtgSteps, 3);
   assert.strictEqual(C.normalizeAccount({ recovery: 'anything' }, 'live').recovery, 'off');
+  {                                                                // change pair on a loss: off unless ticked, after the first or the second lost trade of a run
+    assert.deepStrictEqual([off.mtgSwitch, off.mtgSwitchAt], [false, 2]);
+    assert.strictEqual(C.normalizeAccount({ mtgSwitchAt: '7' }, 'demo').mtgSwitchAt, 2);
+    const second = C.normalizeAccount({ recovery: 'mtg', mtgSwitch: true }, 'demo'), first = C.normalizeAccount({ recovery: 'fib', mtgSwitch: true, mtgSwitchAt: '1' }, 'demo');
+    assert.deepStrictEqual([0, 1, 2, 3].map((n) => C.leavesPair(second, n)), [false, false, true, true]);
+    assert.deepStrictEqual([0, 1].map((n) => C.leavesPair(first, n)), [false, true]);
+    assert.strictEqual(C.leavesPair(C.normalizeAccount({ mtgSwitch: true }, 'demo'), 3), false, 'no recovery, no switching');
+  }
   const mtg = C.normalizeAccount({ recovery: 'mtg', mtgSteps: 3 }, 'demo');
 
   // MTG: every step's win gives back exactly what was lost, at 89% and at 77%
