@@ -21,6 +21,10 @@ describe('bot analytics wording', () => {
     const titles = insights(r, money).map((x) => x.title);
     expect(titles).toContain('One trade changed the total');
     expect(titles).not.toContain('Pairs');
+    r.kpi = { ...r.kpi!, net: -159, best: { net: 83, stake: 98, name: 'EUR/NZD', t: 1 } };          // it turns nothing round, but it is half the result
+    expect(insights(r, money).map((x) => x.title)).toContain('One trade changed the total');
+    r.kpi = { ...r.kpi!, net: -159, best: { net: 9, stake: 10, name: 'EUR/NZD', t: 1 } };
+    expect(insights(r, money).map((x) => x.title)).not.toContain('One trade changed the total');
   });
   it('words stake bands and steps, and makes round axis steps through zero', () => {
     expect([bandName(0, 100), bandName(100, 250), bandName(5000, null)]).toEqual(['Up to 100', '100 to 250', `Over ${(5000).toLocaleString()}`]);

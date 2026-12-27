@@ -18,16 +18,21 @@ function Tip({ x, w, children }: { x: number; w: number; children: ReactNode }) 
 }
 
 /** A value over time as one line, with the zero line, the lowest point and the end marked. */
-export function Curve({ points, when, value, format = short, height = 260 }: { points: [number, number][]; when: (t: number) => string; value: (v: number) => string; format?: (v: number) => string; height?: number }) {
+export function Curve({ points, when, day, value, format = short, height = 280 }: { points: [number, number][]; when: (t: number) => string; day: (t: number) => string; value: (v: number) => string; format?: (v: number) => string; height?: number }) {
   const [box, W] = useBoxWidth(900);
   const [at, setAt] = useState<number | null>(null);
   if (points.length < 2) return <div className="note p-6 text-center">Two finished trades make the first line.</div>;
-  const H = height, L = 48, R = 12, T = 18, B = 26;
+  const H = height, L = 48, R = W > 520 ? 96 : 12, T = 18, B = 26;                           // the room on the right is for the end's label
   const ys = points.map((p) => p[1]), lo = Math.min(0, ...ys), hi = Math.max(0, ...ys), span = hi - lo || 1;
   const sx = (i: number) => L + (i / (points.length - 1)) * (W - L - R);                    // trade by trade: quiet days would squash a time axis flat
   const sy = (v: number) => T + (1 - (v - lo) / span) * (H - T - B);
   const path = points.map((p, i) => `${i ? 'L' : 'M'}${sx(i).toFixed(1)},${sy(p[1]).toFixed(1)}`).join('');
   const last = ys[ys.length - 1], col = last >= 0 ? UP : DOWN, low = ys.indexOf(Math.min(...ys));
+  const starts: { i: number; text: string }[] = [];                                           // where each new day begins, as far as the labels fit
+  points.forEach(([t], i) => {
+    const text = day(t), prev = starts[starts.length - 1];
+    if (i === 0 || (text !== day(points[i - 1][0]) && sx(i) - sx(prev.i) >= 52)) starts.push({ i, text });
+  });
   const move = (e: PointerEvent<SVGSVGElement>) => {
     const r = e.currentTarget.getBoundingClientRect();
     setAt(Math.max(0, Math.min(points.length - 1, Math.round(((e.clientX - r.left - L) / (W - L - R)) * (points.length - 1)))));
@@ -43,26 +48,34 @@ export function Curve({ points, when, value, format = short, height = 260 }: { p
         {ys[low] < 0 && low < points.length - 1 && <circle cx={sx(low)} cy={sy(ys[low])} r="4" fill={DOWN} stroke={PANEL} strokeWidth="2" />}
         <circle cx={sx(points.length - 1)} cy={sy(last)} r="4" fill={col} stroke={PANEL} strokeWidth="2" />
         {at !== null && <g><line x1={sx(at)} x2={sx(at)} y1={T} y2={H - B} stroke={ZERO} /><circle cx={sx(at)} cy={sy(ys[at])} r="4" fill={col} stroke={PANEL} strokeWidth="2" /></g>}
-        <text x={L} y={H - 8} fill={MUT} fontSize="11">{when(points[0][0])}</text>
-        <text x={W - R} y={H - 8} fill={MUT} fontSize="11" textAnchor="end">{when(points[points.length - 1][0])}</text>
+        {starts.map((s) => <text key={s.i} x={sx(s.i)} y={H - 8} fill={MUT} fontSize="11">{s.text}</text>)}
+        {W > 520 && <g fontSize="11" fill={MUT}>
+          <text x={W - R + 8} y={Math.min(Math.max(sy(last) - 2, T + 4), H - B - 14)}>End</text>
+          <text x={W - R + 8} y={Math.min(Math.max(sy(last) + 12, T + 18), H - B)} fill="#e5e9f5" fontWeight="700">{value(last)}</text>
+        </g>}
+        {ys[low] < 0 && low < points.length - 1 && <text x={Math.min(Math.max(sx(low), L + 60), W - R - 60)} y={Math.min(sy(ys[low]) + 15, H - B - 3)} fill="#e5e9f5" fontSize="11" textAnchor="middle">Lowest {value(ys[low])}</text>}
       </svg>
       {at !== null && <Tip x={sx(at)} w={W}><b className="tabular-nums">{value(ys[at])}</b><span className="ml-2 text-mut">{when(points[at][0])}</span></Tip>}
     </div>
   );
 }
 
-export interface Column { key: string | number; label: string; value: number; tip: ReactNode }
+export interface Column { key: string | number; label: string; value: number; tip: ReactNode; sub?: string; mark?: string }
 
 /** Columns above and below zero: results by hour, streaks in time order. */
-export function Columns({ items, height = 190, format = short, every }: { items: Column[]; height?: number; format?: (v: number) => string; every?: number }) {
+export function Columns({ items, height = 190, format = short, every, values, sparse }: { items: Column[]; height?: number; format?: (v: number) => string; every?: number;
+  /** Words written at the end of each bar, where the bars are wide enough. */ values?: (v: number) => string; /** Only the labels that are set, as far apart as they need. */ sparse?: boolean }) {
   const [box, W] = useBoxWidth(900);
   const [at, setAt] = useState<number | null>(null);
   if (!items.length) return <div className="note p-6 text-center">Nothing to show yet.</div>;
-  const H = height, L = 48, R = 4, T = 10, B = every === 0 ? 10 : 22;
+  const marked = items.some((x) => x.mark), two = items.some((x) => x.sub);
+  const H = height, L = 48, R = 4, T = marked || values ? 20 : 10, B = (every === 0 ? 10 : two ? 34 : 22) + (marked || values ? 14 : 0);
   const hi = Math.max(0, ...items.map((x) => x.value)), lo = Math.min(0, ...items.map((x) => x.value)), span = hi - lo || 1;
   const sy = (v: number) => T + (1 - (v - lo) / span) * (H - T - B);
   const slot = (W - L - R) / items.length, bar = Math.max(1, Math.min(34, slot - (slot > 6 ? 2 : 0.5)));
   const step = every ?? Math.max(1, Math.ceil(34 / slot));
+  const shown = new Set<number>();
+  if (sparse) items.reduce((last, x, i) => (x.label && (i - last) * slot >= 56 ? (shown.add(i), i) : last), -1e9);
   return (
     <div ref={box} className="relative">
       <svg width={W} height={H} className="max-w-full" onPointerLeave={() => setAt(null)}>
@@ -75,10 +88,13 @@ export function Columns({ items, height = 190, format = short, every }: { items:
             <g key={x.key} tabIndex={0} onPointerEnter={() => setAt(i)} onFocus={() => setAt(i)} onBlur={() => setAt(null)} className="outline-none">
               <rect x={L + slot * i} y={T} width={slot} height={H - T - B} fill={at === i ? '#ffffff' : 'transparent'} opacity={at === i ? 0.06 : 1} />
               {x.value !== 0 && <rect x={cx - bar / 2} y={top} width={bar} height={Math.max(1.5, h)} rx={Math.min(3, bar / 2)} fill={x.value > 0 ? UP : DOWN} />}
-              {step > 0 && i % step === 0 && <text x={cx} y={H - 6} fill={MUT} fontSize="11" textAnchor="middle">{x.label}</text>}
+              {(sparse ? shown.has(i) : step > 0 && i % step === 0) && <text x={cx} y={H - (two ? 18 : 6)} fill={MUT} fontSize="11" textAnchor={sparse ? 'start' : 'middle'}>{x.label}</text>}
+              {two && slot > 16 && <text x={cx} y={H - 5} fill={MUT} fontSize="10" opacity="0.75" textAnchor="middle">{x.sub}</text>}
+              {values && x.value !== 0 && slot >= 28 && <text x={cx} y={x.value > 0 ? top - 4 : top + h + 11} fill="#e5e9f5" fontSize="10" textAnchor="middle">{values(x.value)}</text>}
             </g>
           );
         })}
+        {items.map((x, i) => x.mark && <text key={`m${x.key}`} x={Math.min(Math.max(L + slot * i + slot / 2, L + 75), W - 80)} y={x.value > 0 ? sy(x.value) - 6 : sy(x.value) + 14} fill="#e5e9f5" fontSize="11" fontWeight="700" textAnchor="middle">{x.mark}</text>)}
       </svg>
       {at !== null && items[at] && <Tip x={L + slot * at + slot / 2} w={W}>{items[at].tip}</Tip>}
     </div>
@@ -172,6 +188,59 @@ export function HeatMap({ cells, money }: { cells: { dow: number; hour: number; 
         </div>
       </div>
       <p className="note mt-2" aria-live="polite">{at ?? 'Point at a square to read it. Green made money, red lost it.'}</p>
+    </div>
+  );
+}
+
+/** Win rate of the trade that came after k losses in a row, as columns against the overall rate. */
+export function RateColumns({ rows, overall, height = 230 }: { rows: { k: number; n: number; wins: number }[]; overall: number | null; height?: number }) {
+  const [box, W] = useBoxWidth(560);
+  if (!rows.length) return <div className="note p-6 text-center">No losses followed by another trade yet.</div>;
+  const H = height, T = 20, B = 40, R = W > 460 ? 78 : 0, rates = rows.map((r) => r.wins / r.n), max = Math.max(0.6, overall ?? 0, ...rates);
+  const slot = (W - R) / rows.length, bar = Math.max(8, Math.min(58, slot - 12)), sy = (v: number) => T + (1 - v / max) * (H - T - B);
+  return (
+    <div ref={box}>
+      <svg width={W} height={H} className="max-w-full" role="img" aria-label="Win rate of the next trade after losses in a row">
+        <line x1="0" x2={W} y1={sy(0)} y2={sy(0)} stroke={ZERO} />
+        {rows.map((r, i) => {
+          const cx = slot * i + slot / 2;
+          return (
+            <g key={r.k}>
+              <rect x={cx - bar / 2} y={sy(rates[i])} width={bar} height={sy(0) - sy(rates[i])} rx="4" fill="#8b5cf6" opacity={r.n < 30 ? 0.5 : 1}><title>{`After ${r.k} in a row: ${r.wins} of ${r.n} won`}</title></rect>
+              <text x={cx} y={sy(rates[i]) - 5} fill="#e5e9f5" fontSize="12" fontWeight="700" textAnchor="middle">{(rates[i] * 100).toFixed(0)}%</text>
+              <text x={cx} y={H - 22} fill={MUT} fontSize="11" textAnchor="middle">{r.k} {slot > 56 ? (r.k === 1 ? 'loss' : 'losses') : 'L'}</text>
+              <text x={cx} y={H - 8} fill={MUT} fontSize="10" textAnchor="middle">{r.wins}{slot > 56 ? ' of ' : '/'}{r.n}</text>
+            </g>
+          );
+        })}
+        {overall !== null && <g>
+          <line x1="0" x2={W - R + 4} y1={sy(overall)} y2={sy(overall)} stroke="#e5e9f5" strokeDasharray="5 4" opacity="0.8" />
+          {R > 0 && <text x={W} y={sy(overall) + 4} fill="#e5e9f5" fontSize="11" textAnchor="end">overall {(overall * 100).toFixed(0)}%</text>}
+        </g>}
+      </svg>
+    </div>
+  );
+}
+
+/** Each losing run as a dot: how many losses in a row, and what it lost. The dearest are named. */
+export function LossDots({ runs, money, when, format = short, height = 260 }: { runs: [number, number, number][]; money: (v: number) => string; when: (t: number) => string; format?: (v: number) => string; height?: number }) {
+  const [box, W] = useBoxWidth(560);
+  if (!runs.length) return <div className="note p-6 text-center">No losing run yet.</div>;
+  const H = height, L = 48, R = 56, T = 14, B = 36, most = Math.max(2, ...runs.map((r) => r[0])), hi = Math.max(1e-9, ...runs.map((r) => r[1]));
+  const sx = (n: number, i: number) => L + ((n - 0.5 + ((i * 37) % 11 - 5) / 28) / most) * (W - L - R);      // a little to either side, so equal runs do not hide each other
+  const sy = (v: number) => T + (1 - v / hi) * (H - T - B);
+  const named = [...runs.keys()].sort((a, b) => runs[b][1] - runs[a][1]).slice(0, 3);
+  return (
+    <div ref={box}>
+      <svg width={W} height={H} className="max-w-full" role="img" aria-label="What each losing run cost">
+        {ticks(0, hi).map((v) => (
+          <g key={v}><line x1={L} x2={W - R} y1={sy(v)} y2={sy(v)} stroke={v === 0 ? ZERO : GRID} />
+            <text x={L - 6} y={sy(v) + 4} fill={MUT} fontSize="11" textAnchor="end">{format(v)}</text></g>))}
+        {Array.from({ length: most }, (_, i) => <text key={i} x={L + ((i + 0.5) / most) * (W - L - R)} y={H - 20} fill={MUT} fontSize="11" textAnchor="middle">{i + 1}</text>)}
+        <text x={L + (W - L - R) / 2} y={H - 5} fill={MUT} fontSize="11" textAnchor="middle">losses in a row</text>
+        {runs.map((r, i) => <circle key={i} cx={sx(r[0], i)} cy={sy(r[1])} r="4.5" fill={DOWN} stroke={PANEL} strokeWidth="1.5" opacity="0.85"><title>{`${r[0]} in a row lost ${money(r[1])}, from ${when(r[2])}`}</title></circle>)}
+        {named.map((i) => <text key={i} x={sx(runs[i][0], i) + 8} y={sy(runs[i][1]) + 4} fill="#e5e9f5" fontSize="11">{money(runs[i][1])}</text>)}
+      </svg>
     </div>
   );
 }

@@ -1,14 +1,15 @@
 /** The analytics tabs of the Bot page: what backend/app/botstats.py counted, drawn. */
 import { ReactNode } from 'react';
 import { Card, Empty, Stat } from './ui';
-import { Columns, Curve, HeatMap, Legend, NetBars, RateBar, StreakLengths } from './botCharts';
+import { Columns, Curve, HeatMap, Legend, LossDots, NetBars, RateBar, RateColumns, StreakLengths } from './botCharts';
 import { dateTime, pct } from '../format';
 import { useAmountsVisible } from '../hooks';
 import { bandName, FEW, insights, Keyed, Report, SETUP_NAME, short, SIDE_NAME, stepName, Streak, Streaks } from '../lib/botStats';
 
 type Money = (x: number | null | undefined, sign?: boolean) => string;
-export type ReportTab = 'overview' | 'streaks' | 'stakes' | 'pairs' | 'time' | 'setups';
+export type ReportTab = 'full' | 'overview' | 'streaks' | 'stakes' | 'pairs' | 'time' | 'setups';
 
+const shortDay = (t: number) => new Date(t * 1000).toLocaleDateString([], { day: 'numeric', month: 'short' });
 const netClass = (v: number) => (v > 0 ? 'text-up' : v < 0 ? 'text-down' : 'text-mut');
 const Net = ({ v, money }: { v: number; money: Money }) => <span className={`font-semibold tabular-nums ${netClass(v)}`}>{money(v, true)}</span>;
 
@@ -50,6 +51,7 @@ function Overview({ r, money }: { r: Report; money: Money }) {
   const notes = insights(r, (x, s) => money(x, s));
   const calls = r.sides.find((x) => x.key === 'CALL'), puts = r.sides.find((x) => x.key === 'PUT');
   const total = (calls?.entries ?? 0) + (puts?.entries ?? 0);
+  const worst = r.streaks.longest_loss[0], best = r.streaks.longest_win[0];
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-2 gap-2.5 md:grid-cols-4">
@@ -57,13 +59,14 @@ function Overview({ r, money }: { r: Report; money: Money }) {
         <Stat label="Win rate" value={pct(k.win_rate)} sub={k.break_even === null ? undefined : `needs ${pct(k.break_even)} to break even`} tone={k.verdict === 'above' ? 'up' : k.verdict === 'below' ? 'down' : undefined} />
         <Stat label="Trades" value={r.counts.entries} sub={r.counts.clicks > r.counts.entries ? `from ${r.counts.clicks} clicks` : `${k.wins} won · ${k.losses} lost${k.draws ? ` · ${k.draws} refunded` : ''}`} />
         <Stat label="Current run" value={k.current ? `${k.current.n} ${k.current.kind === 'win' ? 'won' : 'lost'}` : '–'} tone={k.current?.kind === 'win' ? 'up' : k.current ? 'down' : undefined} sub="in a row" />
-        <Stat label="Longest losing run" value={r.streaks.loss.max} sub="losses in a row" />
-        <Stat label="Longest winning run" value={r.streaks.win.max} sub="wins in a row" />
+        <Stat label="Longest losing run" value={`${r.streaks.loss.max} in a row`} tone={r.streaks.loss.max ? 'down' : undefined} sub={worst ? `${dateTime(worst.from)} · lost ${money(-worst.net)}` : 'none yet'} />
+        <Stat label="Longest winning run" value={`${r.streaks.win.max} in a row`} tone={r.streaks.win.max ? 'up' : undefined} sub={best ? `${dateTime(best.from)} · made ${money(best.net)}` : 'none yet'} />
         <Stat label="Deepest fall" value={money(k.max_drawdown)} sub="from a high of the curve" />
         <Stat label="Profit factor" value={k.profit_factor ?? '–'} sub={`${money(k.expectancy, true)} a trade · under 1 loses`} />
       </div>
       <Card title="Running profit and loss" right={<span className="note">trade by trade{k.lowest && k.lowest.net < 0 ? ` · lowest ${money(k.lowest.net)} at ${dateTime(k.lowest.t)}` : ''}</span>}>
-        <Curve points={r.equity} when={dateTime} value={(v) => money(v, true)} format={axis} />
+        <Curve points={r.equity} when={dateTime} day={shortDay} value={(v) => money(v, true)} format={axis} />
+        {r.counts.clicks > r.counts.entries && <p className="note mt-2"><b>How trades are counted.</b> {r.counts.clicks} clicks were made, many of them the same trade clicked again within seconds. Clicks on one pair and direction, opened before the first had closed, count here as one trade: {r.counts.entries} in all.</p>}
       </Card>
       <div className="grid gap-4 lg:grid-cols-2">
         <Card title="What stands out">
@@ -108,13 +111,15 @@ function StreakTable({ rows, money }: { rows: Streak[]; money: Money }) {
 }
 
 function Series({ s, unit }: { s: Streaks; unit: string }) {
-  return <Columns height={190} every={0} format={(v) => String(Math.abs(v))} items={s.series.map(([t, n], i) => ({
-    key: i, label: '', value: n, tip: <><b>{Math.abs(n)} {n > 0 ? 'won' : 'lost'}</b> <span className="text-mut">{unit} in a row from {dateTime(t)}</span></>,
+  const top = s.series.findIndex(([, n]) => n === s.win.max), low = s.series.findIndex(([, n]) => n === -s.loss.max);
+  return <Columns height={240} sparse format={(v) => String(Math.abs(v))} items={s.series.map(([t, n], i) => ({
+    key: i, label: i === 0 || shortDay(t) !== shortDay(s.series[i - 1][0]) ? shortDay(t) : '', value: n,
+    mark: i === top ? `Most won in a row: ${n} (${shortDay(t)})` : i === low ? `Most lost in a row: ${-n} (${shortDay(t)})` : undefined, tip: <><b>{Math.abs(n)} {n > 0 ? 'won' : 'lost'}</b> <span className="text-mut">{unit} in a row from {dateTime(t)}</span></>,
   }))} />;
 }
 
 function StreaksTab({ r, money }: { r: Report; money: Money }) {
-  const s = r.streaks, overall = r.kpi!.win_rate;
+  const s = r.streaks, overall = r.kpi!.win_rate, axis = useAxis();
   return (
     <div className="space-y-4">
       <div className="grid gap-4 lg:grid-cols-2">
@@ -129,21 +134,30 @@ function StreaksTab({ r, money }: { r: Report; money: Money }) {
       <Card title="Every streak in time order" right={<span className="note">wins up, losses down</span>}><Series s={s} unit="trades" /></Card>
       <div className="grid gap-4 2xl:grid-cols-2">
         <Card title="What the next trade did after losses in a row" right={<span className="note">overall {pct(overall, 0)}</span>}>
-          <Table head={['Losses before it', 'Next trades', 'Won', 'Win rate']} rows={r.after_losses.map((a) => [
-            `${a.k} in a row`, <>{a.n}{a.n < FEW && <span className="note"> · few</span>}</>, a.wins, <span className="inline-flex justify-end"><RateBar rate={a.wins / a.n} need={overall} /></span>,
-          ])} />
-          <p className="note mt-2">The tick marks the overall win rate. A bar near it means the losses before changed nothing.</p>
+          <RateColumns rows={r.after_losses} overall={overall} />
+          <p className="note mt-2">A column near the dashed line means the losses before it changed nothing: a losing run does not make a win due. Faded columns have under {FEW} trades, too few to judge.</p>
         </Card>
-        <Card title="What losing runs cost">
-          <Table head={['Losses in a row', 'Runs', 'Total lost', 'Average', 'Worst', 'Largest stake']} rows={s.loss_costs.map((c) => [c.len, c.count, money(c.total), money(c.avg), money(c.max), money(c.max_stake)])} />
+        <Card title="What each losing run cost" right={<span className="note">one dot for each run</span>}>
+          <LossDots runs={s.loss_runs ?? []} money={(v) => money(v)} when={dateTime} format={axis} />
         </Card>
       </div>
+      <Card title="How far losing runs went, and what they cost">
+        <Table head={['Losses in a row', 'Runs', 'Total lost', 'Smallest', 'Average', 'Worst', 'Largest stake']} rows={s.loss_costs.map((c) => [c.len, c.count, money(c.total), money(c.min), money(c.avg), money(c.max), money(c.max_stake)])} />
+      </Card>
       <Card title="Longest losing streaks"><StreakTable rows={s.longest_loss} money={money} /></Card>
       <Card title="Longest winning streaks"><StreakTable rows={s.longest_win} money={money} /></Card>
       {r.raw_streaks && (
         <Card title="Click by click" right={<span className="note">{r.counts.clicks} clicks · longest {r.raw_streaks.win.max} won, {r.raw_streaks.loss.max} lost</span>}>
           <Series s={r.raw_streaks} unit="clicks" />
           <p className="note mt-2">The same trade clicked several times counts once everywhere else on this page. Here every click counts.</p>
+          <div className="mt-4 grid gap-4 2xl:grid-cols-[minmax(0,2fr)_minmax(0,5fr)]">
+            <Table head={['Clicks', 'Winning', 'Losing']} rows={([['Longest', 'max'], ['Shortest', 'min'], ['Average length', 'avg'], ['Typical (median)', 'median'], ['Number of runs', 'count']] as const)
+              .map(([label, key]) => [label, <span className="text-up">{r.raw_streaks!.win[key]}</span>, <span className="text-down">{r.raw_streaks!.loss[key]}</span>])} />
+            <Table head={['Longest runs', 'Clicks', 'Separate trades', 'From', 'To', 'Stake per click', 'Net']} rows={(r.raw_runs ?? []).map((x) => [
+              <span className={x.kind === 'win' ? 'text-up' : 'text-down'}>{x.kind === 'win' ? 'Won' : 'Lost'}</span>, <b>{x.len}</b>, x.entries, dateTime(x.from), dateTime(x.to),
+              x.stake_min === x.stake_max ? money(x.stake_min) : `${money(x.stake_min)} to ${money(x.stake_max)}`, <Net v={x.net} money={money} />,
+            ])} />
+          </div>
         </Card>
       )}
     </div>
@@ -162,7 +176,7 @@ function StakesTab({ r, money }: { r: Report; money: Money }) {
       </div>
       <div className="grid gap-4 lg:grid-cols-2">
         <Card title="Net result by stake size">
-          <NetBars money={money} rows={st.bands.map((b) => ({ key: bandName(b.from, b.to), net: b.net }))} />
+          <NetBars money={money} rows={st.bands.map((b) => ({ key: bandName(b.from, b.to), net: b.net, sub: `${b.entries}` }))} />
         </Card>
         <Card title="Stake, win, loss and payout" right={<span className="note">per click</span>}>
           <Table head={['', 'Largest', 'Smallest', 'Average', 'Median']} rows={([['Stake', v.stake], ['Profit on a win', v.win], ['Loss on a loss', v.loss], ['Payout offered', v.payout]] as const)
@@ -199,15 +213,15 @@ function TimeTab({ r, money }: { r: Report; money: Money }) {
   return (
     <div className="space-y-4">
       <Card title="Net result by day">
-        <Columns format={axis} items={r.days.map((d) => ({ key: d.day, label: day(d.day), value: d.net, tip: <><b>{money(d.net, true)}</b> <span className="text-mut">{day(d.day)} · {d.entries} trades · {pct(d.win_rate, 0)} won</span></> }))} />
+        <Columns height={220} format={axis} values={axis} items={r.days.map((d) => ({ key: d.day, label: day(d.day), value: d.net, sub: `${d.entries}`, tip: <><b>{money(d.net, true)}</b> <span className="text-mut">{day(d.day)} · {d.entries} trades · {pct(d.win_rate, 0)} won</span></> }))} />
         <div className="mt-3">
           <Table head={['Day', 'Clicks', 'Trades', 'Win rate', 'Longest won', 'Longest lost', 'Staked', 'Net']} rows={[...r.days].reverse().map((d) => [
             day(d.day), d.clicks, d.entries, pct(d.win_rate, 0), d.max_win, d.max_loss, money(d.staked), <Net v={d.net} money={money} />,
           ])} />
         </div>
       </Card>
-      <Card title="Net result by hour of day" right={<span className="note">your own clock</span>}>
-        <Columns format={axis} items={r.hours.map((h) => ({ key: h.hour, label: String(h.hour).padStart(2, '0'), value: h.net, tip: <><b>{money(h.net, true)}</b> <span className="text-mut">{String(h.hour).padStart(2, '0')}:00 · {h.entries} trades · {pct(h.win_rate, 0)} won</span></> }))} />
+      <Card title="Net result by hour of day" right={<span className="note">your own clock · trades in each hour below</span>}>
+        <Columns height={240} format={axis} values={axis} items={r.hours.map((h) => ({ key: h.hour, label: String(h.hour).padStart(2, '0'), value: h.net, sub: h.entries ? String(h.entries) : '', tip: <><b>{money(h.net, true)}</b> <span className="text-mut">{String(h.hour).padStart(2, '0')}:00 · {h.entries} trades · {pct(h.win_rate, 0)} won</span></> }))} />
       </Card>
       <Card title="Day of the week and hour"><HeatMap cells={r.cells} money={money} /></Card>
     </div>
@@ -228,8 +242,22 @@ function SetupsTab({ r, money }: { r: Report; money: Money }) {
   );
 }
 
+/** Every section one below another, the way a printed report reads. */
+function FullReport({ r, money }: { r: Report; money: Money }) {
+  const parts = [['Summary', Overview], ['Winning and losing streaks', StreaksTab], ['Stake size and recovery after losses', StakesTab], ['Results by currency pair', PairsTab], ['Results by day and hour', TimeTab], ['Direction, expiry and setups', SetupsTab]] as const;
+  return (
+    <div className="space-y-8">
+      {parts.map(([title, Part]) => (
+        <section key={title} aria-label={title}>
+          <h2 className="mb-3 border-b border-line pb-2 text-lg font-bold">{title}</h2>
+          <Part r={r} money={money} />
+        </section>))}
+    </div>
+  );
+}
+
 export default function BotReport({ r, tab, money }: { r: Report; tab: ReportTab; money: Money }) {
   if (!r.kpi) return <Card><Empty>{r.source === 'bot' ? 'The bot has no finished trade in this period.' : 'No finished Quotex trade in this period. The extension records them while your Quotex tab is open.'}</Empty></Card>;
-  const Tab = { overview: Overview, streaks: StreaksTab, stakes: StakesTab, pairs: PairsTab, time: TimeTab, setups: SetupsTab }[tab];
+  const Tab = { full: FullReport, overview: Overview, streaks: StreaksTab, stakes: StakesTab, pairs: PairsTab, time: TimeTab, setups: SetupsTab }[tab];
   return <div key={tab} className="bot-rise"><Tab r={r} money={money} /></div>;
 }

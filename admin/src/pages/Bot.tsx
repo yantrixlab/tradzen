@@ -54,7 +54,7 @@ function DecisionRow({ d, now }: { d: BotDecision; now: number }) {
   );
 }
 
-const TABS: [string, string][] = [['overview', 'Overview'], ['streaks', 'Streaks'], ['stakes', 'Stakes & recovery'], ['pairs', 'Pairs'], ['time', 'Days & hours'], ['setups', 'Direction & setups'], ['activity', 'Trades & decisions']];
+const TABS: [string, string][] = [['full', 'Full report'], ['overview', 'Overview'], ['streaks', 'Streaks'], ['stakes', 'Stakes & recovery'], ['pairs', 'Pairs'], ['time', 'Days & hours'], ['setups', 'Direction & setups'], ['activity', 'Trades & decisions']];
 const trendName = (t: number) => (t > 0 ? '▲ Up' : t < 0 ? '▼ Down' : '↔ Not clear');
 
 export default function Bot() {
@@ -63,7 +63,7 @@ export default function Bot() {
   const [acct, setAcct] = useState<'all' | 'demo' | 'live'>('all');
   const [range, setRange] = useState('week');
   const [source, setSource] = useState<'bot' | 'quotex'>('bot');
-  const [tab, setTab] = useState('overview');
+  const [tab, setTab] = useState('full');
   const tz = -new Date().getTimezoneOffset();
   const q = useQuery({ queryKey: ['bot', acct, range], queryFn: () => api<BotOverview>(`/api/bot?account=${acct}&days=${rangeDays(range)}&tz=${tz}&limit=100`), refetchInterval: 4000, placeholderData: (p) => p });
   const report = useQuery({

@@ -108,6 +108,7 @@ def join_clicks(rows: list[dict]) -> list[dict]:
         else:
             e = live[key] = dict(r)
             out.append(e)
+        r["entry"] = id(e)                       # which entry this click went into
     return out
 
 
@@ -168,6 +169,18 @@ def streak_report(rows: list[dict]) -> dict:
             costs.append({"len": n, "count": len(same), "total": round(sum(lost), 2), "min": round(min(lost), 2), "avg": round(sum(lost) / len(lost), 2),
                           "max": round(max(lost), 2), "max_stake": round(max(r["stake"] for s in same for r in s["rows"]), 2)})
     out["loss_costs"] = costs
+    out["loss_runs"] = [[len(s["rows"]), round(-sum(r["net"] for r in s["rows"]), 2), s["rows"][0]["ts"]] for s in all_runs if s["kind"] == "loss"][-400:]
+    return out
+
+
+def click_runs(rows: list[dict], each: int = 4) -> list[dict]:
+    """The longest click-by-click runs of each kind, with how many separate entries they really were."""
+    all_runs, out = runs(rows), []
+    for kind in ("win", "loss"):
+        for s in sorted((s for s in all_runs if s["kind"] == kind), key=lambda s: (-len(s["rows"]), s["rows"][0]["ts"]))[:each]:
+            stakes = [r["stake"] for r in s["rows"]]
+            out.append({"kind": kind, "len": len(s["rows"]), "entries": len({r["entry"] for r in s["rows"]}), "from": s["rows"][0]["ts"], "to": s["rows"][-1]["ts"],
+                        "stake_min": round(min(stakes), 2), "stake_max": round(max(stakes), 2), "net": round(sum(r["net"] for r in s["rows"]), 2)})
     return out
 
 
@@ -294,6 +307,7 @@ def build(rows: list[dict], other: dict, tz_min: int = 0, now: float | None = No
     out["equity"] = equity
     out["streaks"] = streak_report(entries)
     out["raw_streaks"] = streak_report(raw) if len(raw) > len(entries) else None
+    out["raw_runs"] = click_runs(raw) if len(raw) > len(entries) else []
     out["after_losses"] = after_losses(entries)
     out["stakes"] = stake_report(entries)
 

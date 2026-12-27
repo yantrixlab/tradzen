@@ -24,6 +24,7 @@ def test_streaks_ignore_draws_and_are_counted_and_priced():
     assert st["series"] and [n for _, n in st["series"]] == [1, -3, 2, -1]
     assert st["longest_loss"][0]["len"] == 3 and st["longest_loss"][0]["net"] == -300.0
     assert [(c["len"], c["count"], c["total"]) for c in st["loss_costs"]] == [(1, 1, 100.0), (3, 1, 300.0)]
+    assert [x[:2] for x in st["loss_runs"]] == [[3, 300.0], [1, 100.0]], "every losing run, in time order, with what it lost"
     assert st["histogram"] == [{"len": 1, "win": 1, "loss": 1}, {"len": 2, "win": 1, "loss": 0}, {"len": 3, "win": 0, "loss": 1}]
     assert r["kpi"]["current"] == {"kind": "loss", "n": 1}
 
@@ -43,6 +44,8 @@ def test_clicks_on_one_trade_become_one_entry_and_raw_streaks_stay():
     assert r["counts"] == {"clicks": 5, "entries": 3, "open": 0, "unconfirmed": 0}
     assert r["kpi"]["staked"] == 500.0 and r["streaks"]["loss"]["max"] == 1 and r["raw_streaks"]["loss"]["max"] == 3
     assert r["streaks"]["longest_loss"][0]["max_stake"] == 300.0, "the clicks of one entry are added together"
+    worst = next(x for x in r["raw_runs"] if x["kind"] == "loss")
+    assert (worst["len"], worst["entries"], worst["stake_min"], worst["net"]) == (3, 1, 100.0, -300.0), "three losing clicks were one trade"
     assert S.build([row(0), row(1, closed=NOW)], {}, now=NOW)["counts"]["entries"] == 2, "the bot's trades are one per signal: never joined"
 
 

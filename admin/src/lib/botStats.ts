@@ -10,7 +10,9 @@ export interface Streak { len: number; from: number; to: number; pairs: string[]
 export interface Streaks {
   win: StreakSide; loss: StreakSide; histogram: { len: number; win: number; loss: number }[]; series: [number, number][]; longest_win: Streak[]; longest_loss: Streak[];
   loss_costs: { len: number; count: number; total: number; min: number; avg: number; max: number; max_stake: number }[];
+  loss_runs?: [number, number, number][];          // every losing run: its length, what it lost, when it began
 }
+export interface ClickRun { kind: 'win' | 'loss'; len: number; entries: number; from: number; to: number; stake_min: number; stake_max: number; net: number }
 export interface Spread { max: number; min: number; avg: number; median: number }
 export interface Report {
   source: 'bot' | 'quotex'; now: number; counts: { clicks: number; entries: number; open: number; unconfirmed: number };
@@ -18,7 +20,7 @@ export interface Report {
     profit_factor: number | null; expectancy: number; max_drawdown: number; lowest: { t: number; net: number } | null; from: number; to: number;
     best: { net: number; stake: number; name: string; t: number } | null; current: { kind: 'win' | 'loss'; n: number } | null;
   });
-  equity: [number, number][]; streaks: Streaks; raw_streaks: Streaks | null; after_losses: { k: number; n: number; wins: number }[];
+  equity: [number, number][]; streaks: Streaks; raw_streaks: Streaks | null; raw_runs?: ClickRun[]; after_losses: { k: number; n: number; wins: number }[];
   stakes: { base: number; bands: (Group & { from: number; to: number | null })[]; flat_net: number; recovery: { losses: number; bigger: number; ratio: number | null } };
   pairs: (Keyed & { max_win: number; max_loss: number; max_stake: number })[];
   days: (Group & { day: string; clicks: number; max_win: number; max_loss: number })[];
@@ -63,7 +65,7 @@ export function insights(r: Report, money: (x: number, sign?: boolean) => string
     const flat = r.stakes.flat_net;
     out.push({ tone: flat >= 0 ? 'up' : 'down', title: 'With one stake size', text: `Had every trade been ${money(r.stakes.base)}, the same results would total ${money(flat, true)} (actual ${money(k.net, true)}).` });
   }
-  if (k.best && k.net - k.best.net < 0 !== k.net < 0) out.push({ tone: 'warn', title: 'One trade changed the total', text: `The largest win, ${money(k.best.net)} on ${k.best.name}, turns the result: without it the net is ${money(k.net - k.best.net, true)}.` });
+  if (k.best && (k.net - k.best.net < 0 !== k.net < 0 || k.best.net >= Math.abs(k.net) / 4)) out.push({ tone: 'warn', title: 'One trade changed the total', text: `The largest win, ${money(k.best.net)} on a ${money(k.best.stake)} stake (${k.best.name}), moves the result a lot: without it the net would be ${money(k.net - k.best.net, true)}.` });
   const three = r.after_losses.find((x) => x.k === 3);
   if (three && three.n >= FEW && k.win_rate !== null) out.push({ tone: 'mut', title: 'After three losses', text: `The next trade won ${three.wins} of ${three.n} (${pc(three.wins / three.n)}), against ${pc(k.win_rate)} overall. A losing run does not make a win due.` });
   if (r.streaks.loss.max >= 4) {
