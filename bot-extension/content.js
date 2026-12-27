@@ -140,7 +140,7 @@
   function decideNow(ev, snap, useSeen = true, as = null) {
     const ledger = as ? as.ledger : S.ledger;
     const today = C.todayStats(ledger.filter((t) => t.status !== 'unknown'), S.cfg.account, nowS()), ladder = C.ladderState(ledger, S.cfg.account, acct(), nowS(), S.ui.ladderFrom);
-    return C.decide({ ev, cfg: S.cfg, page: { account: snap.account, payout: snap.payout, balance: snap.balance, pair: snap.pair, maxStake: ceiling() }, now: as ? as.at : (ev.early && window.TZB_BOOK.clockNow(ev.symbol)) || nowS(), seen: useSeen ? S.seen : null, today, armedUntil: S.armedUntil + S.skew, guard: S.ctx.guard, advice: S.ctx.advice, killed: S.killed, ladder, chart: chartNow() ? { ...(S.ctx.chart || {}), tf: chartNow() } : S.ctx.chart });
+    return C.decide({ ev, cfg: S.cfg, page: { account: snap.account, payout: snap.payout, balance: snap.balance, pair: snap.pair, maxStake: ceiling() }, now: as ? as.at : (ev.early && window.TZB_BOOK.clockNow(ev.symbol)) || nowS(), seen: useSeen ? S.seen : null, today, armedUntil: S.armedUntil + S.skew, rest: C.restUntil(ledger, S.cfg.account, ev), guard: S.ctx.guard, advice: S.ctx.advice, killed: S.killed, ladder, chart: chartNow() ? { ...(S.ctx.chart || {}), tf: chartNow() } : S.ctx.chart });
   }
   function logDecision(ev, d, extra) {
     if (d.action !== 'trade' && d.code !== 'strategy' && ev.target_t) S.skip = { symbol: ev.symbol, t: ev.target_t, why: d.why };
@@ -559,12 +559,13 @@
   };
   const switchText = () => {
     const a = acct(), sc = S.scan, h = S.hunt;
-    if (!(a.autoSwitch || movedAway())) return '';
+    const idle = a.autoSwitch || movedAway();
+    if (!(idle || a.trendOnly)) return '';
     if (h) return `<div class="mut">Scanning your tabs: ${h.total - h.queue.length} of ${h.total}${h.name ? ' (' + esc(h.name) + ')' : ''}…</div>`;
-    if (!sc) return '';
-    if (sc.alone) return '<div class="tone-ask">Pair switching: open more pair tabs on Quotex (with a payout of your lowest or more).</div>';
+    if (!sc && !S.shortlist) return '';
+    if (sc && sc.alone) return '<div class="tone-ask">Pair switching: open more pair tabs on Quotex (with a payout of your lowest or more).</div>';
     const best = (S.shortlist || []).map((r) => `${esc(r.name)} <b>${r.score}</b>${r.trend > 0 ? ' ▲' : r.trend < 0 ? ' ▼' : ''}`).join(' · ');
-    return `<div class="mut">Pair switching: ${sc.waiting ? 'a setup has started here, so it stays a little longer' : `${sc.quiet} of ${a.switchAfter} candles without a setup`}.</div>`
+    return (idle && sc ? `<div class="mut">Pair switching: ${sc.waiting ? 'a setup has started here, so it stays a little longer' : `${sc.quiet} of ${a.switchAfter} candles without a setup`}.</div>` : '')
       + (best ? `<div class="mut">Best tabs at the last scan: ${best}</div>` : '');
   };
 
@@ -599,16 +600,17 @@
   const LOOK_FOR = 4000;                                      // ms a tab is given to show its prices and be judged, while the tabs are scanned
   /** When "switch pair" is on: after `switchAfter` candles with no setup on the pair on screen, EVERY other open pair tab is looked at, one after another, each ranked
    *  (core.pairRead), and the chart goes to the best one. A signal met on the way is taken at once. A pair where a set-up has started (core.setupStarted) is given a little
-   *  longer. Never while a trade is open or being placed. */
+   *  longer. With "Trending charts only" on, the scan also runs as soon as the chart on screen goes sideways or its trend turns. Never while a trade is open or being placed. */
   async function scanPairs() {
-    const a = acct();
-    if (!(a.autoSwitch || movedAway()) || !S.cfg.enabled || S.killed) { S.scan = null; S.hunt = null; return; }
+    const a = acct(), idle = a.autoSwitch || movedAway();
+    if (!(idle || a.trendOnly) || !S.cfg.enabled || S.killed) { S.scan = null; S.hunt = null; return; }
     if (S.busyExec || S.awaiting || S.pending || S.ledger.some((t) => t.status === 'open' && t.expireAt > nowS() - 5)) { S.hunt = null; return; }      // a trade: the scan ends where it is
     if (S.judging || S.switching) return;
     if (S.hunt) snapshot();                                    // (the scan must see the pair that is on screen now, not the one read a second ago)
     const symbol = pageSymbol(), tf = chartNow();
     if (!symbol || !tf) return;
     if (S.hunt) return huntStep(symbol, tf);
+    if (a.trendOnly && trendHunt(symbol, tf)) return;
     if (!S.scan || S.scan.symbol !== symbol || S.scan.tf !== tf) { S.scan = { symbol, tf, since: Date.now(), from: nowS(), quiet: 0, near: 0, last: null, alone: false }; return; }
     const sc = S.scan, j = S.judge;
     if (j && j.ok && j.key.startsWith(`${symbol}|${tf}|`) && j.t >= sc.from && j.t !== sc.last) {          // only candles that closed while on this pair
@@ -620,14 +622,37 @@
       }
     }
     const silent = sc.last === null && Date.now() - sc.since > (a.switchAfter + 4) * tf * 1000;          // this pair could not be checked at all (no candles for it)
-    if (sc.quiet < a.switchAfter && !silent) return;
-    const from = snapshot(false).pair, bad = S.badTabs || (S.badTabs = {});
-    const queue = C.switchCandidates(a, page.tabs(), from).filter((t) => !(Date.now() - bad[t.name] < 600000));
-    if (!queue.length) { sc.alone = true; return; }
-    setStatus('idle', `${silent ? `${from} cannot be checked` : `No setup on ${from}`}: scanning your ${queue.length} other tab${queue.length > 1 ? 's' : ''}…`);
-    S.hunt = { queue, total: queue.length, results: [], name: null, since: 0 };
-    S.scan = null;
+    if (!idle || (sc.quiet < a.switchAfter && !silent)) return;
+    const from = snapshot(false).pair;
+    if (!startHunt(from, silent ? `${from} cannot be checked` : `No setup on ${from}`)) { sc.alone = true; return; }
     return huntStep(symbol, tf);
+  }
+
+  /** Queues every other open pair tab to be looked at. `here` = what was read on the chart on screen, when it is to be ranked among them. */
+  function startHunt(from, why, here = null) {
+    const bad = S.badTabs || (S.badTabs = {});
+    const queue = C.switchCandidates(acct(), page.tabs(), from).filter((t) => !(Date.now() - bad[t.name] < 600000));
+    if (!queue.length) return false;
+    setStatus('idle', `${why}: scanning your ${queue.length} other tab${queue.length > 1 ? 's' : ''}…`);
+    S.hunt = { queue, total: queue.length, results: here ? [here] : [], name: null, since: 0 };
+    S.scan = null;
+    return true;
+  }
+
+  /** "Trending charts only": a chart that has just gone sideways or turned its trend is not waited on: every tab is looked at for the strongest trend (this one too).
+   *  Not again for `switchAfter` candles, so tabs that are all sideways are not flicked through every minute. */
+  function trendHunt(symbol, tf) {
+    const j = S.judge, key = `${symbol}|${tf}`;
+    if (!j || !j.ok || !j.key.startsWith(key + '|') || S.trendChecked === `${key}|${j.t}`) return false;
+    S.trendChecked = `${key}|${j.t}`;
+    const seen = S.trends || (S.trends = {}), broke = C.trendBroke(j, seen[key]);
+    if (!j.range && j.trend) seen[key] = j.trend;
+    if (!broke || (S.trendScanned && j.t - S.trendScanned < acct().switchAfter * tf)) return false;
+    const from = snapshot(false).pair, tab = page.tabs().find((t) => page.sameName(t.name, from));
+    const here = { name: from, payout: (tab && tab.payout) || 0, ...C.pairRead(j, window.TZB_BOOK.candles(symbol, tf, 40)) };
+    if (!startHunt(from, broke === 'sideways' ? `${from} has gone sideways` : `The trend on ${from} has turned`, here)) return false;
+    S.trendScanned = j.t;
+    return true;
   }
 
   /** One step of the scan: rank the tab on screen once it has been judged, then open the next one; after the last, go to the best. */
@@ -639,6 +664,7 @@
       if (j && j.ok && j.symbol === symbol && j.tf === tf && j.at >= h.since) {
         const tab = page.tabs().find((t) => page.sameName(t.name, h.name));
         h.results.push({ name: h.name, payout: (tab && tab.payout) || 0, ...C.pairRead(j, book ? book.candles(symbol, tf, 40) : []) });
+        if (!j.range && j.trend) (S.trends || (S.trends = {}))[`${symbol}|${tf}`] = j.trend;            // (what it reads now is nothing new when the chart comes back to it)
       } else if (Date.now() - h.since < LOOK_FOR) return;
       h.name = null;
     }
@@ -652,7 +678,8 @@
       return;
     }
     S.hunt = null;
-    const ranked = h.results.sort((x, y) => y.score - x.score || y.payout - x.payout), best = ranked[0];
+    const trending = (r) => (acct().trendOnly && r.trend ? 1 : 0);                                    // (a chart with a clear trend comes before any without one)
+    const ranked = h.results.sort((x, y) => trending(y) - trending(x) || y.score - x.score || y.payout - x.payout), best = ranked[0];
     S.shortlist = ranked.slice(0, 3);
     if (!best) { setStatus('idle', 'Scanned your tabs, but none of them could be checked. Waiting on this one.'); return; }
     const way = best.trend > 0 ? 'up-trend' : best.trend < 0 ? 'down-trend' : 'no clear trend';
@@ -1345,6 +1372,8 @@
     h += fr('Lowest payout (%)', num('minPayout', a.minPayout));
     h += fr('Close untradeable tabs', chk('closeTabs', a.closeTabs), 'payout under your lowest, or market closed');
     h += fr('Switch pair if no setup', chk('autoSwitch', a.autoSwitch), 'scans every open tab, waits on the best one');
+    h += fr('Trending charts only', chk('trendOnly', a.trendOnly), 'no trade while sideways; scans for a trend when this one turns');
+    h += fr('Rest after two wins', chk('winRest', a.winRest), 'that chart sits out 2 candles');
     if (a.autoSwitch || (a.recovery !== 'off' && a.mtgSwitch)) h += fr('Switch after', sel('switchAfter', [[1, '1 candle'], [2, '2 candles'], [3, '3 candles'], [5, '5 candles'], [10, '10 candles']], a.switchAfter), 'without a setup');
     h += fr('Trade length', lenOpts);
     h += fr('Time box', sel('timeMode', [['auto', 'As Quotex shows it'], ['clock', 'Clock: ends with the candle'], ['timer', 'Timer: a duration']], a.timeMode), 'under 1 minute is always a timer');
@@ -1427,7 +1456,7 @@
   }
   /** The meter for a pin bar's wick waiting to be filled, a filled pullback being followed through, a breakout being covered again, a bounce about to be taken back or to fail, a candle / swing about to be filled, or a swing level come back to. */
   function otherCard(j, s, live, rem, stop, trend) {
-    const w = s.item, up = s.dir === 'CALL', brk = w.kind === 'break', retest = w.kind === 'retest', take = w.kind === 'take', kept = w.kind === 'held', pin = w.kind === 'pin', lower = w.kind === 'lower', momentum = w.kind === 'momentum', turn = w.kind === 'turn', rejected = w.kind === 'rejected', follow = w.kind === 'follow', cover = w.kind === 'cover', what = w.what === 'swing' ? 'swing' : w.what === 'two' ? 'two candles' : 'candle';
+    const w = s.item, up = s.dir === 'CALL', brk = w.kind === 'break', retest = w.kind === 'retest', take = w.kind === 'take', kept = w.kind === 'held', pin = w.kind === 'pin', lower = w.kind === 'lower', momentum = w.kind === 'momentum', turn = w.kind === 'turn', rejected = w.kind === 'rejected', follow = w.kind === 'follow', filled = w.kind === 'open', what = w.what === 'swing' ? 'swing' : w.what === 'two' ? 'two candles' : 'candle';
     const title = s.stage === 'both' ? 'Both sides at once: no signal' : `${up ? '▲ CALL' : '▼ PUT'} ${s.stage === 'ready' ? 'ready' : s.stage === 'building' ? 'building' : 'waiting'}`;
     const colour = up ? 'green' : 'red', swing = up ? 'swing high' : 'swing low';
     if (w.kind === 'edge') {
@@ -1440,7 +1469,7 @@
         + `<div class="mt-f">How much of your rule this candle meets now. Not a chance of winning. ${esc(trend)}</div>`, s.score);
     }
     const need = s.stage === 'both' ? 'Strength both ways is indecision.'
-      : s.stage === 'ready' ? (stop ? 'Ready, but the bot is paused and will not trade it.' : `${rejected ? (up ? 'Buyers' : 'Sellers') + ' took the zone and ' + (up ? 'sellers' : 'buyers') + ' could not answer' : momentum ? (up ? 'Buyers' : 'Sellers') + ' are still in charge' : lower ? 'A new ' + (up ? 'lower low' : 'higher high') + ' in the pullback' : turn ? 'The pullback is over' : pin ? 'The pin bar wick is filled' : kept ?'The old ' + swing + ' held' : take ? (up ? 'Buyers' : 'Sellers') + ' took the whole bounce back' : brk ? 'The weak bounce is failing' : follow ? (up ? 'Buyers' : 'Sellers') + ' answered the filled pullback' : cover ? `The last ${up ? 'green' : 'red'} candle is covered` : retest ? 'The old ' + swing + ' held' : `The last ${what} ${w.what === 'two' ? 'are' : 'is'} filled`}. If it closes like this, the bot ${up ? 'buys' : 'sells'} at the next open.`)
+      : s.stage === 'ready' ? (stop ? 'Ready, but the bot is paused and will not trade it.' : `${rejected ? (up ? 'Buyers' : 'Sellers') + ' took the zone and ' + (up ? 'sellers' : 'buyers') + ' could not answer' : momentum ? (up ? 'Buyers' : 'Sellers') + ' are still in charge' : lower ? 'A new ' + (up ? 'lower low' : 'higher high') + ' in the pullback' : turn ? 'The pullback is over' : pin ? 'The pin bar wick is filled' : kept ?'The old ' + swing + ' held' : take ? (up ? 'Buyers' : 'Sellers') + ' took the whole bounce back' : brk ? 'The weak bounce is failing' : follow ? (up ? 'Buyers' : 'Sellers') + ' answered the filled pullback' : filled ? `The last ${up ? 'green' : 'red'} candle is filled to its open` : retest ? 'The old ' + swing + ' held' : `The last ${what} ${w.what === 'two' ? 'are' : 'is'} filled`}. If it closes like this, the bot ${up ? 'buys' : 'sells'} at the next open.`)
       : rejected ? `${up ? 'A green candle engulfed one at demand' : 'A red candle engulfed one at supply'}: a ${up ? 'red' : 'green'} one that stays ${up ? 'above' : 'below'} ${price(w.level)} without a new ${up ? 'low' : 'high'} ${up ? 'buys' : 'sells'}.`
       : s.wall ? `Price is in the ${up ? 'sellers\' zone at the last lower high' : 'buyers\' zone at the last higher low'}: no ${s.dir} unless it closes ${up ? 'above' : 'below'} ${price(s.wall[up ? 1 : 0])}.`
       : momentum && w.grip ? `${up ? 'Buyers' : 'Sellers'} are taking over after the ${up ? 'fall' : 'rise'}: a firm ${colour} candle closing ${up ? 'above' : 'below'} ${price(w.level)} goes with them.`
@@ -1454,12 +1483,12 @@
       : take ? `Price bounced from ${up ? 'supply' : 'demand'}. A firm ${colour} candle closing ${up ? 'above' : 'below'} ${price(w.level)} takes it all back.`
       : brk ? `The bounce from${up ? 'supply' : 'demand'} was weak. Needs a firm ${up ? 'green' : 'red'} candle now.`
       : follow ? `The pullback is filled. A ${colour} candle now ${up ? 'buys' : 'sells'} once more.`
-      : cover ? `${up ? 'Up' : 'Down'}-trend: a ${up ? 'red' : 'green'} candle reaching ${price(s.reach)} covers ${Math.round(w.cover * 100)}% of the last ${colour} one.`
+      : filled ? `${up ? 'Up' : 'Down'}-trend: a ${up ? 'red' : 'green'} candle closing at or ${up ? 'under' : 'over'} ${price(w.level)}, where the last ${colour} one opened, ${up ? 'buys' : 'sells'}.`
       : s.far ? `Gone too far past the last ${what}: no longer a pullback.`
       : `${up ? 'Up' : 'Down'}-trend: a ${up ? 'red' : 'green'} candle reaching ${price(w.level)} fills the last ${what}.`;
     const chips = `<div class="mt-ch">${s.checks.map((c) => `<span class="${c.ok ? 'ok' : ''}">${c.ok ? '✓' : '○'} ${esc(c.label)}</span>`).join('')}</div>`;
     return card(up ? 'up' : 'dn', s.stage, title, need, rem,
-      picture({ dir: s.dir, beat: { o: w.ref[1], h: w.ref[2], l: w.ref[3], c: w.ref[4] }, beatName: rejected ? 'engulfing' : momentum || lower || turn ? 'last' : pin ? 'pin bar' : kept ? 'breakout' : follow ? 'fill' : cover ? `last ${up ? 'green' : 'red'}` : brk ? 'weak bounce' : take ? 'bounce' : retest ? `last ${up ? 'red' : 'green'}` : 'last ' + what, signal: live, zone: brk || take || rejected ? w : null, level: brk || follow ? null : cover ? s.reach : w.level }) + chips +
+      picture({ dir: s.dir, beat: { o: w.ref[1], h: w.ref[2], l: w.ref[3], c: w.ref[4] }, beatName: rejected ? 'engulfing' : momentum || lower || turn ? 'last' : pin ? 'pin bar' : kept ? 'breakout' : follow ? 'fill' : filled ? `last ${up ? 'green' : 'red'}` : brk ? 'weak bounce' : take ? 'bounce' : retest ? `last ${up ? 'red' : 'green'}` : 'last ' + what, signal: live, zone: brk || take || rejected ? w : null, level: brk || follow ? null : w.level }) + chips +
       `<div class="mt-f">How much of your rule this candle meets now. Not a chance of winning. ${esc(trend)}</div>`, s.score);
   }
   const price = (v) => +(+v).toFixed(v >= 100 ? 3 : 5);

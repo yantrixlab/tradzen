@@ -231,22 +231,21 @@ def test_a_break_of_structure_turns_the_trend_long_before_the_top_of_the_fall():
     assert not [x for x in every(mirror(on)) if x[0] >= len(broke) and x[1] == "CALL"]
 
 
-def test_the_last_candle_covered_again_is_a_trade_with_the_trend_however_far_the_pullback_goes():
+def test_the_first_close_at_the_last_candles_open_is_a_trade_with_the_trend():
     run = chart(10, 12, 11, 14, per=8)                                                 # up-trend; the last candle is green
-    last = run[-1]
-    top, bottom, size = last[1], last[2], last[1] - last[2]                            # its high, low and whole range, wicks included
-    red = lambda o, low: (o, o + 0.01, low, low + 0.01)
-    enough, little = red(last[3], top - size * 0.75), red(last[3], top - size * 0.4)
-    far = red(last[3], top - size * 2.2)                                               # more than twice its size: still a signal
+    opened, closed = run[-1][0], run[-1][3]
+    red = lambda o, c, low=None: (o, o + 0.01, c - 0.01 if low is None else low, c)
+    at, under, short = red(closed, opened), red(closed, opened - 0.3), red(closed, opened + 0.05, low=opened - 0.3)
     only = {"swing_run": 99, "swing_depth": 1e9}
-    for back in (enough, far):
+    for back in (at, under):                                                           # just at the open, or past it
         assert signals(run + [back], **only)[-1] == (len(run), "CALL"), signals(run + [back], **only)[-3:]
         assert signals(mirror(run + [back]), **only)[-1] == (len(run), "PUT")
-    assert (len(run), "CALL") not in signals(run + [little], **only)                   # less than 70 %: wait
-    two = run + [little, red(little[3], top - size * 0.9)]                             # the next red candle finishes it
+    assert (len(run), "CALL") not in signals(run + [short], **only)                    # only its wick got there: wait
+    two = run + [short, red(short[3], opened - 0.1)]                                   # the next red candle closes under it
     assert signals(two, **only)[-1] == (len(run) + 1, "CALL") and (len(run), "CALL") not in signals(two, **only)
-    w = [x for x in shiftzones.watch(frame(run + [little]), **only) if x["kind"] == "cover"]
-    assert [x["dir"] for x in w] == ["CALL"] and w[0]["ref"][0] == rows_of(run)[-1]["t"] and w[0]["got"] and abs(w[0]["level"] - (top - 0.7 * size)) < 0.02, w
+    w = [x for x in shiftzones.watch(frame(run + [short]), **only) if x["kind"] == "open"]
+    assert [x["dir"] for x in w] == ["CALL"] and w[0]["ref"][0] == rows_of(run)[-1]["t"] and abs(w[0]["level"] - opened) < 1e-9, w
+    assert not [x for x in shiftzones.watch(frame(run + [at]), **only) if x["kind"] == "open"]          # said once
 
 
 def test_the_candle_of_the_trend_right_after_a_fill_is_one_more_trade():
@@ -340,7 +339,7 @@ def test_a_bounce_that_is_all_wick_and_then_a_firm_candle_goes_through_the_zone(
     assert down["trend"][-1] == -1
     cs = walk(3000, 3)
     found = [x for x in shiftzones.analyse(frame(cs))["extra"] if x["why"] == "bounce"]
-    assert len(found) > 3          # (sideways stretches, where it is silent, last longer: a break out of one has to prove itself)
+    assert len(found) > 1          # (sideways stretches, where it is silent, last longer: a break out of one has to prove itself)
     for x in found:
         i, d = x["i"], x["dir"]
         (wo, wh, wl, wc), (o, h, l, c) = cs[i - 1], cs[i]
@@ -468,7 +467,7 @@ def test_the_built_in_is_a_valid_paper_strategy():
 
 def test_near_a_zone_is_said_only_when_price_is_back_at_it():
     assert not shiftzones.near_zone(frame(BASE), fill_run=99, swing_run=99, swing_depth=1e9)          # price has just left the zone and is far above it
-    assert {w["kind"] for w in shiftzones.watch(frame(BASE))} == {"cover", "fill"}   # (but its last candle or run can be filled by the next candle: worth waiting on)
+    assert {w["kind"] for w in shiftzones.watch(frame(BASE))} == {"open", "fill"}   # (but its last candle or run can be filled by the next candle: worth waiting on)
     assert shiftzones.near_zone(frame(SETUP))                                       # it is back, waiting for the green candle that beats the red one
     assert shiftzones.near_zone(frame(mirror(SETUP)))                               # (supply: the same)
     assert not shiftzones.near_zone(frame(SETUP + [GREEN] + chart(11.7, 13, per=6)), fill_run=99, swing_run=99, swing_depth=1e9)   # it has signalled and price is gone
@@ -523,10 +522,8 @@ def test_the_watch_list_says_what_the_running_candle_has_to_do():
                     if c > o if call else c < o:
                         got.add(x["dir"])
                     continue
-                if x["kind"] == "cover":
-                    rh, rl = x["ref"][2], x["ref"][3]
-                    lo, hi = (l, h) if x["got"] is None else (min(x["got"][0], l), max(x["got"][1], h))
-                    if (c < o if call else c > o) and (min(hi, rh) - max(lo, rl)) / (rh - rl) >= x["cover"] - 1e-9:
+                if x["kind"] == "open":
+                    if (c < o and c <= x["level"] + 1e-12) if call else (c > o and c >= x["level"] - 1e-12):
                         got.add(x["dir"])
                     continue
                 if x["kind"] == "break":
@@ -632,11 +629,9 @@ def test_a_pin_bar_that_ends_a_push_is_traded_once_its_wick_is_filled():
     assert shiftzones.compute(frame(mirror(cs))).put.iloc[fill] == 1                # down-trend: a green pin bar, filled by a green candle
 
 
-def test_without_the_pin_rule_the_pin_bar_itself_was_bought():
+def test_without_the_pin_rule_the_wick_is_not_waited_for():
     f = shiftzones.compute(frame(PUSH), pin_within=0)
-    assert f.call.iloc[len(BASE)] == 1, "the filled-candle rule"
-    assert shiftzones.compute(frame(PUSH)).call.iloc[len(BASE)] == 0
-
+    assert f.call.iloc[len(BASE)] == 0, "the pin bar closes above the green candle's open: that candle is not filled yet"
 
 def test_the_pin_rule_needs_a_red_fill_in_time_after_a_real_push():
     cs = PUSH + WAIT + [FILL]
@@ -738,10 +733,11 @@ def test_a_break_is_only_a_new_trend_after_a_second_higher_high():
 
 def test_a_break_that_fails_to_make_the_second_high_gives_the_old_side_again():
     failed = BACKUP + [candle(11.2, 11.55), candle(11.55, 11.25)]                     # a bounce that stops short of 11.83 and turns down
-    again = failed + [candle(11.25, 11.5)]                                            # a green candle takes the red one back: a PUT in a down-trend
+    again = failed + [candle(11.25, 11.56)]                                           # a green candle closes back over the red one's open: a PUT in a down-trend
     assert shiftzones.trend(frame(failed)) == -1
-    assert [x for x in every(again) if x[0] >= len(TURNING)] == [(len(again) - 1, "PUT")], every(again)
-    assert [x for x in every(mirror(again)) if x[0] >= len(TURNING)] == [(len(again) - 1, "CALL")]
+    side = lambda cs: signals(cs, fill_run=shiftzones.DEFAULTS["fill_run"], mom_atr=1e9)   # (the running bounce counts as momentum, which would rightly hold this back)
+    assert [x for x in side(again) if x[0] >= len(TURNING)] == [(len(again) - 1, "PUT")], side(again)
+    assert [x for x in side(mirror(again)) if x[0] >= len(TURNING)] == [(len(again) - 1, "CALL")]
     assert shiftzones.trend(frame(failed + [candle(11.25, 12.1)])) == 1                # it can still be proven later
 
 

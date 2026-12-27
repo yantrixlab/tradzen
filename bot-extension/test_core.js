@@ -437,6 +437,16 @@ assert.deepStrictEqual(C.parseOrders('balance/update', { liveBalance: 5 }), []);
   assert(/Daily loss limit/.test(C.pauseReason({ maxLosses: 0, dailyLoss: 50 }, t)));
 }
 
+// the last green candle filled to its open: only a close there counts, a wick does not
+{
+  const w = { kind: 'open', dir: 'CALL', level: 10.0, ref: [0, 10.0, 10.22, 9.98, 10.2], left: 4 };
+  const at = (o, h, l, c) => C.setupState([w], { o, h, l, c });
+  assert.deepStrictEqual([at(10.2, 10.21, 9.99, 10.0).stage, at(10.2, 10.21, 9.9, 9.95).score], ['ready', 100]);
+  assert.deepStrictEqual([at(10.2, 10.21, 9.95, 10.1).stage, at(10.1, 10.2, 9.9, 10.15).stage], ['building', 'waiting'], 'only its wick got there; a green candle');
+  const put = { ...w, dir: 'PUT', level: 10.2, ref: [0, 10.2, 10.22, 9.98, 10.0] };
+  assert.strictEqual(C.setupState([put], { o: 10.0, h: 10.21, l: 9.99, c: 10.2 }).stage, 'ready');
+}
+
 // the first answer to a touch: a firm candle is enough, it need not close past anything
 {
   const w = { dir: 'PUT', lo: 10.3, hi: 10.5, level: 10.0, ref: [0, 10.1, 10.32, 10.0, 10.25], left: 3, min_body: 0.4, max_wick: 0.45, cover: 0.7, got: null, first: true, reject_body: 0.5, size: 0.05 };
@@ -480,16 +490,6 @@ assert.deepStrictEqual(C.parseOrders('balance/update', { liveBalance: 5 }), []);
   assert.deepStrictEqual([at(10.2, 10.21, 10.05, 10.06).stage, at(10.2, 10.21, 10.05, 10.06).dir, at(10.2, 10.21, 10.05, 10.06).score], ['ready', 'PUT', 100]);
   assert.deepStrictEqual([at(10.2, 10.26, 10.14, 10.19).stage, at(10.1, 10.21, 10.09, 10.2).stage], ['ready', 'waiting'], 'any red candle does; a green one does not');
   assert.strictEqual(at(10.2, 10.21, 10.05, 10.06).checks[0].label, 'Pullback filled');
-}
-
-// the last red candle of a down-trend covered again by green ones: no upper limit
-{
-  const w = { kind: 'cover', dir: 'PUT', lo: null, hi: null, level: 10.14, ref: [0, 10.18, 10.2, 10.0, 10.04], got: null, left: 4, cover: 0.7 };
-  const at = (o, h, l, c, x = w) => C.setupState([x], { o, h, l, c });
-  assert.deepStrictEqual([at(10.04, 10.16, 10.0, 10.15).stage, at(10.04, 10.16, 10.0, 10.15).dir, at(10.04, 10.16, 10.0, 10.15).score], ['ready', 'PUT', 100]);
-  assert.deepStrictEqual([at(10.04, 10.6, 10.03, 10.55).stage, at(10.04, 10.1, 10.02, 10.09).stage, at(10.15, 10.19, 10.0, 10.02).stage], ['ready', 'building', 'waiting'], 'far past it counts; too little; a red candle');
-  assert.strictEqual(+at(10.04, 10.1, 10.02, 10.09).reach.toFixed(3), 10.16, 'its low is at 10.02, so the high has to reach 10.16');
-  assert.strictEqual(at(10.09, 10.17, 10.08, 10.16, { ...w, got: [10.0, 10.1] }).stage, 'ready', 'the green candle before it counts too');
 }
 
 // a bounce from a zone taken back whole
@@ -620,6 +620,26 @@ assert.deepStrictEqual(C.parseOrders('balance/update', { liveBalance: 5 }), []);
   assert(!st([{ kind: 'cover', level: 1 }, { kind: 'fill', level: 1 }, { kind: 'held', level: 1 }, { kind: 'zone', level: null }]), 'what almost every chart has');
   assert(st([{ kind: 'zone', level: 1 }]) && st([{ kind: 'follow' }]) && st([{ kind: 'pin', far: false }]) && st([{ kind: 'edge', far: false }]) && st([{ kind: 'retest', reach: null }]));
   assert(!st([{ kind: 'pin', far: true }, { kind: 'edge', far: true }, { kind: 'retest', reach: 1.2 }]), 'still a way to go');
+}
+
+// ---- rest after two wins on one chart, and trending charts only
+{
+  const ev = sig({ target_t: NOW }), sym = ev.symbol;
+  const t = (status, end, symbol = sym) => ({ account: 'demo', symbol, status, ts: end - 60, expireAt: end });
+  const until = (rows) => C.restUntil(rows, 'demo', { symbol: sym, tf: 60 });
+  assert.strictEqual(until([t('win', NOW - 120), t('win', NOW)]), NOW + 120, 'two wins: the next two candles are sat out');
+  assert.strictEqual(until([t('win', NOW)]), 0);
+  assert.strictEqual(until([t('win', NOW - 120), t('loss', NOW)]), 0);
+  assert.strictEqual(until([t('win', NOW - 120), t('win', NOW, 'other')]), 0, 'the same chart only');
+  assert.strictEqual(until([t('win', NOW - 240), t('win', NOW - 120), t('win', NOW)]), 0, 'the count starts again after a rest');
+  assert.strictEqual(run({ ev, rest: NOW + 120 }).code, 'rest');
+  assert.strictEqual(run({ ev, rest: NOW }).action, 'trade', 'two candles later it is taken');
+  assert.strictEqual(run({ ev, rest: NOW + 120, cfg: cfgOf('demo', { winRest: false }) }).action, 'trade');
+  assert.strictEqual(run({ ev: sig({ target_t: NOW, trend: 0 }) }).code, 'sideways');
+  assert.strictEqual(run({ ev: sig({ target_t: NOW, trend: 0 }), cfg: cfgOf('demo', { trendOnly: false }) }).action, 'trade');
+  assert.strictEqual(run({ ev: sig({ target_t: NOW, trend: -1 }) }).action, 'trade');
+  assert.deepStrictEqual([C.trendBroke({ range: { top: 1 }, trend: 1 }, 1), C.trendBroke({ trend: -1 }, 1), C.trendBroke({ trend: 1 }, 1), C.trendBroke({ trend: 1 }, undefined), C.trendBroke({ trend: null }, 1)],
+    ['sideways', 'turned', '', '', '']);
 }
 
 console.log('core tests passed');

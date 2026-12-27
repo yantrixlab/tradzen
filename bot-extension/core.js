@@ -26,12 +26,12 @@
   const DEFAULT_ACCOUNT = {
     demo: {
       mode: 'auto', stakeKind: 'fixed', stake: 1, stakePct: 1, maxStake: 10, maxStakePct: 100, recovery: 'off', mtgSteps: 1, mtgWhen: 'next', mtgAim: 'loss', mtgAtOpen: true, mtgSwitch: false, mtgSwitchAt: 2,
-      timeMode: 'auto', autoSwitch: false, switchAfter: 3, closeTabs: true, waitPrice: false, waitSec: 3, earlyEntry: false, earlySec: 1, testing: false, proof: 'off', minSample: 30, minPayout: 70, tiers: 'AB', otc: true, live: true, allow: '', block: '', strategies: [],
+      timeMode: 'auto', autoSwitch: false, switchAfter: 3, winRest: true, trendOnly: true, closeTabs: true, waitPrice: false, waitSec: 3, earlyEntry: false, earlySec: 1, testing: false, proof: 'off', minSample: 30, minPayout: 70, tiers: 'AB', otc: true, live: true, allow: '', block: '', strategies: [],
       maxTrades: 50, maxLosses: 5, dailyLoss: 0, targetKind: 'amount', dailyTarget: 0, dailyTargetPct: 0, cooldown: 0, maxLate: 8, followGuard: true, followChart: true, expiry: 'candle', expirySec: 60,
     },
     live: {
       mode: 'confirm', stakeKind: 'fixed', stake: 1, stakePct: 1, maxStake: 2, maxStakePct: 2, recovery: 'off', mtgSteps: 1, mtgWhen: 'next', mtgAim: 'loss', mtgAtOpen: false, mtgSwitch: false, mtgSwitchAt: 2,
-      timeMode: 'auto', autoSwitch: false, switchAfter: 3, closeTabs: true, waitPrice: false, waitSec: 3, earlyEntry: false, earlySec: 1, testing: false, proof: 'proven', minSample: 100, minPayout: 80, tiers: 'A', otc: true, live: true, allow: '', block: '', strategies: [],
+      timeMode: 'auto', autoSwitch: false, switchAfter: 3, winRest: true, trendOnly: true, closeTabs: true, waitPrice: false, waitSec: 3, earlyEntry: false, earlySec: 1, testing: false, proof: 'proven', minSample: 100, minPayout: 80, tiers: 'A', otc: true, live: true, allow: '', block: '', strategies: [],
       maxTrades: 10, maxLosses: 2, dailyLoss: 5, targetKind: 'amount', dailyTarget: 0, dailyTargetPct: 0, cooldown: 60, maxLate: 6, followGuard: true, followChart: true, expiry: 'candle', expirySec: 60,
     },
   };
@@ -65,6 +65,7 @@
       mtgWhen: oneOf(r.mtgWhen, MTG_WHEN, d.mtgWhen), mtgAim: oneOf(r.mtgAim, AIMS, d.mtgAim), mtgAtOpen: bool(r.mtgAtOpen, d.mtgAtOpen),
       mtgSwitch: bool(r.mtgSwitch, d.mtgSwitch), mtgSwitchAt: Math.round(num(r.mtgSwitchAt, d.mtgSwitchAt, 1, 2)),
       timeMode: oneOf(r.timeMode, TIME_MODES, d.timeMode), autoSwitch: bool(r.autoSwitch, d.autoSwitch), closeTabs: bool(r.closeTabs, d.closeTabs), switchAfter: Math.round(num(r.switchAfter, d.switchAfter, 1, 20)),
+      winRest: bool(r.winRest, d.winRest), trendOnly: bool(r.trendOnly, d.trendOnly),
       waitPrice: bool(r.waitPrice, d.waitPrice), waitSec: Math.round(num(r.waitSec, d.waitSec, 1, 20)),
       earlyEntry: bool(r.earlyEntry, d.earlyEntry), earlySec: Math.round(num(r.earlySec, d.earlySec, 1, 3)),
       testing: kind !== 'live' && bool(r.testing, d.testing),                                   // "keep trading past the day limits": demo only, never real money
@@ -128,7 +129,7 @@
   const said = (x) => String(Math.round(Math.abs(x || 0) * 100) / 100);
   const spokenPair = (t) => String(t || '').replace(/\(OTC\)|_otc/gi, '').replace(/[\/_]/g, ' ').replace(/\s+/g, ' ').trim();
   const spokenTime = (sec) => (sec >= 60 && sec % 60 === 0 ? (sec / 60) + (sec === 60 ? ' minute' : ' minutes') : sec + ' seconds');
-  const SHORT_SKIP = { late: 'too late', early: 'too early', expired: 'candle over', payout: 'low payout', busy: 'trade still open', 'max-trades': 'trade limit', 'max-losses': 'loss limit', 'daily-loss': 'loss limit', 'daily-target': 'target reached', guard: 'trading guard', timeframe: 'other timeframe', tier: 'weak signal', 'stake-balance': 'low balance', 'no-balance': 'balance unknown' };
+  const SHORT_SKIP = { late: 'too late', early: 'too early', expired: 'candle over', payout: 'low payout', busy: 'trade still open', 'max-trades': 'trade limit', 'max-losses': 'loss limit', 'daily-loss': 'loss limit', 'daily-target': 'target reached', guard: 'trading guard', rest: 'resting after two wins', sideways: 'sideways market', timeframe: 'other timeframe', tier: 'weak signal', 'stake-balance': 'low balance', 'no-balance': 'balance unknown' };
   /** The key points only, for the short voice. */
   function shortSpeech(kind, o) {
     const pair = spokenPair(o.name);
@@ -143,7 +144,7 @@
   }
 
   // the same messages in Hindi. Amounts stay as digits (the voice reads them in Hindi), pair names as traders say them.
-  const HINDI_SKIP = { late: 'देर हो गई', early: 'अभी जल्दी है', expired: 'कैंडल खत्म हो गई', payout: 'पेआउट कम है', busy: 'पिछला ट्रेड चालू है', 'max-trades': 'आज के ट्रेड पूरे', 'max-losses': 'लगातार नुकसान की सीमा', 'daily-loss': 'आज की नुकसान सीमा', 'daily-target': 'आज का लक्ष्य पूरा', guard: 'ट्रेडिंग गार्ड ने रोका', timeframe: 'चार्ट का टाइमफ्रेम अलग है', tier: 'कमज़ोर संकेत', 'stake-balance': 'बैलेंस कम है', 'no-balance': 'बैलेंस पता नहीं' };
+  const HINDI_SKIP = { late: 'देर हो गई', early: 'अभी जल्दी है', expired: 'कैंडल खत्म हो गई', payout: 'पेआउट कम है', busy: 'पिछला ट्रेड चालू है', 'max-trades': 'आज के ट्रेड पूरे', 'max-losses': 'लगातार नुकसान की सीमा', 'daily-loss': 'आज की नुकसान सीमा', 'daily-target': 'आज का लक्ष्य पूरा', guard: 'ट्रेडिंग गार्ड ने रोका', rest: 'दो जीत के बाद थोड़ा इंतज़ार', sideways: 'बाज़ार साइडवेज़ है', timeframe: 'चार्ट का टाइमफ्रेम अलग है', tier: 'कमज़ोर संकेत', 'stake-balance': 'बैलेंस कम है', 'no-balance': 'बैलेंस पता नहीं' };
   const hindiTime = (sec) => (sec >= 60 && sec % 60 === 0 ? (sec / 60) + ' मिनट' : sec + ' सेकंड');
   const hindiGain = (x) => `${said(x)} ${x < 0 ? 'का नुकसान' : 'का मुनाफा'}`;
   function hindiSpeech(kind, o, length) {
@@ -353,6 +354,23 @@
     return { score, strength, trend };
   }
 
+  const REST_WINS = 2, REST_CANDLES = 2;
+  /** "Rest after two wins": two wins in a row on one chart, and it sits out the next two candles, so the trade after them is planned on a new set-up.
+   *  -> the moment (server seconds) from which that chart may be entered again, 0 = no rest. */
+  function restUntil(trades, account, ev) {
+    const settled = (trades || []).filter((t) => t.account === account && !t.test && t.symbol === ev.symbol && (t.status === 'win' || t.status === 'loss' || t.status === 'draw')).sort((x, y) => x.ts - y.ts);
+    let run = 0, from = 0;
+    for (const t of settled) {
+      run = t.status === 'win' ? run + 1 : t.status === 'draw' ? run : 0;
+      from = 0;
+      if (run >= REST_WINS) { run = 0; from = t.expireAt || t.ts; }
+    }
+    return from ? from + REST_CANDLES * (ev.tf || 60) : 0;
+  }
+
+  /** Is the chart no longer one to wait on: sideways now, or its trend has just turned (a break of structure)? `was` = the trend read there before. */
+  const trendBroke = (judge, was) => (!judge ? '' : judge.range ? 'sideways' : (was === 1 || was === -1) && (judge.trend === 1 || judge.trend === -1) && judge.trend !== was ? 'turned' : '');
+
   // ------------------------------------------------------------------ the decision
   const SKIP = (code, why, extra) => ({ action: 'skip', code, why, ...extra });
   const names = (s) => String(s || '').split(/[,\s;]+/).map((x) => x.trim().toLowerCase()).filter(Boolean);
@@ -390,6 +408,7 @@
     if (kind === 'live' && ev.mode === 'paper') return SKIP('paper-live', `"${ev.strategy || 'This strategy'}" is a paper strategy (still being tested, not live), so the bot will not use it with real money. Use the demo account, or set it to live on the Strategies page once it has proven itself.`);
     if (kind === 'live' && ev.muted === true) return SKIP('muted-live', `"${ev.strategy || 'This strategy'}" is muted: its last settled signals are clearly below break-even, so the bot will not use it with real money.`);
     if (a.followChart && chart && SIGNAL_TFS.includes(chart.tf) && ev.tf && ev.tf !== chart.tf) return SKIP('timeframe', `This signal is for the ${tfName(ev.tf)} chart but your chart is on ${tfName(chart.tf)}. The bot follows the timeframe of your own chart.`);
+    if (a.trendOnly && ev.trend === 0 && !ev.mtg) return SKIP('sideways', `${ev.name || ev.symbol} is moving sideways: with "Trending charts only" on, nothing is traded until it trends again.`);
     const market = ev.market === 'OTC' ? 'otc' : 'live';
     if (!a[market]) return SKIP('market', `${market === 'otc' ? 'OTC' : 'Real-market'} pairs are switched off for this account.`);
     const key = [ev.symbol, ev.name].map(norm), has = (list) => names(list).some((n) => key.some((k) => k.includes(norm(n))));
@@ -415,6 +434,7 @@
     if (!a.testing && a.followGuard && guard && ['stop', 'target', 'cooldown', 'overtrading'].includes(guard.state)) return SKIP('guard', `Trading guard says ${guard.state}: ${guard.headline || ''}`.trim(), { explain: ex });
     const t = today || { trades: 0, open: 0, losses: 0, wins: 0, net: 0, losingStreak: 0, lastOpenAt: null };
     if (t.open > 0) return SKIP('busy', busyText(t.openTrade, now), { explain: ex });
+    if (a.winRest && !ev.mtg && inp.rest && (ev.target_t || now) < inp.rest - 5) return SKIP('rest', `Two wins in a row on ${ev.name || ev.symbol}: this chart rests for ${REST_CANDLES} candles, then a new set-up is taken.`, { explain: ex });
     if (!a.testing && a.maxTrades && t.trades >= a.maxTrades) return SKIP('max-trades', `Daily limit of ${a.maxTrades} trades reached.`, { explain: ex });
     if (!a.testing && a.maxLosses && t.losingStreak >= a.maxLosses) return SKIP('max-losses', `${t.losingStreak} losses in a row (limit ${a.maxLosses}). The bot stays off for today; stop and review.`, { explain: ex });
     if (!a.testing && a.dailyLoss && -t.net >= a.dailyLoss) return SKIP('daily-loss', `Today's loss ${money(-t.net)} reached your limit of ${money(a.dailyLoss)}.`, { explain: ex });
@@ -613,14 +633,13 @@
       return { stage: colour ? 'ready' : 'waiting', dir: w.dir, score: colour ? 100 : 10, item: w,
         checks: [{ k: 'zone', label: 'Pullback filled', ok: true }, { k: 'colour', label: call ? 'Green candle' : 'Red candle', ok: colour }] };
     }
-    if (w.kind === 'cover') {
-      const colour = call ? c < o : c > o, lo = w.got ? Math.min(w.got[0], l) : l, hi = w.got ? Math.max(w.got[1], h) : h, whole = Math.max(w.ref[2] - w.ref[3], 1e-12);
-      const covers = Math.max(0, (Math.min(hi, w.ref[2]) - Math.max(lo, w.ref[3])) / whole), covered = covers >= w.cover - 1e-6, ready = colour && covered;
-      const need = w.cover * whole, reach = call ? Math.min(w.ref[2], hi) - need : Math.max(w.ref[3], lo) + need;        // where this candle's far end has to get to
-      const score = ready ? 100 : colour ? Math.min(95, Math.round(15 + 80 * Math.min(1, covers / w.cover))) : 10;
-      return { stage: ready ? 'ready' : colour ? 'building' : 'waiting', dir: w.dir, score, item: w, covers, covered, reach,
+    if (w.kind === 'open') {              // the first close at or past the OPEN of the last candle of the trend's colour (w.level) is the signal
+      const colour = call ? c < o : c > o, reached = call ? c <= w.level + 1e-9 : c >= w.level - 1e-9, ready = colour && reached;
+      const whole = Math.abs(w.ref[4] - w.level), took = whole > 0 ? Math.max(0, Math.min(1, (w.ref[4] - c) * (call ? 1 : -1) / whole)) : reached ? 1 : 0;
+      const score = ready ? 100 : colour ? Math.min(95, Math.round(15 + 80 * took)) : 10;
+      return { stage: ready ? 'ready' : colour ? 'building' : 'waiting', dir: w.dir, score, item: w, reached,
         checks: [{ k: 'zone', label: `${call ? 'Up' : 'Down'}-trend`, ok: true }, { k: 'colour', label: call ? 'Red candle' : 'Green candle', ok: colour },
-          { k: 'cover', label: `Covers ${Math.floor(covers * 100)}% of ${Math.round(w.cover * 100)}%`, ok: colour && covered }] };
+          { k: 'open', label: `Closes ${call ? 'under the last green' : 'over the last red'} open`, ok: colour && reached }] };
     }
     if (w.kind === 'break') {
       const colour = call ? c > o : c < o, big = rng > 0 && body >= w.min_body * rng - eps && body >= w.size - eps, calm = rng <= w.max_range + eps, ready = colour && big && calm;
@@ -702,6 +721,6 @@
     return null;
   }
 
-  const api = { KOKORO_VOICES, kokoroVoice, TARGET_KINDS, dayStart, targetOf, rankVoices, pickVoice, pauseReason, expiryPlan, setupState, setupStarted, switchCandidates, pairRead, noLimit, leavesPair, RECOVERY, FIB, ladderState, recoveryStake, ladderPlan, recoveryName, DEFAULT_ACCOUNT, DEFAULT_GLOBAL, PROOF, MODES, STAKE_KINDS, normalizeAccount, normalizeConfig, breakEven, wilson, recordOf, proofOf, explain, dayKey, todayStats, decide, settle, parseOrders, pct, money, norm, reportDelta, decisionKey, strategyKey, speech };
+  const api = { restUntil, trendBroke, KOKORO_VOICES, kokoroVoice, TARGET_KINDS, dayStart, targetOf, rankVoices, pickVoice, pauseReason, expiryPlan, setupState, setupStarted, switchCandidates, pairRead, noLimit, leavesPair, RECOVERY, FIB, ladderState, recoveryStake, ladderPlan, recoveryName, DEFAULT_ACCOUNT, DEFAULT_GLOBAL, PROOF, MODES, STAKE_KINDS, normalizeAccount, normalizeConfig, breakEven, wilson, recordOf, proofOf, explain, dayKey, todayStats, decide, settle, parseOrders, pct, money, norm, reportDelta, decisionKey, strategyKey, speech };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.TZB_CORE = api;
 })(typeof window !== 'undefined' ? window : globalThis);

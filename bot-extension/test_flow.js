@@ -727,6 +727,33 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     assert(/Switch pair if no setup/.test(p.d.getElementById('tzb-host').shadowRoot.getElementById('c').textContent));
   }
 
+  // ---- 11b. "Trending charts only", with pair switching off: a chart that goes sideways or turns its trend sends the bot through every tab for one that trends
+  {
+    const p = await start({ cfg: { account: 'demo', demo: { mode: 'auto', proof: 'off', switchAfter: 2 } }, pageOpts: { chartLabels: ['15s'], openTabs: ['USD/DZD (OTC)', 'NZD/CHF (OTC)', 'GBP/JPY (OTC)'] } });
+    p.d.getElementById('wide').remove();
+    await p.bot.setEnabled(true); await p.bot.scanPairs();
+    const now = () => p.page.pair().name;
+    const symbol = () => `${now().slice(0, 7).replace('/', '')}_otc`;
+    const judged = (t, o = {}) => ({ ok: true, key: `${symbol()}|15|7`, symbol: symbol(), tf: 15, at: Date.now(), t, dir: 'SKIP', near: false, trend: 0, ...o });
+    let t = NOW() + 1;
+    const candleClosed = async (o = {}) => { t += 15; p.bot.S.judge = judged(t, o); await p.bot.scanPairs(); await sleep(150); await p.bot.scanPairs(); };
+    const sideways = { range: { top: 2, bottom: 1 }, trend: 1 };
+    const scanned = async (reads) => { for (let i = 0; i < 300 && p.bot.S.hunt; i++) { if (p.bot.S.hunt.name) p.bot.S.judge = judged(t, reads[now()] || sideways); await p.bot.scanPairs(); await sleep(10); } assert(!p.bot.S.hunt, p.bot.S.status.text); };
+    await candleClosed({ trend: 1 }); await candleClosed({ trend: 1 }); await candleClosed({ trend: 1 });
+    assert(!p.bot.S.hunt && now() === 'NZD/CHF (OTC)', 'a trending chart is waited on, however quiet');
+    t += 15; p.bot.S.judge = judged(t, sideways); await p.bot.scanPairs();
+    assert(p.bot.S.hunt && /NZD\/CHF \(OTC\) has gone sideways: scanning your 2 other tabs/.test(p.bot.S.status.text), p.bot.S.status.text);
+    await scanned({ 'GBP/JPY (OTC)': { trend: -1 } });
+    assert.strictEqual(now(), 'GBP/JPY (OTC)', 'the one that trends: ' + p.bot.S.status.text);
+    await candleClosed({ trend: 1 }); assert(!p.bot.S.hunt, 'not again so soon');
+    await candleClosed({ trend: -1 }); assert(p.bot.S.hunt && /The trend on GBP\/JPY \(OTC\) has turned/.test(p.bot.S.status.text), p.bot.S.status.text);
+    await scanned({});
+    assert.strictEqual(now(), 'GBP/JPY (OTC)', 'the others are all sideways: the one with a trend is this one');
+    p.bot.S.cfg.demo.trendOnly = false; await candleClosed(sideways); await candleClosed(sideways); await candleClosed(sideways);
+    assert(!p.bot.S.hunt && now() === 'GBP/JPY (OTC)', 'off: it stays');
+    assert.strictEqual(p.log.buy + p.log.sell, 0, 'looking never trades');
+  }
+
   // ---- 13. a pair that cannot be traded: its signal is skipped (the bot never stops for it) and its tab is closed
   {
     const three = ['USD/DZD (OTC)', 'NZD/CHF (OTC)', 'GBP/JPY (OTC)'];
