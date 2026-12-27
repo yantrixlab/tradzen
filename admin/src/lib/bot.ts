@@ -1,4 +1,5 @@
 /** The Bot page's data and wording (pure, unit-tested in bot.test.ts). The server side is backend/app/botlog.py; the writer is the bot-extension. */
+import { rangeOf, RangeSpan } from './dateRanges';
 
 export type BotAccount = 'demo' | 'live';
 export interface BotTotals {
@@ -43,8 +44,20 @@ export function codeTone(code: string, action: string): 'up' | 'warn' | 'down' |
   return ['killed', 'guard', 'daily-loss', 'max-losses', 'account-mismatch', 'not-armed', 'advice-stop'].includes(code) ? 'warn' : 'mut';
 }
 
-export const RANGES: [string, string, number][] = [['today', 'Today', 1], ['week', '7 days', 7], ['month', '30 days', 30], ['all', 'All', 0]];
-export const rangeDays = (key: string): number => RANGES.find(([k]) => k === key)?.[2] ?? 0;
+export const RANGES: [string, string][] = [['today', 'Today'], ['week', '7 days'], ['month', '30 days'], ['all', 'All']];
+const PRESET: Record<string, string> = { today: 'today', week: '7d', month: '30d', all: 'all' };       // the same calendar ranges as My trades (today = since midnight)
+/** A `datetime-local` value (the viewer's own clock) in epoch seconds; null when empty or not a date. */
+export const fromLocal = (s: string): number | null => { const t = s ? new Date(s).getTime() : NaN; return Number.isFinite(t) ? Math.floor(t / 1000) : null; };
+/** What the report is asked for: the From / To picked by hand (either may be left empty; the whole To minute counts), else the quick choice. */
+export function periodSpan(range: string, from: string, to: string, now: Date = new Date()): RangeSpan {
+  if (!from && !to) return rangeOf(PRESET[range] ?? 'all', now);
+  const end = fromLocal(to);
+  return { from: fromLocal(from), to: end === null ? null : end + 60 };
+}
+export const periodQuery = (s: RangeSpan): string => (s.from ? `&since=${s.from}` : '') + (s.to ? `&until=${s.to}` : '');
+const shortTime = (s: string) => new Date(s).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+export const periodLabel = (range: string, from: string, to: string): string =>
+  (from || to ? `${from ? shortTime(from) : 'start'} – ${to ? shortTime(to) : 'now'}` : RANGES.find(([k]) => k === range)?.[1] ?? '');
 
 /** One honest sentence about a record: a win rate is only a finding when its whole 95% range is on one side of break-even. */
 export function verdictText(t: BotTotals | undefined): string {

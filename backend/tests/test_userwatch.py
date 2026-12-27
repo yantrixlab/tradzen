@@ -55,6 +55,14 @@ def _checks():
     q = adm.get(url + "?source=quotex&account=demo").json()["quotex"]
     assert q["total"] == 1 and (q["rows"][0]["status"], q["rows"][0]["amount"], q["rows"][0]["is_demo"]) == ("win", 100, 1) and q["rows"][0]["name"], q
     assert [a["target"] for a in adm.get("/api/audit?n=20").json() if a["action"] == "viewed-report"] == ["tina"], "written to the activity log, once"
+    # an exact range: since / until pick the trades (until excluded), in the record, the analysis and the Quotex list; today's count does not move with it
+    for span, n in ((f"since={now - 60}&until={now + 60}", 1), (f"since={now - 3600}&until={now - 600}", 0), (f"until={now - 1}", 0), (f"since={now - 1}", 1)):
+        d = adm.get(f"{url}?account=demo&{span}").json()
+        assert (len(d["overview"]["trades"]), d["report"]["counts"]["entries"], d["overview"]["today"]["trades"]) == (n, n, 1), (span, d["overview"]["trades"])
+        for path in ("/api/bot", "/api/bot/analytics"):
+            mine = tr.get(f"{path}?{span}").json()
+            assert (len(mine["trades"]) if path == "/api/bot" else mine["counts"]["entries"]) == n, (path, span)
+    assert adm.get(f"{url}?source=quotex&account=demo&until={now - 3600}").json()["quotex"]["total"] == 0
     assert adm.get("/api/users/999/report").status_code == 404 and adm.get(url + "?account=x").status_code == 400
 
     # only the admin: not another user's browser, not an extension token, not nobody

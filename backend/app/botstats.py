@@ -34,12 +34,14 @@ def pretty(symbol: str) -> str:
 
 
 # ------------------------------------------------------------------ rows
-def bot_rows(db, account: str = "all", since: float | None = None) -> tuple[list[dict], dict]:
+def bot_rows(db, account: str = "all", since: float | None = None, until: float | None = None) -> tuple[list[dict], dict]:
     q, args = "SELECT data FROM bot_log WHERE kind='trade'", []
     if account in ("demo", "live"):
         q += " AND account=?"; args.append(account)
     if since:
         q += " AND ts>=?"; args.append(since)
+    if until:
+        q += " AND ts<?"; args.append(until)
     q += " ORDER BY ts DESC LIMIT ?"; args.append(MAX_ROWS)
     rows, other = [], Counter()
     for (data,) in db.execute(q, args):
@@ -67,7 +69,7 @@ def bot_rows(db, account: str = "all", since: float | None = None) -> tuple[list
     return rows, {"open": other["open"], "unconfirmed": other["unconfirmed"]}
 
 
-def quotex_rows(db, account: str = "all", since: float | None = None, names: dict[str, str] | None = None) -> tuple[list[dict], dict]:
+def quotex_rows(db, account: str = "all", since: float | None = None, names: dict[str, str] | None = None, until: float | None = None) -> tuple[list[dict], dict]:
     where, args = ["hidden = 0"], []
     if account == "live":
         where.append("COALESCE(is_demo, 0) = 0")
@@ -75,6 +77,8 @@ def quotex_rows(db, account: str = "all", since: float | None = None, names: dic
         where.append("is_demo = 1")
     if since:
         where.append("COALESCE(open_t, first_seen) >= ?"); args.append(since)
+    if until:
+        where.append("COALESCE(open_t, first_seen) < ?"); args.append(until)
     names = names or {}
     rows, other = [], Counter()
     for symbol, side, amount, ts, close_t, payout, profit, status in db.execute(

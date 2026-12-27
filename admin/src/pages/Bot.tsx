@@ -9,7 +9,8 @@ import { Badge, Card, DirBadge, Empty, ErrorBox, PageTitle, Spinner, Stat, Tabs 
 import BotReport, { ReportTab } from '../components/BotReport';
 import { Report } from '../lib/botStats';
 import { Seg } from '../components/settingsControls';
-import { botState, BotDecision, BotOverview, BotTrade, codeLabel, codeTone, RANGES, rangeDays } from '../lib/bot';
+import { botState, BotDecision, BotOverview, BotTrade, codeLabel, codeTone } from '../lib/bot';
+import { usePeriod } from '../components/PeriodFilter';
 
 /** A section that rises into place, one after another (i = its position); the styles are in index.css. */
 const Rise = ({ i, className = '', children }: { i: number; className?: string; children: ReactNode }) => <div className={`bot-rise ${className}`} style={{ '--i': i } as CSSProperties}>{children}</div>;
@@ -80,13 +81,13 @@ export default function Bot() {
   const money = useMoney();
   const admin = useMe().data?.user.role === 'admin';
   const [acct, setAcct] = useState<'all' | 'demo' | 'live'>('all');
-  const [range, setRange] = useState('week');
+  const period = usePeriod('week');
   const [source, setSource] = useState<'bot' | 'quotex'>('bot');
   const [tab, setTab] = useState('full');
   const tz = -new Date().getTimezoneOffset();
-  const q = useQuery({ queryKey: ['bot', acct, range], queryFn: () => api<BotOverview>(`/api/bot?account=${acct}&days=${rangeDays(range)}&tz=${tz}&limit=100`), refetchInterval: 4000, placeholderData: (p) => p });
+  const q = useQuery({ queryKey: ['bot', acct, period.key], queryFn: () => api<BotOverview>(`/api/bot?account=${acct}${period.query}&tz=${tz}&limit=100`), refetchInterval: 4000, placeholderData: (p) => p });
   const report = useQuery({
-    queryKey: ['bot-analytics', source, acct, range], queryFn: () => api<Report>(`/api/bot/analytics?source=${source}&account=${acct}&days=${rangeDays(range)}&tz=${tz}`),
+    queryKey: ['bot-analytics', source, acct, period.key], queryFn: () => api<Report>(`/api/bot/analytics?source=${source}&account=${acct}${period.query}&tz=${tz}`),
     refetchInterval: 15000, placeholderData: (p) => p,
   });
   const clear = useMutation({ mutationFn: () => api('/api/bot/log', { method: 'DELETE' }), onSuccess: () => { qc.invalidateQueries({ queryKey: ['bot'] }); qc.invalidateQueries({ queryKey: ['bot-analytics'] }); } });
@@ -102,7 +103,7 @@ export default function Bot() {
         right={<>
           <Seg label="Trades counted" value={source} onChange={setSource} options={[['bot', 'Bot trades'], ['quotex', 'All Quotex trades']]} />
           <Seg label="Account" value={acct} onChange={setAcct} options={[['all', 'All'], ['demo', 'Demo'], ['live', 'Live']]} />
-          <Seg label="Period" value={range} onChange={setRange} options={RANGES.map(([k, l]) => [k, l] as [string, string])} />
+          {period.controls}
         </>} />
 
       {admin && <EveryoneNow />}
@@ -148,7 +149,7 @@ export default function Bot() {
 
       {tab === 'activity' && (
         <>
-          <Card title="Signals it looked at" right={<span className="note">{RANGES.find(([k]) => k === range)?.[1]}</span>}>
+          <Card title="Signals it looked at" right={<span className="note">{period.label}</span>}>
             <div className="grid grid-cols-3 gap-2.5">
               <Stat label="Looked at" value={d.looked_at} />
               <Stat label="Taken" value={d.taken} tone={d.taken ? 'up' : undefined} />

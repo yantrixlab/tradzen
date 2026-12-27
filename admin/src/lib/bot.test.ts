@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { barWidth, botState, BotTotals, codeLabel, codeTone, rangeDays, verdictText } from './bot';
+import { barWidth, botState, BotTotals, codeLabel, codeTone, periodLabel, periodQuery, periodSpan, verdictText } from './bot';
 
 const T = (o: Partial<BotTotals> = {}): BotTotals => ({ trades: 0, finished: 0, wins: 0, losses: 0, open: 0, refunds: 0, unconfirmed: 0, staked: 0, net: 0, win_rate: null, lo: null, hi: null, break_even: null, verdict: null, ...o });
 
@@ -47,8 +47,18 @@ describe('botState', () => {
 });
 
 describe('ranges and bars', () => {
-  it('maps a range to days (0 = everything)', () => {
-    expect([rangeDays('today'), rangeDays('week'), rangeDays('month'), rangeDays('all'), rangeDays('x')]).toEqual([1, 7, 30, 0, 0]);
+  it('turns a quick choice into calendar times, today from midnight', () => {
+    const now = new Date(2026, 11, 27, 15, 30), at = (d: number, h = 0, m = 0) => new Date(2026, 11, d, h, m).getTime() / 1000;
+    expect([periodSpan('today', '', '', now).from, periodSpan('week', '', '', now).from, periodSpan('all', '', '', now).from]).toEqual([at(27), at(21), null]);
+    expect(periodQuery(periodSpan('today', '', '', now))).toBe(`&since=${at(27)}`);
+    expect(periodQuery(periodSpan('all', '', '', now))).toBe('');
+  });
+  it('takes a From and To picked by hand over the quick choice, the whole last minute included', () => {
+    const at = (h: number, m: number) => new Date(2026, 11, 27, h, m).getTime() / 1000;
+    expect(periodSpan('today', '2026-12-27T07:00', '2026-12-27T09:30')).toEqual({ from: at(7, 0), to: at(9, 31) });
+    expect(periodSpan('today', '', '2026-12-27T09:30')).toEqual({ from: null, to: at(9, 31) });
+    expect(periodSpan('week', '2026-12-27T07:00', '')).toEqual({ from: at(7, 0), to: null });
+    expect([periodLabel('month', '', ''), periodLabel('month', '2026-12-27T07:00', '').endsWith('– now')]).toEqual(['30 days', true]);
   });
   it('sizes a bar against the biggest day and survives an all-zero list', () => {
     expect(barWidth(-5, 10)).toBe(50); expect(barWidth(10, 10)).toBe(100); expect(barWidth(30, 10)).toBe(100); expect(barWidth(0, 0)).toBe(0);

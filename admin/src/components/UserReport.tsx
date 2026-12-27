@@ -2,10 +2,11 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api';
 import { ago, dateTime } from '../format';
-import { botState, codeLabel, RANGES, rangeDays } from '../lib/bot';
+import { botState, codeLabel } from '../lib/bot';
 import { UserReportData } from '../lib/userWatch';
 import { DecisionRow, TradeRow } from '../pages/Bot';
 import BotReport, { ReportTab } from './BotReport';
+import { usePeriod } from './PeriodFilter';
 import { Seg } from './settingsControls';
 import { useMoneyFor } from './UsersLive';
 import { Badge, Card, DirBadge, Empty, ErrorBox, PageTitle, ResultBadge, Spinner, Stat, Tabs } from './ui';
@@ -17,18 +18,17 @@ const net = (v: number) => (v > 0 ? 'text-up' : v < 0 ? 'text-down' : 'text-mut'
 export default function UserReport({ id, onBack }: { id: number; onBack: () => void }) {
   const moneyFor = useMoneyFor();
   const [acct, setAcct] = useState<'all' | 'demo' | 'live'>('all');
-  const [range, setRange] = useState('week');
+  const period = usePeriod('week');
   const [source, setSource] = useState<'bot' | 'quotex'>('bot');
   const [tab, setTab] = useState('full');
   const q = useQuery({
-    queryKey: ['user-report', id, source, acct, range], refetchInterval: 10000, placeholderData: (p) => (p?.user.id === id ? p : undefined),
-    queryFn: () => api<UserReportData>(`/api/users/${id}/report?source=${source}&account=${acct}&days=${rangeDays(range)}&tz=${-new Date().getTimezoneOffset()}`),
+    queryKey: ['user-report', id, source, acct, period.key], refetchInterval: 10000, placeholderData: (p) => (p?.user.id === id ? p : undefined),
+    queryFn: () => api<UserReportData>(`/api/users/${id}/report?source=${source}&account=${acct}${period.query}&tz=${-new Date().getTimezoneOffset()}`),
   });
   const back = <button type="button" className="btn btn-sm mb-3" onClick={onBack}>‹ All users</button>;
   if (q.isError && !q.data) return <>{back}<ErrorBox error={q.error} /></>;
   if (!q.data) return <>{back}<Spinner /></>;
   const d = q.data, o = d.overview, money = moneyFor(d.balances.currency), st = botState(o.status), now = d.now;
-  const period = RANGES.find(([k]) => k === range)?.[1] ?? '';
   // totals of what is counted: the bot's own record, or every order on the Quotex account
   const total = d.report.kpi;
 
@@ -39,7 +39,7 @@ export default function UserReport({ id, onBack }: { id: number; onBack: () => v
         right={<>
           <Seg label="Trades counted" value={source} onChange={setSource} options={[['bot', 'Bot trades'], ['quotex', 'All Quotex trades']]} />
           <Seg label="Account" value={acct} onChange={setAcct} options={[['all', 'All'], ['demo', 'Demo'], ['live', 'Real']]} />
-          <Seg label="Period" value={range} onChange={setRange} options={RANGES.map(([k, l]) => [k, l] as [string, string])} />
+          {period.controls}
         </>} />
 
       <div className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-line bg-panel p-3 text-sm" aria-live="polite">
@@ -53,7 +53,7 @@ export default function UserReport({ id, onBack }: { id: number; onBack: () => v
       <div className="mb-4 grid grid-cols-2 gap-2.5 lg:grid-cols-5">
         <Stat label="Real balance" value={money(d.balances.live)} sub={d.balances.live_at ? `seen ${ago(d.balances.live_at, now)}` : 'not seen yet'} />
         <Stat label="Demo balance" value={money(d.balances.demo)} sub={d.balances.demo_at ? `seen ${ago(d.balances.demo_at, now)}` : 'not seen yet'} />
-        <Stat label={`Net · ${period}`} value={total ? <span className={net(total.net)}>{money(total.net, true)}</span> : '–'} sub={source === 'bot' ? 'bot trades' : 'all Quotex trades'} />
+        <Stat label={`Net · ${period.label}`} value={total ? <span className={net(total.net)}>{money(total.net, true)}</span> : '–'} sub={source === 'bot' ? 'bot trades' : 'all Quotex trades'} />
         <Stat label="Win rate" value={total?.win_rate != null ? `${(total.win_rate * 100).toFixed(1)}%` : '–'} sub={total ? `${total.wins} won · ${total.losses} lost` : 'no finished trade'} />
         <Stat label="Bot trades today" value={o.today.trades} sub={o.today.trades ? <>{o.today.wins}W · {o.today.losses}L · <span className={net(o.today.net)}>{money(o.today.net, true)}</span></> : 'none'} />
       </div>

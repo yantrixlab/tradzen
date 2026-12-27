@@ -121,12 +121,14 @@ class BotLog:
         return n
 
     # ------------------------------------------------------------------ reading
-    def _rows(self, kind: str, account: str, since: float | None, limit: int, offset: int = 0) -> list[dict]:
+    def _rows(self, kind: str, account: str, since: float | None, limit: int, offset: int = 0, until: float | None = None) -> list[dict]:
         q, args = "SELECT data FROM bot_log WHERE kind=?", [kind]
         if account in ACCOUNTS:
             q += " AND account=?"; args.append(account)
         if since:
             q += " AND ts>=?"; args.append(since)
+        if until:
+            q += " AND ts<?"; args.append(until)
         q += " ORDER BY ts DESC LIMIT ? OFFSET ?"
         args += [max(1, min(limit, 1000)), max(0, offset)]
         return [json.loads(r[0]) for r in self.db.execute(q, args)]
@@ -161,11 +163,13 @@ class BotLog:
             return {"seen": None, "online": False}
         return {**s, "online": now - (s.get("seen") or 0) < ONLINE_WITHIN, "age": round(now - (s.get("seen") or now), 1)}
 
-    def overview(self, account: str = "all", tz_min: int = 0, days: float = 0, limit: int = 100, now: float | None = None) -> dict:
+    def overview(self, account: str = "all", tz_min: int = 0, days: float = 0, limit: int = 100, now: float | None = None,
+                 since: float | None = None, until: float | None = None) -> dict:
+        """The record of a period: since / until (epoch seconds, until excluded) when given, else the last `days` days (0 = everything). `today` is always the whole of today."""
         now = time.time() if now is None else now
-        since = now - days * 86400 if days > 0 else None
-        trades = self._rows("trade", account, since, 1000)
-        decisions = self._rows("decision", account, since, 1000)
+        since = since or (now - days * 86400 if days > 0 else None)
+        trades = self._rows("trade", account, since, 1000, until=until)
+        decisions = self._rows("decision", account, since, 1000, until=until)
         tz = timezone(timedelta(minutes=max(-840, min(840, tz_min))))
         day = lambda ts: datetime.fromtimestamp(ts, tz).strftime("%Y-%m-%d")      # noqa: E731
         today = day(now)
@@ -183,7 +187,8 @@ class BotLog:
             strat.setdefault(t.get("strategy") or "unknown", []).append(t)
         by_strategy = sorted(({"strategy": k, **self.totals(v)} for k, v in strat.items()), key=lambda r: (-r["finished"], r["strategy"]))
         by_acct = {a: self.totals([t for t in trades if t["account"] == a]) for a in ACCOUNTS}
-        return {"now": now, "status": self.status(now), "account": account, "days": days, "today": self.totals([t for t in trades if day(t["ts"]) == today]),
+        return {"now": now, "status": self.status(now), "account": account, "days": days,
+                "today": self.totals([t for t in self._rows("trade", account, datetime.fromtimestamp(now, tz).replace(hour=0, minute=0, second=0, microsecond=0).timestamp(), 1000) if day(t["ts"]) == today]),
                 "all": self.totals(trades), "by_account": by_acct, "by_strategy": by_strategy, "per_day": sorted(per_day.values(), key=lambda r: r["day"])[-60:],
                 "trades": trades[:limit], "decisions": decisions[:limit], "skips": sorted(({"code": k, "n": v} for k, v in skips.items()), key=lambda r: -r["n"]),
                 "taken": sum(1 for d in decisions if d["action"] == "trade"), "looked_at": len(decisions)}
