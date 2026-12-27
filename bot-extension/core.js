@@ -337,6 +337,22 @@
   const setupStarted = (watch) => (watch || []).some((w) => (!w.kind || w.kind === 'zone' ? w.level !== null && w.level !== undefined
     : w.kind === 'follow' || (w.kind === 'turn' && w.prior) || w.kind === 'rejected' || (w.kind === 'momentum' && !w.far) || ((w.kind === 'pin' || w.kind === 'edge') && !w.far) || (w.kind === 'retest' && (w.reach === null || w.reach === undefined))));
 
+  /** How good a chart is to wait on: how close the strategy's set-up is, whether it has a clear trend, and how straight price has moved over the last 30 candles (0 = up and
+   *  down to nowhere, 100 = one straight line). `judge` is the server's answer about that chart, `rows` its candles, the running one last. It ranks charts to look at; it is not
+   *  a chance of winning. -> { score, strength, trend: 1 | -1 | 0 } */
+  function pairRead(judge, rows) {
+    const j = judge || {}, list = (rows || []).slice(-31);
+    let path = 0;
+    for (let i = 1; i < list.length; i++) path += Math.abs(list[i].c - list[i - 1].c);
+    const move = list.length > 1 ? list[list.length - 1].c - list[0].c : 0;
+    const strength = path > 0 ? Math.round(Math.abs(move) / path * 100) : 0;
+    const trend = !j.range && (j.trend === 1 || j.trend === -1) ? j.trend : 0;
+    const setup = (list.length ? setupState(j.watch, list[list.length - 1]).score : 0) || 0;
+    const against = trend && move && Math.sign(move) !== trend;          // price has been going the other way: that straightness counts half
+    const score = Math.round(0.4 * (setupStarted(j.watch) ? setup : setup / 2) + 0.4 * (against ? strength / 2 : strength) + (trend ? 20 : 0));
+    return { score, strength, trend };
+  }
+
   // ------------------------------------------------------------------ the decision
   const SKIP = (code, why, extra) => ({ action: 'skip', code, why, ...extra });
   const names = (s) => String(s || '').split(/[,\s;]+/).map((x) => x.trim().toLowerCase()).filter(Boolean);
@@ -521,12 +537,12 @@
     const call = w.dir === 'CALL', rng = h - l, body = Math.abs(c - o), eps = 1e-9;
     if (w.kind === 'edge') {
       const colour = call ? c > o : c < o, reached = call ? l <= w.reach + eps : h >= w.reach - eps, tail = call ? Math.min(o, c) - l : h - Math.max(o, c), back = call ? h - Math.max(o, c) : Math.min(o, c) - l;
-      const turn = w.turned || (rng > 0 && tail >= w.wick * rng - eps), big = body >= w.size - eps, clean = rng > 0 && back <= w.max_wick * rng + eps;
+      const turn = w.turned || (rng > 0 && tail >= w.wick * rng - eps), big = body >= w.size - eps && body >= (w.body || 0) * rng - eps, clean = rng > 0 && back <= w.max_wick * rng + eps;
       const inside = call ? c >= w.level - eps && c <= w.room + eps : c <= w.level + eps && c >= w.room - eps, ready = colour && reached && turn && big && clean && inside;
       const score = ready ? 100 : colour && reached ? Math.min(95, 35 + 15 * [turn, big, clean, inside].filter(Boolean).length) : reached ? 25 : 10;
       return { stage: ready ? 'ready' : colour && reached ? 'building' : 'waiting', dir: w.dir, score, item: w, reached, turn, big, clean, inside,
         checks: [{ k: 'zone', label: `${call ? 'Bottom' : 'Top'} of the range`, ok: reached }, { k: 'colour', label: call ? 'Green candle' : 'Red candle', ok: colour },
-          { k: 'turn', label: w.turned ? `After a ${call ? 'red' : 'green'} one` : 'Rejection wick', ok: colour && turn }, { k: 'body', label: 'Firm body', ok: colour && big },
+          { k: 'turn', label: w.sweep ? 'Break that failed' : w.turned ? `After a ${call ? 'red' : 'green'} one` : 'Rejection wick', ok: w.sweep ? reached : colour && turn }, { k: 'body', label: 'Strong body', ok: colour && big },
           { k: 'wick', label: 'Small wick', ok: colour && clean }, { k: 'inside', label: 'Not in the middle', ok: colour && inside }] };
     }
     if (w.kind === 'retest') {
@@ -568,7 +584,8 @@
           { k: 'cover', label: 'Fills the pin bar wick', ok: colour && reached }] };
     }
     if (w.kind === 'momentum') {
-      const colour = call ? c > o : c < o, past = call ? c > w.level : c < w.level, big = rng > 0 && body >= w.body * rng - eps && body >= w.size - eps && body > w.beat, ready = colour && past && big;
+      const colour = call ? c > o : c < o, past = call ? c > w.level : c < w.level, big = rng > 0 && body >= w.body * rng - eps && body >= w.size - eps && body > w.beat;
+      const ready = colour && past && big && (!w.inside || (c >= w.inside[0] - eps && c <= w.inside[1] + eps));          // (in a sideways market: only while the close stays inside it)
       return { stage: ready ? 'ready' : colour ? 'building' : 'waiting', dir: w.dir, score: ready ? 100 : colour ? 40 + 25 * (past + big) : 10, item: w, past, big,
         checks: [{ k: 'zone', label: `Momentum from ${call ? 'demand' : 'supply'}`, ok: true }, { k: 'colour', label: call ? 'Green candle' : 'Red candle', ok: colour },
           { k: 'beyond', label: `Closes ${call ? 'above' : 'below'}`, ok: colour && past }, { k: 'body', label: 'Takes it back', ok: colour && big }] };
@@ -682,6 +699,6 @@
     return null;
   }
 
-  const api = { KOKORO_VOICES, kokoroVoice, TARGET_KINDS, dayStart, targetOf, rankVoices, pickVoice, pauseReason, expiryPlan, setupState, setupStarted, switchCandidates, noLimit, leavesPair, RECOVERY, FIB, ladderState, recoveryStake, ladderPlan, recoveryName, DEFAULT_ACCOUNT, DEFAULT_GLOBAL, PROOF, MODES, STAKE_KINDS, normalizeAccount, normalizeConfig, breakEven, wilson, recordOf, proofOf, explain, dayKey, todayStats, decide, settle, parseOrders, pct, money, norm, reportDelta, decisionKey, strategyKey, speech };
+  const api = { KOKORO_VOICES, kokoroVoice, TARGET_KINDS, dayStart, targetOf, rankVoices, pickVoice, pauseReason, expiryPlan, setupState, setupStarted, switchCandidates, pairRead, noLimit, leavesPair, RECOVERY, FIB, ladderState, recoveryStake, ladderPlan, recoveryName, DEFAULT_ACCOUNT, DEFAULT_GLOBAL, PROOF, MODES, STAKE_KINDS, normalizeAccount, normalizeConfig, breakEven, wilson, recordOf, proofOf, explain, dayKey, todayStats, decide, settle, parseOrders, pct, money, norm, reportDelta, decisionKey, strategyKey, speech };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.TZB_CORE = api;
 })(typeof window !== 'undefined' ? window : globalThis);

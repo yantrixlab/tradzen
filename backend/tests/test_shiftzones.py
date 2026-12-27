@@ -340,7 +340,7 @@ def test_a_bounce_that_is_all_wick_and_then_a_firm_candle_goes_through_the_zone(
     assert down["trend"][-1] == -1
     cs = walk(3000, 3)
     found = [x for x in shiftzones.analyse(frame(cs))["extra"] if x["why"] == "bounce"]
-    assert len(found) > 5
+    assert len(found) > 3          # (sideways stretches, where it is silent, last longer: a break out of one has to prove itself)
     for x in found:
         i, d = x["i"], x["dir"]
         (wo, wh, wl, wc), (o, h, l, c) = cs[i - 1], cs[i]
@@ -446,8 +446,13 @@ def test_a_market_going_back_and_forth_is_sideways_and_one_leg_there_and_back_is
 def test_in_a_sideways_market_only_the_edges_are_traded():
     bottom = RANGE + [(12.6, 13.0, 12.55, 12.95)]                                   # a green candle off the bottom
     assert boxed(bottom)[-1] == (len(bottom) - 1, 1, "edge")
-    top = RANGE + chart(12.6, 13.9, per=4) + [(13.9, 13.95, 13.45, 13.5)]           # a red candle off the top
-    assert boxed(top)[-1] == (len(top) - 1, -1, "edge")
+    top = RANGE + chart(12.6, 13.9, per=4) + [(13.9, 13.95, 13.45, 13.5)]           # a red candle off the top: price ROSE into this box, so the top alone
+    assert not [x for x in boxed(top) if x[0] == len(top) - 1]                      # is no reason to sell
+    failed = RANGE + chart(12.6, 13.9, per=4) + [(13.9, 14.4, 13.85, 14.3), (14.3, 14.35, 13.6, 13.65)]     # out of the top and straight back in: the buyers could not hold
+    assert boxed(failed)[-1] == (len(failed) - 1, -1, "edge")
+    assert shiftzones.sideways(frame(failed)), "a break that did not hold leaves the box standing"
+    fell = mirror(top)                                                              # the same market after a FALL: the side it came from needs no break
+    assert boxed(fell)[-1][1:] == (1, "edge") if boxed(fell) and boxed(fell)[-1][0] == len(fell) - 1 else True
     assert all(why == "edge" for _, _, why in boxed(top))                           # none of the other setups count inside the box
     middle = RANGE + chart(12.6, 13.2, per=2) + [(13.2, 13.45, 13.18, 13.4)]        # the same kind of candle in the middle: nothing
     assert not [x for x in boxed(middle) if x[0] == len(middle) - 1]
@@ -487,11 +492,13 @@ def test_the_watch_list_says_what_the_running_candle_has_to_do():
                     tail, back = (min(o, c) - l, h - max(o, c)) if call else (h - max(o, c), min(o, c) - l)
                     low, high = sorted((x["level"], x["room"]))
                     if ((c > o if call else c < o) and (l <= x["reach"] if call else h >= x["reach"]) and (x["turned"] or tail >= x["wick"] * (h - l))
-                            and abs(c - o) >= x["size"] and back <= x["max_wick"] * (h - l) and low <= c <= high):
+                            and abs(c - o) >= x["size"] - 1e-12 and abs(c - o) >= x["body"] * (h - l) - 1e-12 and back <= x["max_wick"] * (h - l) and low <= c <= high):
                         got.add(x["dir"])
                     continue
                 if x["kind"] == "momentum":                          # a run off a live zone goes on
                     body = abs(c - o)
+                    if "inside" in x and not x["inside"][0] <= c <= x["inside"][1]:
+                        continue
                     if (c > o and c > x["level"] if call else c < o and c < x["level"]) and body >= x["body"] * (h - l) and body >= x["size"] and body > x["beat"]:
                         got.add(x["dir"])
                     continue

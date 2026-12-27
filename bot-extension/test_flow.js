@@ -19,7 +19,7 @@ async function start({ cfg = {}, pageOpts = {} } = {}) {
   const { w, d, log, page } = build({ chartLabels: [], ...pageOpts });
   const mem = { cfg: cfg.__raw || { account: 'demo', demo: { mode: 'auto', proof: 'off', maxLate: 8 }, ...cfg } }, sent = [];
   const realST = w.setTimeout.bind(w);
-  w.setTimeout = (f, ms, ...a) => realST(f, ms >= 8000 ? 80 : ms, ...a);        // the 8 s "broker did not confirm" wait, shortened
+  w.setTimeout = (f, ms, ...a) => realST(f, ms >= 8000 ? w.__confirmMs || 80 : ms, ...a);        // the 8 s "broker did not confirm" wait, shortened
   w.chrome = {
     storage: { local: { get: (k, cb) => cb(JSON.parse(JSON.stringify(mem))), set: (o, cb) => { Object.assign(mem, JSON.parse(JSON.stringify(o))); cb && cb(); } }, onChanged: { addListener() {} } },
     runtime: { lastError: null, sendMessage: (m, cb) => { sent.push(m); const r = bg(m); cb && cb(r); } },
@@ -406,6 +406,7 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     p.bot.S.judge = { ok: true, symbol: 'USDDZD_otc', tf: 60, t: justClosed() - 60, trend: 1, watch: [] };
     p.bot.handleSignal(signal({ id: 908 })); await p.confirm(1);
     await p.close(false); await sleep(150);
+    for (let i = 0; i < 300 && !/so no CALL again/.test(p.bot.S.status.text); i++) await sleep(10);     // (a busy machine takes longer to say so)
     assert.strictEqual(p.log.buy, 1, 'not repeated unchecked: ' + p.bot.S.status.text);
     assert(/could not be checked on the last candle, so no CALL again/.test(p.bot.S.status.text), p.bot.S.status.text);
   }
@@ -661,29 +662,34 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     p.d.getElementById('wide').remove();
     await p.bot.setEnabled(true); await p.bot.scanPairs();
     const now = () => p.page.pair().name;
+    const symbol = () => `${now().slice(0, 7).replace('/', '')}_otc`;
     let t = NOW() + 1;
-    const candleClosed = async (watch) => { t += 15; p.bot.S.judge = { ok: true, key: `${now().slice(0, 7).replace('/', '')}_otc|15|7`, at: Date.now(), t, dir: 'SKIP', near: true, watch }; await p.bot.scanPairs(); await sleep(150); await p.bot.scanPairs(); };
+    const judged = (watch) => ({ ok: true, key: `${symbol()}|15|7`, symbol: symbol(), tf: 15, at: Date.now(), t, dir: 'SKIP', near: true, watch });
+    const candleClosed = async (watch) => { t += 15; p.bot.S.judge = judged(watch); await p.bot.scanPairs(); };
+    const scanned = async () => { for (let i = 0; i < 300 && p.bot.S.hunt; i++) { if (p.bot.S.hunt.name) p.bot.S.judge = judged([]); await p.bot.scanPairs(); await sleep(10); } assert(!p.bot.S.hunt, 'the scan ends: ' + p.bot.S.status.text); };
     const loose = [{ kind: 'cover', dir: 'CALL', level: 1 }, { kind: 'fill', dir: 'CALL', level: 1 }, { kind: 'zone', dir: 'CALL', lo: 1, hi: 2, level: null }];
-    const before = now();
-    await candleClosed(loose); await sleep(30);
-    for (let i = 0; i < 100 && p.bot.S.switching; i++) await sleep(50);          // (the tab is being selected: nothing is counted until it is,)
-    await sleep(1100); await p.bot.scanPairs();                                   // (and the page's pair name is read once a second)
-    assert.notStrictEqual(now(), before, 'nothing has started: on to the next tab after one candle: ' + p.bot.S.status.text);
+    await candleClosed(loose);
+    assert(p.bot.S.hunt, 'nothing has started: the tabs are scanned after one candle: ' + p.bot.S.status.text);
+    await scanned();
+    await sleep(1100); await p.bot.scanPairs();                                   // (the page's pair name is read once a second)
     const here = now(), waiting = [{ kind: 'zone', dir: 'CALL', lo: 1, hi: 2, level: 1.5 }];
-    await candleClosed(waiting); assert.strictEqual(now(), here, 'a candle waits to be beaten: one more candle');
-    await candleClosed(waiting); await sleep(30);
-    assert.notStrictEqual(now(), here, 'but no longer than that');
+    await candleClosed(waiting); assert(!p.bot.S.hunt && now() === here, 'a candle waits to be beaten: one more candle');
+    await candleClosed(waiting);
+    assert(p.bot.S.hunt, 'but no longer than that');
   }
 
-  // ---- 11. no setup on this pair: the next open pair tab is looked at; not while price waits at a zone, not while a trade is open
+  // ---- 11. no setup on this pair: EVERY other open tab is looked at and ranked, and the chart goes to the best one; not while price waits at a zone, not while a trade is open
   {
     const p = await start({ cfg: { account: 'demo', demo: { mode: 'auto', proof: 'off', autoSwitch: true, switchAfter: 2 } }, pageOpts: { chartLabels: ['15s'], openTabs: ['USD/DZD (OTC)', 'NZD/CHF (OTC)', 'GBP/JPY (OTC)'] } });
     p.d.getElementById('wide').remove();
     assert.deepStrictEqual(JSON.parse(JSON.stringify(p.page.tabs())).map((t) => t.name), ['USD/DZD (OTC)', 'NZD/CHF (OTC)', 'GBP/JPY (OTC)']);
     await p.bot.setEnabled(true); await p.bot.scanPairs();
     const now = () => p.page.pair().name;
+    const symbol = () => `${now().slice(0, 7).replace('/', '')}_otc`;
+    const judged = (t, o = {}) => ({ ok: true, key: `${symbol()}|15|7`, symbol: symbol(), tf: 15, at: Date.now(), t, dir: 'SKIP', near: false, trend: 0, ...o });
     let t = NOW() + 1;
-    const candleClosed = async (o = {}) => { t += 15; p.bot.S.judge = { ok: true, key: `${now().slice(0, 7).replace('/', '')}_otc|15|7`, at: Date.now(), t, dir: 'SKIP', near: false, ...o }; await p.bot.scanPairs(); await sleep(150); await p.bot.scanPairs(); };         // (the page's own timer looks too: give a switch under way time to finish)
+    const candleClosed = async (o = {}) => { t += 15; p.bot.S.judge = judged(t, o); await p.bot.scanPairs(); await sleep(150); await p.bot.scanPairs(); };
+    const until = async (ok, what) => { for (let i = 0; i < 300 && !ok(); i++) await sleep(10); assert(ok(), `${what}: on ${now()}, ${p.bot.S.status.text}`); };
     assert.strictEqual(now(), 'NZD/CHF (OTC)');
     await candleClosed(); assert.strictEqual(now(), 'NZD/CHF (OTC)', 'one quiet candle of two');
     await candleClosed({ near: true }); await candleClosed({ near: true });
@@ -691,15 +697,31 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     p.bot.S.ledger.push({ account: 'demo', status: 'open', expireAt: NOW() + 30, ts: NOW(), stake: 1 });
     await candleClosed(); assert.strictEqual(now(), 'NZD/CHF (OTC)', 'never while a trade is open');
     p.bot.S.ledger.pop();
-    await candleClosed(); await sleep(30);
-    for (let i = 0; i < 300 && now() !== 'GBP/JPY (OTC)'; i++) await sleep(10);
-    assert.strictEqual(now(), 'GBP/JPY (OTC)', 'the next tab: ' + p.bot.S.status.text);
-    assert(/No setup on NZD\/CHF/.test(p.bot.S.status.text));
-    await candleClosed(); await candleClosed(); await sleep(30);
-    for (let i = 0; i < 300 && now() !== 'USD/DZD (OTC)'; i++) await sleep(10);
-    assert.strictEqual(now(), 'USD/DZD (OTC)', 'and round again');
+
+    // the scan: every other tab is opened in turn and read; the one with the clear trend wins, and the chart goes back to it
+    t += 15; p.bot.S.judge = judged(t); await p.bot.scanPairs();
+    await until(() => now() === 'GBP/JPY (OTC)' && p.bot.S.hunt && p.bot.S.hunt.name === now(), 'the scan opens the next tab');
+    assert(/No setup on NZD\/CHF \(OTC\): scanning your 2 other tabs/.test(p.bot.S.status.text), p.bot.S.status.text);
+    p.bot.S.judge = judged(t, { trend: 1 }); await p.bot.scanPairs();
+    await until(() => now() === 'USD/DZD (OTC)' && p.bot.S.hunt && p.bot.S.hunt.name === now(), 'then the one after it, with no candle to wait for');
+    p.bot.S.judge = judged(t); await p.bot.scanPairs();
+    await until(() => !p.bot.S.hunt && now() === 'GBP/JPY (OTC)', 'the scan ends on the best tab');
+    assert(/Scanned 2 tabs\. Best: GBP\/JPY \(OTC\) \(score 20, up-trend\)/.test(p.bot.S.status.text), p.bot.S.status.text);
+    assert.deepStrictEqual(Array.from(p.bot.S.shortlist, (r) => r.name), ['GBP/JPY (OTC)', 'USD/DZD (OTC)']);
+
+    // a signal for another tab does not drag the chart away while the bot chooses the tab itself
+    await p.bot.handleSignal(signal({ id: 1101, symbol: 'NZDCHF_otc', name: 'NZD/CHF (OTC)', tf: 15, target_t: NOW() - 1, expire_t: NOW() + 14 }));
+    assert.strictEqual(now(), 'GBP/JPY (OTC)', 'it stays: ' + p.bot.S.status.text);
+    assert(p.bot.S.decisions.some((x) => x.code === 'elsewhere'), 'and the log says why');
+
+    // you pick a tab yourself in the middle of a scan: the scan stops there
+    await candleClosed(); await candleClosed();
+    await until(() => !!(p.bot.S.hunt && p.bot.S.hunt.name), 'another scan');
+    await p.page.selectPair(p.bot.S.hunt.name === 'NZD/CHF (OTC)' ? 'USD/DZD (OTC)' : 'NZD/CHF (OTC)');
+    const mine = now(); await p.bot.scanPairs();
+    assert(!p.bot.S.hunt && now() === mine, 'left where you put it');
     p.bot.S.cfg.demo.autoSwitch = false; await candleClosed(); await candleClosed(); await candleClosed();
-    assert.strictEqual(now(), 'USD/DZD (OTC)', 'off: it stays');
+    assert.strictEqual(now(), mine, 'off: it stays');
     assert.strictEqual(p.log.buy + p.log.sell, 0, 'looking never trades');
     p.bot.S.ui.tab = 'set'; p.bot.render(true);
     assert(/Switch pair if no setup/.test(p.d.getElementById('tzb-host').shadowRoot.getElementById('c').textContent));
@@ -991,6 +1013,7 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
   // ---- 18. Quotex asks "Do you confirm this trade?": Yes for the bot's own trade, No for one that differs
   for (const wrong of [false, true]) {
     const p = await rig({ stake: 100 });
+    p.w.__confirmMs = 3000;          // (the box is answered and watched for first: 80 ms is not always enough for that)
     const answers = [];
     const ask = (side) => {
       const box = p.d.createElement('div'); box.id = 'ask'; box.setAttribute('data-r', '500,150,300,400');

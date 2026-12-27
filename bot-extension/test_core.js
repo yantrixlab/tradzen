@@ -366,6 +366,14 @@ assert.deepStrictEqual(C.parseOrders('balance/update', { liveBalance: 5 }), []);
   const a = C.normalizeAccount({ minPayout: 70, block: 'gbp' }, 'demo'), tabs = [{ name: 'AUD/JPY (OTC)', payout: 93 }, { name: 'USD/DZD (OTC)', payout: 77 }, { name: 'NZD/CHF (OTC)', payout: 40 }, { name: 'GBP/JPY (OTC)', payout: 93 }, { name: 'EUR/USD', payout: null }];
   assert.deepStrictEqual(C.switchCandidates(a, tabs, 'USD/DZD (OTC)').map((t) => t.name), ['EUR/USD', 'AUD/JPY (OTC)'], 'the one after the current first; low payout and blocked passed over');
   assert.deepStrictEqual(C.switchCandidates({ ...a, live: false }, tabs, 'AUD/JPY (OTC)').map((t) => t.name), ['USD/DZD (OTC)']);
+  // ranking the charts a scan looked at: a straight move in a clear trend beats price going nowhere
+  const bars = (closes) => closes.map((c, i) => ({ t: i * 60, o: c, h: c + 0.5, l: c - 0.5, c }));
+  const straight = C.pairRead({ trend: 1, watch: [] }, bars([1, 2, 3, 4, 5])), choppy = C.pairRead({ trend: 1, watch: [] }, bars([3, 4, 3, 4, 3]));
+  assert.deepStrictEqual(straight, { score: 60, strength: 100, trend: 1 });
+  assert.deepStrictEqual(choppy, { score: 20, strength: 0, trend: 1 });
+  assert.strictEqual(C.pairRead({ trend: -1, watch: [] }, bars([1, 2, 3, 4, 5])).score, 40, 'moving against its trend: the straightness counts half');
+  assert.strictEqual(C.pairRead({ trend: 1, range: { top: 5, bottom: 1 } }, bars([1, 2, 3, 4, 5])).trend, 0, 'sideways is no trend');
+  assert.deepStrictEqual(C.pairRead(null, []), { score: 0, strength: 0, trend: 0 });
 }
 
 // the running candle against the rule
@@ -399,7 +407,11 @@ assert.deepStrictEqual(C.parseOrders('balance/update', { liveBalance: 5 }), []);
     const put = st([edge({ dir: 'PUT', level: 11, reach: 10.7, room: 10.45 })], 10.85, 10.88, 10.62, 10.65);
     assert.deepStrictEqual([put.stage, put.dir], ['ready', 'PUT']);
     assert.strictEqual(st([edge({ far: true })], 10.5, 10.6, 10.45, 10.55).stage, 'none', 'price in the middle: nothing to wait for');
-    assert.strictEqual(st([edge({ far: true })], 10.5, 10.52, 10.2, 10.25).stage, 'waiting', '... until the running candle gets there'); }
+    assert.strictEqual(st([edge({ far: true })], 10.5, 10.52, 10.2, 10.25).stage, 'waiting', '... until the running candle gets there');
+    assert.strictEqual(st([edge({ body: 0.6 })], 10.15, 10.55, 10.02, 10.3).stage, 'building', 'firm is not enough: the body has to be most of the candle');
+    const failed = edge({ sweep: true, reach: 9.9 });
+    assert.strictEqual(st([failed], 10.05, 10.36, 10.02, 10.35).stage, 'waiting', 'a break that fails is wanted: it never went below');
+    assert.strictEqual(st([failed], 10.05, 10.36, 9.85, 10.35).stage, 'ready', 'below the bottom and straight back in'); }
   { const w = zone(), up = w.dir === 'CALL';      // a close past `flip` turns the trend: that side is no longer offered
     const bar = { o: 10, h: 10.3, l: 9.9, c: 10.2 };
     assert.strictEqual(C.setupState([{ ...w, flip: up ? 10.25 : 10.15 }], bar).stage, 'none', 'the candle is past the turning price');

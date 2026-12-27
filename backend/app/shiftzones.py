@@ -61,11 +61,16 @@ whatever its colour. Mirrored in a down-trend: PUT.
 
 SIDEWAYS comes before all of the above. The market is sideways when a swing high (a low, mirrored; `trend_swing` candles each side) has stood `range_min` candles, the
 other end of the move away from it has held `range_hold` candles, the two are `range_height` ATR or more apart, price has swung `range_back` of the way back, and it has gone
-back and forth between them: its closes have travelled `range_chop` times the height (one straight leg there and one back are not sideways). That BOX stays
-until a candle CLOSES outside it, and the trend is then the way it left. Inside the box there is no trend side and none of the other setups count:
-  CALL only at the bottom: a green candle whose low reaches the lower `range_edge` of the box (straight after a red one, or with its own long lower wick)
-  PUT  only at the top, mirrored
-and the answering candle must still close on that half of the box (`range_room`): in the middle nothing is traded.
+back and forth between them: its closes have travelled `range_chop` times the height (one straight leg there and one back are not sideways).
+A BREAK OUT OF THE BOX HAS TO HOLD: a close outside (`turn_break` ATR clear of the edge) is not the end of it. The box ends, and the trend is the way it left, only when a STRONG candle of that colour follows
+and closes further out (body `range_body` of its range and `range_strong` ATR or more), or it stays outside `range_wait` candles. The breaking candle alone, however big, is not enough.
+A close back inside first means the break did not hold: the box stands.
+Inside the box there is no trend side and none of the other setups count, and nothing is traded until one side has SHOWN ITS STRENGTH at an edge - always a strong candle:
+  A BREAK THAT FAILED, at either edge: this candle or the one before went beyond the edge and this one is a strong candle closing back inside - at the bottom the sellers
+  could not hold below it: CALL; at the top the buyers could not hold above it: PUT.
+  THE SIDE THE MARKET CAME FROM (into the box from above: the sellers) also needs no break: a strong red candle off the top (`range_edge` of the box from it, after a green
+  one or with its own long wick): PUT. The other side is given nothing without a failed break. Mirrored after a rise; when the box was not entered from either side, both
+  count. The answering candle must close within `range_room` of its edge: in the middle nothing is traded. A poke is `reject_atr` ATR or more past the edge.
 
 THE PIN BAR WHOSE WICK IS FILLED  only in a clear trend (never sideways). In an up-trend the push reaches a high (`pin_move` ATR or more over the last `pin_look` candles) and the
 very next candle is a RED pin bar / hammer (body no more than `pin_body` of its range, a lower wick of `pin_wick` of it or more, `pin_size` ATR or more from end to end) that
@@ -78,7 +83,7 @@ single candle turning is a swing): a LOWER LOW. That is a CALL, and so is every 
 that are not a zone's own are held back (they bought on candle after candle of the fall); only a whole swing taken back still counts. It ends with TWO green candles, the second closing above the last lower high (a CALL
 too), or with a new high. A candle that closes under the middle of a demand zone is not bought: the zone is giving way. Down-trend mirrored. `pull` = 0 switches it off.
 
-MOMENTUM FROM A LIVE ZONE comes before the sideways edges (inside a box it also comes before the trend's word; a clear trend still wins). The lowest low of the last `mom_look` candles sits on a demand zone that still
+MOMENTUM FROM A LIVE ZONE comes before the sideways edges (inside a box it also comes before the trend's word, but only while price closes inside it; a clear trend still wins). The lowest low of the last `mom_look` candles sits on a demand zone that still
 stands, price has run `mom_atr` ATR or more up from it and keeps two thirds of that run: buyers are in charge. A red candle that does not take the whole candle before it back
 gives no PUT then (not at supply, not at the top of a range), and a firm green candle that takes back a smaller red one whole is a CALL, whatever the structure says.
 Mirrored from a supply zone. `mom_look` = 0 switches it off.
@@ -130,7 +135,7 @@ FIELDS = ["call", "put", "dz_lo", "dz_hi", "sz_lo", "sz_hi"]
 RANGE_LOOK = 80                             # candles: the oldest swing a new sideways box is built on
 FRESH = 1.0                                 # ATR: a break that has carried price no further than this can still be taken back by the first bounce after it
 # `against_body` / `against_atr` no longer do anything (there are no trades against the trend): strategies saved with them must still load
-DEFAULTS = {"swing": 3, "max_age": 200, "brk_atr": 0.05, "leave_atr": 0.4, "turn_atr": 0.15, "confirm_within": 4, "min_body": 0.4, "max_wick": 0.45, "cover": 0.7, "reject_body": 0.5, "reject_atr": 0.25, "trend_swing": 5, "against_body": 0.6, "against_atr": 0.8, "weak_wick": 0.45, "break_body": 0.6, "break_atr": 0.5, "break_max_atr": 2.5, "fill_run": 1, "fill_min": 0.9, "fill_max": 1.15, "fill_body": 0.2, "swing_run": 3, "swing_pull": 5, "swing_body": 0.5, "retest_tol": 0.1, "retest_age": 100, "retest_gap": 2, "held_wick": 0.3, "swing_depth": 2.0, "swing_age": 60, "base_atr": 0.5, "depart_atr": 1.2, "min_zone_atr": 0.8, "max_zone_atr": 2.5, "atr_n": 14, "range_on": 1, "range_min": 10, "range_hold": 4, "range_height": 2.5, "range_back": 0.65, "range_chop": 2.5, "range_edge": 0.3, "range_room": 0.4, "turn_break": 0.6, "pin_body": 0.3, "pin_wick": 0.55, "pin_size": 0.5, "pin_within": 10, "pin_fill": 0.1, "pin_move": 3.0, "pin_look": 15, "pull": 1, "mom_atr": 4.0, "mom_look": 15, "grip": 1, "grip_look": 40, "grip_fall": 4.0, "grip_big": 1.5, "prove": 1, "prove_run": 3, "engulf_atr": 1.0, "rejected": 1}
+DEFAULTS = {"swing": 3, "max_age": 200, "brk_atr": 0.05, "leave_atr": 0.4, "turn_atr": 0.15, "confirm_within": 4, "min_body": 0.4, "max_wick": 0.45, "cover": 0.7, "reject_body": 0.5, "reject_atr": 0.25, "trend_swing": 5, "against_body": 0.6, "against_atr": 0.8, "weak_wick": 0.45, "break_body": 0.6, "break_atr": 0.5, "break_max_atr": 2.5, "fill_run": 1, "fill_min": 0.9, "fill_max": 1.15, "fill_body": 0.2, "swing_run": 3, "swing_pull": 5, "swing_body": 0.5, "retest_tol": 0.1, "retest_age": 100, "retest_gap": 2, "held_wick": 0.3, "swing_depth": 2.0, "swing_age": 60, "base_atr": 0.5, "depart_atr": 1.2, "min_zone_atr": 0.8, "max_zone_atr": 2.5, "atr_n": 14, "range_on": 1, "range_min": 10, "range_hold": 4, "range_height": 2.5, "range_back": 0.65, "range_chop": 2.5, "range_edge": 0.3, "range_room": 0.4, "range_body": 0.6, "range_strong": 0.7, "range_wait": 8, "turn_break": 0.6, "pin_body": 0.3, "pin_wick": 0.55, "pin_size": 0.5, "pin_within": 10, "pin_fill": 0.1, "pin_move": 3.0, "pin_look": 15, "pull": 1, "mom_atr": 4.0, "mom_look": 15, "grip": 1, "grip_look": 40, "grip_fall": 4.0, "grip_big": 1.5, "prove": 1, "prove_run": 3, "engulf_atr": 1.0, "rejected": 1}
 
 
 def _atr(df: pd.DataFrame, n: int) -> np.ndarray:
@@ -155,8 +160,15 @@ def _guard(at: list[int], end: int, since: int, fresh: bool) -> int | None:
     return at[-1] if fresh and at and at[-1] > since and (g is None or g <= since) else g
 
 
-def _boxes(h: np.ndarray, l: np.ndarray, c: np.ndarray, a: np.ndarray, cfg: dict) -> tuple[list, np.ndarray]:
-    """The sideways boxes. Per candle: (top, bottom, first candle) of the box as it stands AFTER that candle, or None; and +1 / -1 on a candle that closes out of one.
+def _strong(o, h, l, c, atr: float, i: int, d: int, cfg: dict) -> bool:
+    """A candle that shows its side's strength: mostly body, and not a small one."""
+    body = (c[i] - o[i]) * d
+    return bool(body >= cfg["range_body"] * max(h[i] - l[i], 1e-12) - 1e-12 and body >= cfg["range_strong"] * atr)
+
+
+def _boxes(o: np.ndarray, h: np.ndarray, l: np.ndarray, c: np.ndarray, a: np.ndarray, cfg: dict) -> tuple[list, np.ndarray]:
+    """The sideways boxes. Per candle: (top, bottom, first candle, into) of the box as it stands AFTER that candle, or None; and +1 / -1 on the candle that proves a break out
+    of one. `into` is the way price was going when it got into the box: -1 it fell in from above, +1 it rose in from below, 0 neither.
     Nothing looks ahead: a swing counts from the candle that confirms it."""
     n, k = len(c), max(1, int(cfg["trend_swing"]))
     boxes: list = [None] * n
@@ -165,7 +177,7 @@ def _boxes(h: np.ndarray, l: np.ndarray, c: np.ndarray, a: np.ndarray, cfg: dict
         return boxes, broke
     least, hold, back = int(cfg["range_min"]), int(cfg["range_hold"]), cfg["range_back"]
     open_: list[dict] = []        # swings nothing has gone beyond: `at` it, `other` = the far end of the move away from it (made at `q`), `came` = how far price got back since
-    box, floor = None, 0
+    box, floor, trying = None, 0, None                     # trying: (way, close) of a close outside the box that has not proved itself yet, made at `since`
 
     def feed(x: dict, i: int) -> bool:
         d = x["way"]                                            # +1: a swing high (the box's top), -1: a swing low
@@ -180,9 +192,18 @@ def _boxes(h: np.ndarray, l: np.ndarray, c: np.ndarray, a: np.ndarray, cfg: dict
         return True
 
     for i in range(n):
-        if box and (c[i] > box[0] + cfg["brk_atr"] * a[i] or c[i] < box[1] - cfg["brk_atr"] * a[i]):
-            broke[i] = 1 if c[i] > box[0] else -1
-            box, floor = None, i
+        if box and trying:
+            d, first, since = trying
+            line = box[0] if d > 0 else box[1]
+            if (c[i] - line) * d <= 0:                          # back inside: it did not hold
+                trying = None
+            elif (_strong(o, h, l, c, a[i - 1], i, d, cfg) and (c[i] - first) * d > 0) or i - since >= cfg["range_wait"]:
+                broke[i] = d
+                box, floor, trying = None, i, None
+        if box and not trying:
+            d = 1 if c[i] > box[0] + cfg["turn_break"] * a[i] else -1 if c[i] < box[1] - cfg["turn_break"] * a[i] else 0
+            if d:
+                trying = (d, c[i], i)
         open_ = [x for x in open_ if i - x["at"] <= RANGE_LOOK and feed(x, i)]
         j = i - k
         if j >= k:
@@ -197,23 +218,39 @@ def _boxes(h: np.ndarray, l: np.ndarray, c: np.ndarray, a: np.ndarray, cfg: dict
                 if (x["at"] >= floor and i - x["at"] >= least and i - x["q"] >= hold and tall >= cfg["range_height"] * a[i]
                         and (x["came"] - x["other"]) * d >= back * tall and x["travel"] >= cfg["range_chop"] * tall):
                     top, bottom = (x["edge"], x["other"]) if d > 0 else (x["other"], x["edge"])
-                    box = (float(top), float(bottom), x["at"])
+                    out = next((1 if c[m] > top else -1 for m in range(i, -1, -1) if c[m] > top or c[m] < bottom), 0)          # the last close outside it
+                    box = (float(top), float(bottom), x["at"], -out)                                              # above it: price fell in (-1)
                     break
         boxes[i] = box
     return boxes, broke
 
 
+def _edge(high: float, low: float, atr: float, box: tuple, d: int, cfg: dict) -> tuple[float, float, bool]:
+    """What the candle after the one with this `high` / `low` has to do at the edge of side `d`: (the price its wick has to reach, the price it may close up to, free = no
+    candle of the other colour or wick is needed first)."""
+    top, bottom, into = box[0], box[1], box[3]
+    line, far, tall = (bottom, top, top - bottom) if d > 0 else (top, bottom, top - bottom)
+    beyond = line - d * cfg["reject_atr"] * atr                 # a real poke through the edge, not a touch of it
+    room = line + d * cfg["range_room"] * tall                  # the answer must still close on this half: in the middle nothing is traded
+    if (low < beyond) if d > 0 else (high > beyond):           # already through it: closing back inside is what fails the break
+        return far, room, True
+    if into in (d, 0):                                          # the side the market came from: strength at the edge will do
+        return line + d * cfg["range_edge"] * tall, room, False
+    return beyond, room, True                                   # the other side: only a break that fails
+
+
 def _at_edges(o, h, l, c, a, i: int, box: tuple, cfg: dict) -> list[int]:
-    """The ways candle `i` answers from an edge of the sideways box it opened in: +1 CALL at the bottom, -1 PUT at the top."""
+    """The ways candle `i` shows strength at an edge of the sideways box it opened in: +1 CALL at the bottom, -1 PUT at the top."""
     top, bottom = box[0], box[1]
-    tall, rng, out = top - bottom, max(h[i] - l[i], 1e-12), []
+    rng, out = max(h[i] - l[i], 1e-12), []
     for d in (1, -1):
         line = bottom if d > 0 else top
-        reached = (l[i] - line if d > 0 else line - h[i]) <= cfg["range_edge"] * tall                              # the answering candle itself gets there
-        firm = (c[i] - o[i]) * d > 0 and abs(c[i] - o[i]) >= cfg["reject_atr"] * a[i - 1] and (h[i] - c[i] if d > 0 else c[i] - l[i]) <= cfg["max_wick"] * rng
-        if not reached or not firm or not 0 <= (c[i] - line) * d <= cfg["range_room"] * tall:
+        reach, room, free = _edge(h[i - 1], l[i - 1], a[i - 1], box, d, cfg)
+        reached = ((l[i] if d > 0 else h[i]) - reach) * d <= 0                            # the answering candle itself gets there
+        strong = _strong(o, h, l, c, a[i - 1], i, d, cfg) and (h[i] - c[i] if d > 0 else c[i] - l[i]) <= cfg["max_wick"] * rng
+        if not reached or not strong or not 0 <= (c[i] - line) * d <= (room - line) * d:
             continue
-        turned = (c[i - 1] - o[i - 1]) * d <= 0                                             # straight after a candle of the other colour
+        turned = free or (c[i - 1] - o[i - 1]) * d <= 0                                     # straight after a candle of the other colour
         wick = (min(o[i], c[i]) - l[i] if d > 0 else h[i] - max(o[i], c[i])) >= cfg["weak_wick"] * rng
         if turned or wick:
             out.append(d)
@@ -322,7 +359,7 @@ def _trend(o: np.ndarray, h: np.ndarray, l: np.ndarray, c: np.ndarray, a: np.nda
 def _ways(df: pd.DataFrame, cfg: dict, state: dict | None = None) -> np.ndarray:
     o, h, l, c = (df[x].to_numpy(float) for x in ("open", "high", "low", "close"))
     a = _atr(df, cfg["atr_n"])
-    return _trend(o, h, l, c, a, max(1, int(cfg["trend_swing"])), max(1, int(cfg["swing"])), cfg["turn_atr"], state, _boxes(h, l, c, a, cfg)[1], cfg["turn_break"],
+    return _trend(o, h, l, c, a, max(1, int(cfg["trend_swing"])), max(1, int(cfg["swing"])), cfg["turn_atr"], state, _boxes(o, h, l, c, a, cfg)[1], cfg["turn_break"],
                   int(cfg["prove"]), cfg["brk_atr"], None, int(cfg["prove_run"]), cfg["reject_atr"])
 
 
@@ -336,8 +373,8 @@ def sideways(df: pd.DataFrame, **params) -> dict | None:
     if not len(df):
         return None
     cfg = {**DEFAULTS, **params}
-    h, l, c = (df[x].to_numpy(float) for x in ("high", "low", "close"))
-    box = _boxes(h, l, c, _atr(df, cfg["atr_n"]), cfg)[0][-1]
+    o, h, l, c = (df[x].to_numpy(float) for x in ("open", "high", "low", "close"))
+    box = _boxes(o, h, l, c, _atr(df, cfg["atr_n"]), cfg)[0][-1]
     return None if box is None else {"top": box[0], "bottom": box[1], "from": int(box[2])}
 
 
@@ -509,6 +546,7 @@ def analyse(df: pd.DataFrame, swing: int = 3, max_age: int = 200, brk_atr: float
             retest_tol: float = 0.1, retest_age: int = 100, retest_gap: int = 2,
             against_body: float = 0.6, against_atr: float = 0.8, held_wick: float = 0.3, swing_depth: float = 2.0, swing_age: int = 60,
             range_on: int = 1, range_min: int = 10, range_hold: int = 4, range_height: float = 2.5, range_back: float = 0.65, range_chop: float = 2.5, range_edge: float = 0.3, range_room: float = 0.4, turn_break: float = 0.6,
+            range_body: float = 0.6, range_strong: float = 0.7, range_wait: int = 8,
             pin_body: float = 0.3, pin_wick: float = 0.55, pin_size: float = 0.5, pin_within: int = 10, pin_fill: float = 0.1, pin_move: float = 3.0, pin_look: int = 15, pull: int = 1, mom_atr: float = 4.0, mom_look: int = 15, prove: int = 1, prove_run: int = 3, engulf_atr: float = 1.0, rejected: int = 1, grip: int = 1, grip_look: int = 40, grip_fall: float = 4.0, grip_big: float = 1.5) -> dict:
     """Everything the rule sees on `df`: {"zones": [...], "swings": [...], "breaks": [...], "atr": array}. Candle positions are row numbers."""
     o, h, l, c = (df[k].to_numpy(float) for k in ("open", "high", "low", "close"))
@@ -519,8 +557,9 @@ def analyse(df: pd.DataFrame, swing: int = 3, max_age: int = 200, brk_atr: float
     up_wick, dn_wick = h - np.maximum(o, c), np.minimum(o, c) - l
 
     box_cfg = {"trend_swing": trend_swing, "brk_atr": brk_atr, "reject_atr": reject_atr, "max_wick": max_wick, "weak_wick": weak_wick, "range_on": range_on,
-               "range_min": range_min, "range_hold": range_hold, "range_height": range_height, "range_back": range_back, "range_chop": range_chop, "range_edge": range_edge, "range_room": range_room}
-    boxes, broke = _boxes(h, l, c, a, box_cfg)
+               "range_min": range_min, "range_hold": range_hold, "range_height": range_height, "range_back": range_back, "range_chop": range_chop, "range_edge": range_edge, "range_room": range_room, "turn_break": turn_break,
+               "range_body": range_body, "range_strong": range_strong, "range_wait": range_wait}
+    boxes, broke = _boxes(o, h, l, c, a, box_cfg)
     testing = np.zeros(n, dtype=int)
     ways = _trend(o, h, l, c, a, max(1, int(trend_swing)), k, turn_atr, None, broke, turn_break, int(prove), brk_atr, testing, int(prove_run), reject_atr)
     extra: list[dict] = []                # signals that are not a zone's own: the failed bounce, the filled last candle
@@ -881,7 +920,8 @@ def analyse(df: pd.DataFrame, swing: int = 3, max_age: int = 200, brk_atr: float
     for z in zones:
         d = 1 if z["kind"] == "demand" else -1
         z["confirms"] = [i for i in z["confirms"] if not boxed(i) and not quiet(i) and sided(i, d) and (i, d) not in held_back and (i, -d) not in surge]
-    extra = [x for x in extra if not (quiet(x["i"]) and x["why"] not in ("rejected", "grip") and not (x["why"] == "momentum" and boxed(x["i"]))) and (x["why"] == "momentum" or not boxed(x["i"])) and (sided(x["i"], x["dir"]) or x["why"] == "grip" or (x["why"] == "momentum" and boxed(x["i"]))) and (x["why"] == "pin" or (x["i"], x["dir"]) not in held_back)
+    within = lambda i: boxed(i) and boxes[i - 1][1] <= c[i] <= boxes[i - 1][0]      # still inside: a run off a zone may speak; a close outside has to prove itself first    # noqa: E731
+    extra = [x for x in extra if not (quiet(x["i"]) and x["why"] not in ("rejected", "grip") and not (x["why"] == "momentum" and within(x["i"]))) and (not boxed(x["i"]) or (x["why"] == "momentum" and within(x["i"]))) and (sided(x["i"], x["dir"]) or x["why"] == "grip" or (x["why"] == "momentum" and within(x["i"]))) and (x["why"] == "pin" or (x["i"], x["dir"]) not in held_back)
              and (x["why"] in ("pin", "lower", "turn", "swing", "momentum", "rejected") or (x["i"], x["dir"]) not in pulling) and (x["i"], -x["dir"]) not in surge]
     stood = {(x["i"], x["dir"]) for x in extra if x["why"] in ("fill", "swing")}       # a follow-through needs its filled candle to have signalled
     extra = [x for x in extra if x["why"] != "follow" or (x["i"] - 1, x["dir"]) in stood]
@@ -969,10 +1009,13 @@ def watch(df: pd.DataFrame, within: float = 1.0, **params) -> list[dict]:
         top, bottom, tall = box[0], box[1], box[0] - box[1]
         for d in (1, -1):
             line = bottom if d > 0 else top
-            reach = line + d * cfg["range_edge"] * tall
-            out.append({"kind": "edge", "dir": "CALL" if d > 0 else "PUT", "lo": bottom, "hi": top, "level": line, "reach": float(reach), "room": float(line + d * cfg["range_room"] * tall),
-                        "far": bool((close - reach) * d > within * atr / 2), "ref": candle(i - 1), "turned": bool((c[-1] - o[-1]) * d <= 0), "left": 0,
-                        "size": float(cfg["reject_atr"] * atr), "max_wick": cfg["max_wick"], "wick": cfg["weak_wick"]})
+            reach, room, free = _edge(h[-1], l[-1], atr, box, d, cfg)
+            sweep = bool((reach - line) * d < 0)                    # only a break that fails counts here: price has to go through first
+            out.append({"kind": "edge", "dir": "CALL" if d > 0 else "PUT", "lo": bottom, "hi": top, "level": line, "reach": float(reach), "room": float(room), "sweep": sweep,
+                        "far": bool((close - (line if sweep else reach)) * d > within * atr / 2), "ref": candle(i - 1), "turned": bool(free or (c[-1] - o[-1]) * d <= 0), "left": 0,
+                        "size": float(cfg["range_strong"] * atr), "body": cfg["range_body"], "max_wick": cfg["max_wick"], "wick": cfg["weak_wick"]})
+        for w in mom:                                                       # a run off a zone speaks only while price is still inside
+            w["inside"] = [float(bottom), float(top)]
         return sorted(held(out) + mom + took, key=lambda w: abs(close - w["level"]))
     d = an["shown"].get(i - 1)
     if cfg["rejected"] and d and i >= 3:
