@@ -573,6 +573,7 @@ def test_a_strategy_judged_on_the_chart_gives_the_signal_the_preview_marks(tmp_p
     assert before["near"] and zone["dir"] == "CALL" and zone["level"], before["watch"]
     ev = got["signal"]
     assert ev["chart"] and ev["direction"] == "CALL" and ev["strategy_id"] == d["id"] and ev["target_t"] == given[-1][0] + 60 and ev["mode"] == "paper"
+    assert ev["trend"] in (-1, 0, 1) and ev["setup"], "the trend and the setup go with the signal, for the Bot page's analytics"
     assert ev["id"] == eng.judge_chart(d, "EURUSD_otc", 60, pad + given)["signal"]["id"], "asked twice, the same signal"
     assert not eng.signals and not eng.series, "nothing is recorded or stored"
     assert eng.judge_chart(d, "EURUSD_otc", 60, pad + given[:-2])["signal"] is None

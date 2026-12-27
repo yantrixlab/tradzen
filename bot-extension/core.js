@@ -245,6 +245,7 @@
       lastOpenAt: rows.length ? rows[rows.length - 1].ts : null,
       startBalance: rows.length && rows[0].bal > 0 ? rows[0].bal : null,          // the balance before the day's first trade
       openStake: rows.filter((t) => t.status === 'open').reduce((s, t) => s + (t.stake || 0), 0),
+      openTrade: rows.filter((t) => t.status === 'open').pop() || null,
     };
   }
 
@@ -397,7 +398,7 @@
     // the day limits and the Trading guard: all passed over while testing on demo
     if (!a.testing && a.followGuard && guard && ['stop', 'target', 'cooldown', 'overtrading'].includes(guard.state)) return SKIP('guard', `Trading guard says ${guard.state}: ${guard.headline || ''}`.trim(), { explain: ex });
     const t = today || { trades: 0, open: 0, losses: 0, wins: 0, net: 0, losingStreak: 0, lastOpenAt: null };
-    if (t.open > 0) return SKIP('busy', 'A trade of the bot is still open; it takes one at a time.', { explain: ex });
+    if (t.open > 0) return SKIP('busy', busyText(t.openTrade, now), { explain: ex });
     if (!a.testing && a.maxTrades && t.trades >= a.maxTrades) return SKIP('max-trades', `Daily limit of ${a.maxTrades} trades reached.`, { explain: ex });
     if (!a.testing && a.maxLosses && t.losingStreak >= a.maxLosses) return SKIP('max-losses', `${t.losingStreak} losses in a row (limit ${a.maxLosses}). The bot stays off for today; stop and review.`, { explain: ex });
     if (!a.testing && a.dailyLoss && -t.net >= a.dailyLoss) return SKIP('daily-loss', `Today's loss ${money(-t.net)} reached your limit of ${money(a.dailyLoss)}.`, { explain: ex });
@@ -444,6 +445,13 @@
   }
 
   // ------------------------------------------------------------------ orders seen on the page
+  /** Why nothing new is taken: which trade is still counted as open, and whether it is running or only its result is missing. */
+  function busyText(o, now) {
+    if (!o || !o.expireAt) return 'A trade of the bot is still open; it takes one at a time.';
+    const on = o.name || o.symbol || 'another pair', left = Math.round(o.expireAt - now);
+    return left > 0 ? `A trade of the bot is still open on ${on} (${left} s to go); it takes one at a time.`
+      : `The trade on ${on} ended ${-left} s ago, but Quotex has not sent its result yet. The bot waits up to 2 minutes for it.`;
+  }
   const CLOSE_RE = /clos|settle|history/i;
   /** profit -> (net, 'win' | 'loss' | 'draw'), the same reading the Tradzen backend uses for the broker's `profit` field (whole return, net gain or net result). */
   function settle(amount, profit, openPrice, closePrice) {

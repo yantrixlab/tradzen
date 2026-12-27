@@ -22,6 +22,7 @@ from .auth import COOKIE as COOKIE_NAME, from_env
 from .strategy_access import Access, is_staff
 from .feature_flags import Features
 from .backtest import BacktestError
+from . import botstats
 from .botlog import BotLog
 from .cryptofeed import CryptoFeed
 from .engine import Engine
@@ -1188,6 +1189,23 @@ async def bot_overview(request: Request, account: str = "all", tz: int = 0, days
     if account not in ("all", "demo", "live"):
         raise HTTPException(400, "account must be all, demo or live")
     return _bot(request).overview(account, tz, days, limit)
+
+
+@app.get("/api/bot/analytics")
+async def bot_analytics(request: Request, source: str = "bot", account: str = "all", tz: int = 0, days: float = 0) -> dict:
+    """Streaks, stakes, pairs, days, hours and direction over finished trades (app/botstats.py). source: bot = what the bot extension reported; quotex = every order seen on
+    your Quotex account, your own clicks included (needs the Trades page). account: all | demo | live."""
+    if account not in ("all", "demo", "live") or source not in ("bot", "quotex"):
+        raise HTTPException(400, "source must be bot or quotex, account all, demo or live")
+    since = time.time() - days * 86400 if days > 0 else None
+    if source == "bot":
+        rows, other = botstats.bot_rows(_ctx(request).db, account, since)
+    else:
+        if not features.can(_user(request), "menu.trades"):
+            raise HTTPException(403, "your account does not include the Trades page")
+        names = {s: i.get("name", s) for s, i in engine.instruments.items()}
+        rows, other = botstats.quotex_rows(_ctx(request).db, account, since, names)
+    return {"source": source, "account": account, "days": days, **botstats.build(rows, other, tz)}
 
 
 @app.delete("/api/bot/log")

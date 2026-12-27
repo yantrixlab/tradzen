@@ -36,6 +36,11 @@ def _f(v, lo: float = -1e9, hi: float = 1e9):
     return None if not math.isfinite(x) else max(lo, min(hi, x))
 
 
+def _int(v, lo: int, hi: int) -> int | None:
+    x = _f(v, lo, hi)
+    return None if x is None else int(x)
+
+
 def _acct(v) -> str:
     return v if v in ACCOUNTS else "demo"
 
@@ -50,10 +55,11 @@ def clean_trade(t: dict, now: float) -> dict | None:
     stake = _f(t.get("stake"), 0, 1e7)
     if not sig or not symbol or side is None or ts is None or stake is None or stake <= 0:
         return None
-    status = t.get("status") if t.get("status") in TRADE_STATUS else "unknown"
+    status = "refund" if t.get("status") == "draw" else t.get("status") if t.get("status") in TRADE_STATUS else "unknown"     # the extension says draw
     return {"sig": sig, "ts": ts, "account": _acct(t.get("account")), "symbol": symbol, "name": _s(t.get("name") or symbol, 60), "side": side, "stake": stake,
             "payout": _f(t.get("payout"), 0, 1000), "status": status, "net": _f(t.get("net"), -1e7, 1e7), "strategy": _s(t.get("strategy"), 80),
-            "why": _s(t.get("why"), 400), "closed": _f(t.get("closedAt"), 0, now + 600), "confirmed": bool(t.get("confirmed"))}
+            "why": _s(t.get("why"), 400), "closed": _f(t.get("closedAt"), 0, now + 600), "confirmed": bool(t.get("confirmed")),
+            "step": _int(t.get("step"), 0, 99), "sec": _f(t.get("sec"), 1, 86400), "trend": _int(t.get("trend"), -1, 1), "setup": _s(t.get("setup"), 24) or None}
 
 
 def clean_decision(d: dict, now: float) -> dict | None:
@@ -72,7 +78,8 @@ def clean_status(s: dict) -> dict:
     s = s if isinstance(s, dict) else {}
     return {"enabled": bool(s.get("enabled")), "account": _acct(s.get("account")), "mode": s.get("mode") if s.get("mode") in ("auto", "confirm") else "confirm",
             "killed": _s(s.get("killed"), 300) or None, "armed": bool(s.get("armed")), "version": _s(s.get("version"), 20), "text": _s(s.get("text"), 200),
-            "page": _s(s.get("page"), 12), "chart": int(_f(s.get("chart"), 0, 86400) or 0) or None, "balance": _f(s.get("balance"), -1e9, 1e9)}
+            "page": _s(s.get("page"), 12), "chart": int(_f(s.get("chart"), 0, 86400) or 0) or None, "balance": _f(s.get("balance"), -1e9, 1e9),
+            "pair": _s(s.get("pair"), 60) or None, "trend": _int(s.get("trend"), -1, 1), "step": _int(s.get("step"), 0, 99), "owed": _f(s.get("owed"), 0, 1e9)}
 
 
 def break_even(payout_pct: float | None) -> float | None:

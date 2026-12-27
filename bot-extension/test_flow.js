@@ -90,11 +90,16 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
   // the next signal while a trade is still open is refused
   ev = signal({ id: 2 }); await t.bot.handleSignal(ev); assert.strictEqual(t.log.buy, 2, 'after the result, the next signal trades');
   const ev2 = signal({ id: 3 }); await t.bot.handleSignal(ev2); assert.strictEqual(t.log.buy, 2, 'one trade at a time'); assert(/open/.test(t.bot.S.decisions.at(-1).why));
+  assert(/still open on USD\/DZD \(OTC\) \(\d+ s to go\)/.test(t.bot.S.decisions.at(-1).why), t.bot.S.decisions.at(-1).why);      // which one, and how long
+  { const live = t.bot.S.ledger.at(-1), end = live.expireAt; live.expireAt = NOW() - 30;                                               // its time is over, its result never came
+    await t.bot.handleSignal(signal({ id: 4 })); assert(/ended (29|30|31) s ago, but Quotex has not sent its result/.test(t.bot.S.decisions.at(-1).why), t.bot.S.decisions.at(-1).why);
+    live.expireAt = end; }
 
   // ---- 1b. the Bot page on the server hears about it: trade with its reason, the decisions, the bot's own state; a refused report is sent again
-  t.state.reportOk = false; await t.bot.report(); assert.strictEqual(t.state.reports.length, 0); assert.strictEqual(t.bot.S.reportOk, false);
+  t.state.reportOk = false; await t.bot.report(); assert.strictEqual(t.state.reports.length, 0); assert.strictEqual(t.bot.S.reportOk, false); assert(t.bot.S.reportErr, 'why it failed is kept for Diagnostics');
   t.state.reportOk = true; await t.bot.report();
-  const rep = t.state.reports.at(-1);
+  const rep = t.state.reports.at(-1); assert.strictEqual(t.bot.S.reportErr, '', 'cleared by the next good report'); assert(t.bot.S.reportAt > 0);
+  assert(rep.trades.every((x) => x.sec > 0), 'the expiry goes with each trade'); assert('pair' in rep.status && 'trend' in rep.status && rep.status.step === 0, 'the state says what is watched right now');
   assert.strictEqual(rep.trades.length, 2, 'both trades went out after the server was back'); const won = rep.trades.find((x) => x.status === 'win');
   assert(won && won.net === 0.83 && won.account === 'demo' && won.side === 'CALL' && String(won.sig) === String(t.bot.S.ledger[0].sig) && won.why, 'the settled trade carries its result and the reason given');
   assert(rep.decisions.length >= 3 && rep.decisions.some((x) => x.action === 'trade' && /Bullish bias/.test(x.explain)), 'decisions go with their explanation');

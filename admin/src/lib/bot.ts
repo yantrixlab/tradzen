@@ -13,6 +13,7 @@ export interface BotDecision { sig: string; strategy?: string; ts: number; accou
 export interface BotStatus {
   seen: number | null; online: boolean; age?: number; enabled?: boolean; account?: BotAccount; mode?: 'auto' | 'confirm'; killed?: string | null; armed?: boolean; version?: string; text?: string;
   page?: string; balance?: number | null; chart?: number | null;
+  pair?: string | null; trend?: number | null; step?: number | null; owed?: number | null;
 }
 export interface BotOverview {
   now: number; status: BotStatus; account: string; days: number; today: BotTotals; all: BotTotals; by_account: Record<BotAccount, BotTotals>; by_strategy: (BotTotals & { strategy: string })[];

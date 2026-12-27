@@ -61,7 +61,7 @@ export const ErrorBox = ({ error }: { error: unknown }) => (
 export const Empty = ({ children }: { children: ReactNode }) => <div className="p-6 text-center text-mut">{children}</div>;
 
 export const Tabs = ({ tabs, value, onChange }: { tabs: { key: string; label: string }[]; value: string; onChange: (k: string) => void }) => (
-  <div className="mb-4 flex gap-1 overflow-x-auto border-b border-line" role="tablist">
+  <div className="mb-4 flex gap-1 overflow-x-auto overflow-y-hidden border-b border-line" role="tablist">
     {tabs.map((t) => (
       <button key={t.key} onClick={() => onChange(t.key)}
         role="tab" aria-selected={value === t.key}

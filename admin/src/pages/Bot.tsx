@@ -1,31 +1,18 @@
 import { CSSProperties, ReactNode, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
-import { ago, dateTime, pct } from '../format';
+import { ago, dateTime } from '../format';
 import { useMoney } from '../hooks';
-import { Badge, Card, DirBadge, Empty, ErrorBox, PageTitle, Spinner, Stat } from '../components/ui';
+import { Badge, Card, DirBadge, Empty, ErrorBox, PageTitle, Spinner, Stat, Tabs } from '../components/ui';
+import BotReport, { ReportTab } from '../components/BotReport';
+import { Report } from '../lib/botStats';
 import { Seg } from '../components/settingsControls';
-import { barWidth, botState, BotDecision, BotOverview, BotTotals, BotTrade, codeLabel, codeTone, RANGES, rangeDays, verdictText } from '../lib/bot';
+import { botState, BotDecision, BotOverview, BotTrade, codeLabel, codeTone, RANGES, rangeDays } from '../lib/bot';
 
 /** A section that rises into place, one after another (i = its position); the styles are in index.css. */
 const Rise = ({ i, className = '', children }: { i: number; className?: string; children: ReactNode }) => <div className={`bot-rise ${className}`} style={{ '--i': i } as CSSProperties}>{children}</div>;
 const resultTone = (s: string) => (s === 'win' ? 'up' : s === 'loss' ? 'down' : s === 'open' ? 'acc' : s === 'refund' ? 'mut' : 'warn');
 const acctBadge = (a: string) => <Badge tone={a === 'live' ? 'down' : 'warn'}>{a.toUpperCase()}</Badge>;
-
-function Record({ title, t, money, sub }: { title: string; t: BotTotals; money: (x: number | null | undefined, sign?: boolean) => string; sub?: string }) {
-  const tone = t.verdict === 'above' ? 'up' : t.verdict === 'below' ? 'down' : undefined;
-  return (
-    <Card title={title} right={sub ? <span className="note">{sub}</span> : null}>
-      <div className="grid grid-cols-2 gap-2.5">
-        <Stat label="Trades" value={t.trades} sub={`${t.open ? `${t.open} open · ` : ''}${t.finished} finished`} />
-        <Stat label="Won / lost" value={`${t.wins} / ${t.losses}`} sub={t.unconfirmed ? `${t.unconfirmed} not confirmed` : t.refunds ? `${t.refunds} refunded` : undefined} />
-        <Stat label="Win rate" value={pct(t.win_rate, 0)} sub={t.break_even === null ? undefined : `needs ${pct(t.break_even)}`} tone={tone} />
-        <Stat label="Net" value={money(t.net, true)} sub={`${money(t.staked)} staked`} tone={t.net > 0 ? 'up' : t.net < 0 ? 'down' : undefined} />
-      </div>
-      <p className="note mt-3">{verdictText(t)}</p>
-    </Card>
-  );
-}
 
 function TradeRow({ t, money, now }: { t: BotTrade; money: (x: number | null | undefined, sign?: boolean) => string; now: number }) {
   return (
@@ -67,25 +54,34 @@ function DecisionRow({ d, now }: { d: BotDecision; now: number }) {
   );
 }
 
+const TABS: [string, string][] = [['overview', 'Overview'], ['streaks', 'Streaks'], ['stakes', 'Stakes & recovery'], ['pairs', 'Pairs'], ['time', 'Days & hours'], ['setups', 'Direction & setups'], ['activity', 'Trades & decisions']];
+const trendName = (t: number) => (t > 0 ? '▲ Up' : t < 0 ? '▼ Down' : '↔ Not clear');
+
 export default function Bot() {
   const qc = useQueryClient();
   const money = useMoney();
   const [acct, setAcct] = useState<'all' | 'demo' | 'live'>('all');
   const [range, setRange] = useState('week');
+  const [source, setSource] = useState<'bot' | 'quotex'>('bot');
+  const [tab, setTab] = useState('overview');
   const tz = -new Date().getTimezoneOffset();
   const q = useQuery({ queryKey: ['bot', acct, range], queryFn: () => api<BotOverview>(`/api/bot?account=${acct}&days=${rangeDays(range)}&tz=${tz}&limit=100`), refetchInterval: 4000, placeholderData: (p) => p });
-  const clear = useMutation({ mutationFn: () => api('/api/bot/log', { method: 'DELETE' }), onSuccess: () => qc.invalidateQueries({ queryKey: ['bot'] }) });
+  const report = useQuery({
+    queryKey: ['bot-analytics', source, acct, range], queryFn: () => api<Report>(`/api/bot/analytics?source=${source}&account=${acct}&days=${rangeDays(range)}&tz=${tz}`),
+    refetchInterval: 15000, placeholderData: (p) => p,
+  });
+  const clear = useMutation({ mutationFn: () => api('/api/bot/log', { method: 'DELETE' }), onSuccess: () => { qc.invalidateQueries({ queryKey: ['bot'] }); qc.invalidateQueries({ queryKey: ['bot-analytics'] }); } });
   const d = q.data;
   if (q.isError && !d) return <ErrorBox error={q.error} />;
   if (!d) return <Spinner />;
   const st = botState(d.status), now = d.now, never = d.status.seen === null;
-  const maxDay = Math.max(0, ...d.per_day.map((r) => Math.abs(r.net)));
   const maxSkip = Math.max(1, ...d.skips.map((r) => r.n));
 
   return (
     <>
-      <PageTitle title="Bot" sub="What the Tradzen Bot extension did: every trade with the reason it gave, every signal it skipped and why, and its record against break-even. This page only shows it - the bot runs in your browser on the Quotex page."
+      <PageTitle title="Bot" sub="How the bot and your trades are doing: results, streaks, stakes, pairs, hours, and every decision with its reason. This page only reads - the bot runs in your browser on the Quotex page."
         right={<>
+          <Seg label="Trades counted" value={source} onChange={setSource} options={[['bot', 'Bot trades'], ['quotex', 'All Quotex trades']]} />
           <Seg label="Account" value={acct} onChange={setAcct} options={[['all', 'All'], ['demo', 'Demo'], ['live', 'Live']]} />
           <Seg label="Period" value={range} onChange={setRange} options={RANGES.map(([k, l]) => [k, l] as [string, string])} />
         </>} />
@@ -105,6 +101,14 @@ export default function Bot() {
             <div><dt className="text-[11px] uppercase tracking-wide text-mut">Live trading</dt><dd>{d.status.account === 'live' ? (d.status.armed ? 'ARMED' : 'locked') : 'locked'}{d.status.version ? <span className="note"> · v{d.status.version}</span> : null}</dd></div>
           </dl>
         )}
+        {!never && d.status.online && (d.status.pair || d.status.trend != null) && (
+          <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
+            <span className="text-[11px] font-semibold uppercase tracking-wide text-mut">Right now</span>
+            {d.status.pair && <Badge tone="acc">{d.status.pair}</Badge>}
+            {d.status.trend != null && <Badge tone={d.status.trend > 0 ? 'up' : d.status.trend < 0 ? 'down' : 'mut'}>Trend {trendName(d.status.trend)}</Badge>}
+            {d.status.step ? <Badge tone="warn">Recovery step {d.status.step} · {money(d.status.owed)} to win back</Badge> : <Badge tone="mut">First stake next</Badge>}
+          </div>
+        )}
         {d.status.text && !never && <p className="note mt-2">Panel says: {d.status.text}</p>}
         {never && (
           <ol className="mt-3 list-decimal space-y-1 pl-5 text-sm text-fg/90">
@@ -115,81 +119,48 @@ export default function Bot() {
         )}
       </section>
 
-      <Rise i={1} className="mt-4"><div className="grid gap-4 lg:grid-cols-2">
-        <Record title={acct === 'all' ? 'Record' : `Record · ${acct}`} t={d.all} money={money} sub={RANGES.find(([k]) => k === range)?.[1]} />
-        <Card title="Signals it looked at" right={<span className="note">{RANGES.find(([k]) => k === range)?.[1]}</span>}>
-          <div className="grid grid-cols-3 gap-2.5">
-            <Stat label="Looked at" value={d.looked_at} />
-            <Stat label="Taken" value={d.taken} tone={d.taken ? 'up' : undefined} />
-            <Stat label="Skipped" value={d.looked_at - d.taken} />
-          </div>
-          {d.skips.length === 0 ? <p className="note mt-3">Nothing was skipped in this period.</p> : (
-            <ul className="mt-3 space-y-1.5" aria-label="Why signals were skipped">
-              {d.skips.slice(0, 8).map((s) => (
-                <li key={s.code} className="grid grid-cols-[minmax(0,1fr)_3rem] items-center gap-x-3 text-sm">
-                  <span className="truncate" title={s.code}>{codeLabel(s.code)}</span><span className="text-right tabular-nums text-mut">{s.n}</span>
-                  <span className="col-span-2 h-1.5 overflow-hidden rounded-full bg-panel2" aria-hidden="true"><span className="bot-bar block h-full rounded-full bg-acc/70" style={{ width: `${Math.round((s.n / maxSkip) * 100)}%` }} /></span>
-                </li>))}
-            </ul>
-          )}
-        </Card>
-      </div></Rise>
+      <Rise i={1} className="mt-5">
+        <Tabs tabs={TABS.map(([key, label]) => ({ key, label }))} value={tab} onChange={setTab} />
+        {tab !== 'activity' && (report.isError && !report.data ? <ErrorBox error={report.error} /> : !report.data ? <Spinner />
+          : <BotReport r={report.data} tab={tab as ReportTab} money={money} />)}
+      </Rise>
 
-      {acct === 'all' && (d.by_account.demo.trades > 0 || d.by_account.live.trades > 0) && (
-        <Rise i={2} className="mt-4"><div className="grid gap-4 lg:grid-cols-2">
-          <Record title="Demo account" t={d.by_account.demo} money={money} />
-          <Record title="Live account" t={d.by_account.live} money={money} />
-        </div></Rise>
-      )}
-
-      {d.by_strategy.length > 0 && (
-        <Rise i={3} className="mt-4">
-          <Card title="By strategy" right={<span className="note">which strategies the bot traded, and how each did</span>}>
-            <ul className="divide-y divide-line">
-              {d.by_strategy.map((x) => (
-                <li key={x.strategy} className="bot-row grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 py-2.5 text-sm sm:grid-cols-[minmax(0,1fr)_5rem_6rem_6rem_6.5rem]">
-                  <span className="min-w-0 truncate font-medium" title={x.strategy}>{x.strategy}</span>
-                  <span className="text-right tabular-nums text-mut">{x.finished} done</span>
-                  <span className="text-right tabular-nums">{x.wins}/{x.losses} · {pct(x.win_rate, 0)}</span>
-                  <span className="hidden text-right sm:block"><Badge tone={x.verdict === 'above' ? 'up' : x.verdict === 'below' ? 'down' : 'mut'} title={verdictText(x)}>{x.verdict === 'above' ? 'ABOVE B/E' : x.verdict === 'below' ? 'BELOW B/E' : 'UNCLEAR'}</Badge></span>
-                  <span className={`text-right font-semibold tabular-nums ${x.net > 0 ? 'text-up' : x.net < 0 ? 'text-down' : ''}`}>{money(x.net, true)}</span>
-                </li>))}
-            </ul>
-            <p className="note mt-2">Make a strategy available to the bot with its Bot switch on the Strategies page, then tick it in the bot panel on the Quotex page (Settings → Strategies, separately for the demo and the live account). The bot trades only what is both. Judge a strategy only after a few hundred finished trades.</p>
+      {tab === 'activity' && (
+        <>
+          <Card title="Signals it looked at" right={<span className="note">{RANGES.find(([k]) => k === range)?.[1]}</span>}>
+            <div className="grid grid-cols-3 gap-2.5">
+              <Stat label="Looked at" value={d.looked_at} />
+              <Stat label="Taken" value={d.taken} tone={d.taken ? 'up' : undefined} />
+              <Stat label="Skipped" value={d.looked_at - d.taken} />
+            </div>
+            {d.skips.length === 0 ? <p className="note mt-3">Nothing was skipped in this period.</p> : (
+              <ul className="mt-3 space-y-1.5" aria-label="Why signals were skipped">
+                {d.skips.slice(0, 8).map((s) => (
+                  <li key={s.code} className="grid grid-cols-[minmax(0,1fr)_3rem] items-center gap-x-3 text-sm">
+                    <span className="truncate" title={s.code}>{codeLabel(s.code)}</span><span className="text-right tabular-nums text-mut">{s.n}</span>
+                    <span className="col-span-2 h-1.5 overflow-hidden rounded-full bg-panel2" aria-hidden="true"><span className="bot-bar block h-full rounded-full bg-acc/70" style={{ width: `${Math.round((s.n / maxSkip) * 100)}%` }} /></span>
+                  </li>))}
+              </ul>
+            )}
           </Card>
-        </Rise>
+          <Rise i={2} className="mt-4"><div className="grid gap-4 2xl:grid-cols-2">
+            <Card title="Trades" right={<span className="note">{d.trades.length ? `latest ${d.trades.length} · open one for the reason` : ''}</span>}>
+              {d.trades.length === 0 ? <Empty>The bot has not placed a trade in this period.</Empty> : <div>{d.trades.map((t) => <TradeRow key={t.sig} t={t} money={money} now={now} />)}</div>}
+            </Card>
+            <Card title="Decisions" right={<span className="note">{d.decisions.length ? `latest ${d.decisions.length} · open one for the explanation` : ''}</span>}>
+              {d.decisions.length === 0 ? <Empty>Every signal the bot looks at is listed here, taken or not, with the reasoning.</Empty> : <div>{d.decisions.map((x) => <DecisionRow key={`${x.sig}|${x.code}|${x.ts}`} d={x} now={now} />)}</div>}
+            </Card>
+          </div></Rise>
+          <div className="mt-4 flex flex-wrap items-center gap-3">
+            <button type="button" className="btn btn-sm" disabled={clear.isPending || (d.all.trades === 0 && d.looked_at === 0)}
+              onClick={() => { if (window.confirm('Forget the bot history kept on this server? The extension keeps its own copy, and your Quotex trades on My trades are not touched.')) clear.mutate(); }}>
+              {clear.isPending ? 'Clearing…' : 'Clear bot history'}
+            </button>
+            {clear.isError && <span className="text-sm text-down">{(clear.error as Error).message}</span>}
+          </div>
+        </>
       )}
 
-      <Rise i={4} className="mt-4"><Card title="Result per day" right={<span className="note">finished trades only</span>}>
-        {d.per_day.length === 0 ? <Empty>Days with finished trades appear here.</Empty> : (
-          <ul className="space-y-1.5">
-            {[...d.per_day].reverse().slice(0, 14).map((r) => (
-              <li key={r.day} className="grid grid-cols-[6rem_minmax(0,1fr)_5.5rem_6rem] items-center gap-x-3 text-sm">
-                <span className="text-mut">{r.day}</span>
-                <span className="h-2.5 overflow-hidden rounded-full bg-panel2" aria-hidden="true"><span className={`bot-bar block h-full rounded-full ${r.net >= 0 ? 'bg-up' : 'bg-down'}`} style={{ width: `${barWidth(r.net, maxDay)}%` }} /></span>
-                <span className="text-right text-xs text-mut">{r.wins}/{r.trades} won</span>
-                <span className={`text-right font-semibold tabular-nums ${r.net > 0 ? 'text-up' : r.net < 0 ? 'text-down' : ''}`}>{money(r.net, true)}</span>
-              </li>))}
-          </ul>
-        )}
-      </Card></Rise>
-
-      <Rise i={5} className="mt-4"><div className="grid gap-4 xl:grid-cols-2">
-        <Card title="Trades" right={<span className="note">{d.trades.length ? `latest ${d.trades.length} · open one for the reason` : ''}</span>}>
-          {d.trades.length === 0 ? <Empty>The bot has not placed a trade in this period.</Empty> : <div>{d.trades.map((t) => <TradeRow key={t.sig} t={t} money={money} now={now} />)}</div>}
-        </Card>
-        <Card title="Decisions" right={<span className="note">{d.decisions.length ? `latest ${d.decisions.length} · open one for the explanation` : ''}</span>}>
-          {d.decisions.length === 0 ? <Empty>Every signal the bot looks at is listed here, taken or not, with the reasoning.</Empty> : <div>{d.decisions.map((x) => <DecisionRow key={`${x.sig}|${x.code}|${x.ts}`} d={x} now={now} />)}</div>}
-        </Card>
-      </div></Rise>
-
-      <div className="mt-4 flex flex-wrap items-center gap-3">
-        <button type="button" className="btn btn-sm" disabled={clear.isPending || (d.all.trades === 0 && d.looked_at === 0)}
-          onClick={() => { if (window.confirm('Forget the bot history kept on this server? The extension keeps its own copy, and your Quotex trades on My trades are not touched.')) clear.mutate(); }}>
-          {clear.isPending ? 'Clearing…' : 'Clear bot history'}
-        </button>
-        {clear.isError && <span className="text-sm text-down">{(clear.error as Error).message}</span>}
-      </div>
       <p className="note mt-4">A bias is not a forecast. At an 83-92% payout a trade needs to win about 52-55% of the time just to break even, and no signal has shown a lasting edge beyond luck on a record this size. Test on the demo account first; a real-account trade can lose its whole stake. Quotex's own terms may not allow automated trading - that risk is yours.</p>
     </>
   );

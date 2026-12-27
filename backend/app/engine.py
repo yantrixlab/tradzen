@@ -1674,6 +1674,9 @@ class Engine:
             an = shiftzones.analyse(seen)
             out["pullback"] = an["pullback"]["d"] if an["pullback"]["on"] else 0
             out["momentum"] = sum(d for i, d in an["surge"] if i == len(seen) - 1)          # +1 / -1: a run off a live zone
+            now_i, way = len(seen) - 1, 1 if res.direction == "CALL" else -1                # which of the strategy's setups this signal is, for the Bot page's analytics
+            setup = next((x["why"] for x in an["extra"] if x["i"] == now_i and x["dir"] == way), None)
+            setup = setup or next(("zone" for z in an["zones"] if now_i in z["confirms"] and (z["kind"] == "demand") == (way > 0)), None)
         if res.direction == "SKIP":
             return out
         sent = self.sentiment.get(sym)
@@ -1681,6 +1684,8 @@ class Engine:
                "status": "pending", "entry": row["c"], "exit": None, "basis_t": row["t"], "target_t": row["t"] + tf, "sentiment": sent["pct"] if sent else None, "factors": res.factors,
                "strategy_id": d["id"], "mode": "live" if d["status"] == "live" else "paper"}
         out["signal"] = {**self._event("signal", sig, [], 0), "chart": True}
+        if out["trend"] is not None:                                                       # (only the zone strategy reads a trend)
+            out["signal"].update(trend=0 if out["range"] else out["trend"], setup=setup)
         return out
 
     def shift_marks(self, candles: list[list[float]], tf: int, shown: int = 160) -> dict:

@@ -29,7 +29,7 @@
   const saveCfg = () => store.set({ cfg: S.cfg });
   const saveLedger = () => { S.ledger = S.ledger.slice(-1000); return store.set({ ledger: S.ledger }); };
   const saveDecisions = () => { S.decisions = S.decisions.slice(-200); return store.set({ decisions: S.decisions }); };
-  function setStatus(tone, text) { S.status = { tone, text }; render(); }
+  function setStatus(tone, text) { S.status = { tone, text, at: nowS() }; render(); }
 
   // ------------------------------------------------------------------ strategies: only the ones you tick, and only the ones their owner made available to the bot
   const saveKnown = () => store.set({ known: S.known });
@@ -354,6 +354,7 @@
     if (plan.clock) plan.sec = Math.max(1, Math.round(plan.until - nowS()));       // what is left of the candle at the press
     const entry = { id: 'p' + ev.id, ts: nowS(), account: S.cfg.account, symbol: ev.symbol, name: ev.name, side, stake: plan.stake, payout: plan.d.payout, status: 'open', net: null, sig: ev.id, strategy: ev.strategy, bal: snapshot(false).balance,
                     why: plan.d.explain.short + (plan.d.step ? ` · ${C.recoveryName(acct())} step ${plan.d.step}` : ''), expireAt: plan.until || nowS() + plan.sec, confirmed: false, price: priceNow(ev.symbol, ev.tf) };
+    Object.assign(entry, { sec: Math.round(entry.expireAt - entry.ts), trend: ev.trend, setup: ev.setup });                          // (for the Bot page's analytics)
     if (acct().recovery !== 'off') { Object.assign(entry, { step: plan.d.step, owed: plan.d.owed, base: plan.d.base, noLimit: C.noLimit(acct()) }); S.ladderEv = { sig: ev.id, ev }; }
     S.ledger.push(entry); saveLedger();
     S.pending = { entry, at: Date.now() };
@@ -906,15 +907,22 @@
       const a = S.cfg.account, s = snapshot(false);
       let version = ''; try { version = chrome.runtime.getManifest().version; } catch (_) { /* ignore */ }
       const status = { enabled: S.cfg.enabled, account: a, mode: acct().mode, killed: S.killed, armed: S.armedUntil + S.skew > nowS(), version, text: S.status.text, page: s.account || '', chart: chartNow(), balance: S.bal[a === 'live' ? 'live' : 'demo'] };
+      const lad = ladderNow(), seen = S.judge && S.judge.ok && S.judge.symbol === pageSymbol() ? S.judge : null;                    // "right now" on the Bot page
+      Object.assign(status, { pair: s.pair || '', trend: seen ? (seen.range ? 0 : seen.trend) : null, step: acct().recovery === 'off' ? 0 : lad.step, owed: acct().recovery === 'off' ? 0 : lad.owed });
       const r = await send({ t: 'report', trades: delta.trades, decisions: delta.decisions, status });
       S.reportOk = !!(r && r.ok);
-      if (S.reportOk) delta.commit();
-    } finally { reporting = false; }
+      if (S.reportOk) { delta.commit(); S.reportAt = nowS(); S.reportErr = ''; } else S.reportErr = (r && r.err) || 'the extension did not answer';
+    } catch (e) { S.reportOk = false; S.reportErr = String((e && e.message) || e); } finally { reporting = false; }
   }
+  /** Diagnostics: whether the Bot page on the server is hearing from this tab, and if not, why. */
+  const reportText = () => (S.reportErr ? `Bot page: <b class="tone-ask">reports are failing (${esc(S.reportErr)})</b>${S.reportAt ? ', last one sent ' + agoSpan(S.reportAt) : ''}`
+    : `Bot page: ${S.reportAt ? 'last report sent ' + agoSpan(S.reportAt) : 'no report sent yet'}`);
   function tick() {                                                  // once a second: confirm window, lost trades, page drift, result banner
     const t = nowS();
     if (S.awaiting && t > S.awaiting.until) { const ev = S.awaiting.ev; S.awaiting = null; logDecision(ev, { action: 'skip', code: 'unconfirmed-by-user', why: 'You did not press Take trade in time.' }); setStatus('skip', 'Not taken: the entry moment passed.'); }
     for (const e of S.ledger) if (e.status === 'open' && t > (e.expireAt || 0) + 120) { e.status = 'unknown'; saveLedger(); }
+    // a skipped signal is news for a minute: left up, "a trade is still open" reads as if it still were
+    if (S.status.tone === 'skip' && t - (S.status.at || t) > 60) setStatus('idle', S.cfg.enabled ? 'Waiting for a signal…' : 'Stopped.');
     if (S.cfg.enabled && S.cfg.account === 'live' && !(S.armedUntil + S.skew > t)) { S.cfg.enabled = false; saveCfg(); setStatus('bad', 'Live arming ran out: the bot stopped. Arm again to continue.'); }
     if (S.cfg.enabled && S.cfg.account === 'live' && !S.busyExec) { const a = snapshot(false).account; if (a !== 'live') kill('The page is no longer on the real account.'); }
     if (S.result && Date.now() > S.result.until) { S.result = null; if (S.status.tone === 'win' || S.status.tone === 'bad' && !S.killed) setStatus('idle', S.cfg.enabled ? 'Waiting for a signal…' : 'Stopped.'); }
@@ -1181,7 +1189,7 @@
     const dot = !S.activityAt && S.feedAge === undefined ? 'a' : !feedOk ? 'r' : (k && !(x && x.n)) ? 'a' : 'g';
     const strat = a.strategies.length ? esc(followed().join(', ')) : '<b class="tone-ask">none picked: the bot will not trade</b>';
     return `<details class="dg" data-d="diag" ${isOpen('diag', false) ? 'open' : ''}><summary><span class="pill ${dot}"></span> Diagnostics</summary><div class="diag card">
-      <div>Strategy: ${strat}</div><div>Chart timeframe: ${chartTxt}${tfSrc}</div><div>${histText()}</div><div>${ownFeedText()}</div><div>Signal feed: ${feedText()}</div><div>${serverSaw() || 'Server: no strategy picked'}</div>
+      <div>Strategy: ${strat}</div><div>Chart timeframe: ${chartTxt}${tfSrc}</div><div>${histText()}</div><div>${reportText()}</div><div>${ownFeedText()}</div><div>Signal feed: ${feedText()}</div><div>${serverSaw() || 'Server: no strategy picked'}</div>
       <div>Reached the bot: ${S.rx.n} signal${S.rx.n === 1 ? '' : 's'}${S.rx.n ? ' (last ' + agoSpan(S.rx.last) + (typeof S.rx.lag === 'number' ? ', ' + S.rx.lag.toFixed(1) + ' s after the server made it' : '') + '), of your strategy: ' + S.rx.mine : ''}</div></div></details>`;
   }
 
@@ -1190,6 +1198,7 @@
     const open = S.ledger.some((t) => t.status === 'open' && t.expireAt && t.expireAt > nowS() - 5);
     if (S.killed) return ['Stopped', 'bad']; if (!S.cfg.enabled) return ['Stopped', 'idle'];
     if (S.awaiting) return ['Your move', 'ask']; if (S.busyExec) return ['Placing…', 'work']; if (open) return ['In trade', 'open'];
+    if (S.ledger.some((t) => t.status === 'open' && t.account === S.cfg.account)) return ['Awaiting result', 'open'];      // over by the clock, not yet by Quotex: nothing new is taken
     if (paused()) return ['Paused', 'bad'];
     return acct().strategies.length ? ['Scanning', 'scan'] : ['No strategy', 'ask'];
   }

@@ -274,6 +274,10 @@ assert.deepStrictEqual(C.parseOrders('balance/update', { liveBalance: 5 }), []);
   assert.deepStrictEqual([off.recovery, off.mtgSteps, off.mtgWhen, off.mtgAim], ['off', 1, 'next', 'loss']);
   assert.strictEqual(C.normalizeAccount({ recovery: 'mtg', mtgSteps: '9' }, 'demo').mtgSteps, 3);
   assert.strictEqual(C.normalizeAccount({ recovery: 'anything' }, 'live').recovery, 'off');
+  {                                                                // the trade that blocks is named: running, or over with no result yet
+    const day = C.todayStats([{ account: 'demo', status: 'open', ts: 1000, expireAt: 1060, name: 'NZD/JPY (OTC)', stake: 1 }], 'demo', 1010);
+    assert.strictEqual(day.openTrade.name, 'NZD/JPY (OTC)');
+  }
   {                                                                // change pair on a loss: off unless ticked, after the first or the second lost trade of a run
     assert.deepStrictEqual([off.mtgSwitch, off.mtgSwitchAt], [false, 2]);
     assert.strictEqual(C.normalizeAccount({ mtgSwitchAt: '7' }, 'demo').mtgSwitchAt, 2);
