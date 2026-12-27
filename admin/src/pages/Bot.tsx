@@ -2,7 +2,9 @@ import { CSSProperties, ReactNode, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
 import { ago, dateTime } from '../format';
-import { useMoney } from '../hooks';
+import { Link } from 'react-router-dom';
+import { useMe, useMoney } from '../hooks';
+import { LiveCards, useUsersLive } from '../components/UsersLive';
 import { Badge, Card, DirBadge, Empty, ErrorBox, PageTitle, Spinner, Stat, Tabs } from '../components/ui';
 import BotReport, { ReportTab } from '../components/BotReport';
 import { Report } from '../lib/botStats';
@@ -54,12 +56,29 @@ export function DecisionRow({ d, now }: { d: BotDecision; now: number }) {
   );
 }
 
+/** For the admin: the four counts over all users, above their own bot's report. */
+function EveryoneNow() {
+  const q = useUsersLive();
+  if (!q.data) return null;          // (a failure here must not take the Bot page with it)
+  return (
+    <section className="mb-5" aria-label="All users right now">
+      <div className="mb-2 flex items-baseline justify-between gap-3">
+        <h2 className="text-[11px] font-semibold uppercase tracking-wide text-mut">All users, right now</h2>
+        <Link to="/users" className="note underline">See who ›</Link>
+      </div>
+      <LiveCards counts={q.data.counts} />
+      <h2 className="mt-5 text-[11px] font-semibold uppercase tracking-wide text-mut">Your own bot</h2>
+    </section>
+  );
+}
+
 const TABS: [string, string][] = [['full', 'Full report'], ['overview', 'Overview'], ['streaks', 'Streaks'], ['stakes', 'Stakes & recovery'], ['pairs', 'Pairs'], ['time', 'Days & hours'], ['setups', 'Direction & setups'], ['activity', 'Trades & decisions']];
 const trendName = (t: number) => (t > 0 ? '▲ Up' : t < 0 ? '▼ Down' : '↔ Not clear');
 
 export default function Bot() {
   const qc = useQueryClient();
   const money = useMoney();
+  const admin = useMe().data?.user.role === 'admin';
   const [acct, setAcct] = useState<'all' | 'demo' | 'live'>('all');
   const [range, setRange] = useState('week');
   const [source, setSource] = useState<'bot' | 'quotex'>('bot');
@@ -85,6 +104,8 @@ export default function Bot() {
           <Seg label="Account" value={acct} onChange={setAcct} options={[['all', 'All'], ['demo', 'Demo'], ['live', 'Live']]} />
           <Seg label="Period" value={range} onChange={setRange} options={RANGES.map(([k, l]) => [k, l] as [string, string])} />
         </>} />
+
+      {admin && <EveryoneNow />}
 
       <section className={`bot-rise rounded-2xl border p-4 sm:p-5 ${st.tone === 'down' ? 'border-down/40 bg-down/5' : st.tone === 'up' ? 'border-up/30 bg-up/5' : 'border-line bg-panel'}`} aria-live="polite">
         <div className="flex flex-wrap items-center gap-2">

@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { api } from '../api';
 import { ago, dateTime } from '../format';
 import { currencySymbol, formatMoney, HIDDEN_AMOUNT, useAmountsVisible } from '../hooks';
-import { Balances, liveState, LiveView, sortLive, todayLine } from '../lib/userWatch';
+import { Balances, LiveCounts, liveState, LiveView, sortLive, todayLine } from '../lib/userWatch';
 import { Badge, Card, ErrorBox, Spinner, Stat } from './ui';
 
 /** Money in one user's own currency (their account need not be in yours), hidden when you have hidden amounts. */
@@ -14,21 +14,31 @@ export function useMoneyFor() {
 }
 const net = (v: number) => (v > 0 ? 'text-up' : v < 0 ? 'text-down' : 'text-mut');
 
+/** Every user right now (admins only: the server refuses everyone else). Shared by the Users and the Bot page. */
+export const useUsersLive = () => useQuery({ queryKey: ['users-live'], queryFn: () => api<LiveView>(`/api/users/live?tz=${-new Date().getTimezoneOffset()}`), refetchInterval: 5000, placeholderData: (p: LiveView | undefined) => p });
+
+/** The four counts over all users. */
+export function LiveCards({ counts: c }: { counts: LiveCounts }) {
+  return (
+    <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4" aria-live="polite">
+      <Stat label="Online now" value={c.online} tone={c.online ? 'up' : undefined} sub={`of ${c.users} account${c.users === 1 ? '' : 's'}`} />
+      <Stat label="Bot open" value={c.bot_open} sub="the panel is on their Quotex page" />
+      <Stat label="Trading with the bot" value={c.trading} tone={c.trading ? 'warn' : undefined} sub={`${c.trading_live} real · ${c.trading_demo} demo`} />
+      <Stat label="Bot trades today" value={c.trades_today} sub={`${c.wins_today} won · ${c.losses_today} lost`} />
+    </div>
+  );
+}
+
 /** Who is on right now: the counts, then every user with what they are doing, their balances and today's bot trades. */
 export default function UsersLive({ onReport }: { onReport: (id: number) => void }) {
-  const q = useQuery({ queryKey: ['users-live'], queryFn: () => api<LiveView>(`/api/users/live?tz=${-new Date().getTimezoneOffset()}`), refetchInterval: 5000, placeholderData: (p) => p });
+  const q = useUsersLive();
   const moneyFor = useMoneyFor();
   if (q.isError && !q.data) return <ErrorBox error={q.error} />;
   if (!q.data) return <Spinner />;
   const { counts: c, users, now } = q.data;
   return (
     <>
-      <div className="mb-3 grid grid-cols-2 gap-2.5 lg:grid-cols-4" aria-live="polite">
-        <Stat label="Online now" value={c.online} tone={c.online ? 'up' : undefined} sub={`of ${c.users} account${c.users === 1 ? '' : 's'}`} />
-        <Stat label="Bot open" value={c.bot_open} sub="the panel is on their Quotex page" />
-        <Stat label="Trading with the bot" value={c.trading} tone={c.trading ? 'warn' : undefined} sub={`${c.trading_live} real · ${c.trading_demo} demo`} />
-        <Stat label="Bot trades today" value={c.trades_today} sub={`${c.wins_today} won · ${c.losses_today} lost`} />
-      </div>
+      <div className="mb-3"><LiveCards counts={c} /></div>
       <Card title="Live now" right={<span className="note">updates every 5 seconds</span>} className="mb-4 max-md:!border-0 max-md:!bg-transparent max-md:!p-0">
         <div className="overflow-x-auto max-md:overflow-visible">
           <table className="w-full stack text-sm">
