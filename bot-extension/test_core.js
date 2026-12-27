@@ -659,4 +659,15 @@ assert.deepStrictEqual(C.parseOrders('balance/update', { liveBalance: 5 }), []);
   assert.strictEqual(C.rankPairs([r('a', 1, 80), r('b', 0, 0, { score: 60 })], false)[0].name, 'b', 'with "trending charts only" off the scan score decides');
 }
 
+// the order chosen on the Pairs tab
+{
+  const list = [{ name: 'dn', trend: -1, power: 90, payout: 70 }, { name: 'up', trend: 1, power: 40, payout: 92 }, { name: 'side', trend: 0, range: true, power: 99, payout: 95 }, { name: 'new', payout: 80 }];
+  const by = (sort) => C.rankPairs(list, true, sort).map((r) => r.name);
+  assert.deepStrictEqual(by('strength'), ['dn', 'up', 'side', 'new']);
+  assert.deepStrictEqual(by('up'), ['up', 'dn', 'side', 'new']);
+  assert.deepStrictEqual(by('down'), ['dn', 'up', 'side', 'new']);
+  assert.deepStrictEqual(by('payout'), ['side', 'up', 'new', 'dn']);
+  assert.deepStrictEqual([C.normalizeConfig({}).pairSort, C.normalizeConfig({ pairSort: 'payout' }).pairSort, C.normalizeConfig({ pairSort: 'x' }).pairSort], ['strength', 'payout', 'strength']);
+}
+
 console.log('core tests passed');

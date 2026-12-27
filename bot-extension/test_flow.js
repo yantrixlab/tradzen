@@ -925,6 +925,80 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     assert.strictEqual(q.log.buy, 1, q.bot.S.status.text);
   }
 
+  // ---- 11d. after a scan the next chart comes from the list, in the order chosen there: no new scan until the list is old or has nothing left that trends
+  {
+    const p = await start({ cfg: { account: 'demo', demo: { mode: 'auto', proof: 'off', autoSwitch: true, switchAfter: 1 } }, pageOpts: { chartLabels: ['15s'], openTabs: ['USD/DZD (OTC)', 'NZD/CHF (OTC)', 'GBP/JPY (OTC)'] } });
+    p.d.getElementById('wide').remove();
+    await p.bot.setEnabled(true); await p.bot.scanPairs();
+    const now = () => p.page.pair().name;
+    const symbol = () => `${now().slice(0, 7).replace('/', '')}_otc`;
+    let t = NOW() + 1;
+    const judged = (o = {}) => ({ ok: true, key: `${symbol()}|15|7`, symbol: symbol(), tf: 15, at: Date.now(), t, dir: 'SKIP', near: false, trend: 0, ...o });
+    const reads = { 'USD/DZD (OTC)': { trend: 1 }, 'NZD/CHF (OTC)': { trend: -1 }, 'GBP/JPY (OTC)': { trend: 1 } };
+    const seenOnly = () => judged({ ...reads[now()], t: 0 });                        // (read for the scan or the check, not a candle that closed while waiting there)
+    const run = async () => { for (const end = Date.now() + 20000; Date.now() < end && p.bot.S.hunt;) { if (p.bot.S.hunt.name) p.bot.S.judge = seenOnly(); await p.bot.scanPairs(); await sleep(10); } assert(!p.bot.S.hunt, p.bot.S.status.text); await sleep(1100); };
+    const quietCandle = async () => { await p.bot.scanPairs(); t += 15; p.bot.S.judge = judged(reads[now()]); await p.bot.scanPairs(); await sleep(20); };
+    await quietCandle();
+    assert(p.bot.S.hunt && !p.bot.S.hunt.check, 'nothing scanned yet: the first time the tabs are scanned: ' + p.bot.S.status.text);
+    await run();
+    // ("Scan all pairs now" reads the chart on screen as well, so all three are on the list)
+    p.bot.S.judge = judged(reads[now()]); p.bot.S.ui.tab = 'pairs'; p.bot.render(true);
+    p.d.getElementById('tzb-host').shadowRoot.querySelector('[data-a="scan"]').click(); await sleep(20);
+    await run();
+    const seen = [now()];
+    for (let i = 0; i < 3; i++) {
+      await quietCandle();
+      assert(p.bot.S.hunt && p.bot.S.hunt.check && /next on your scanned list/.test(p.bot.S.status.text), 'no new scan: ' + p.bot.S.status.text);
+      await run(); seen.push(now());
+    }
+    assert.deepStrictEqual([...new Set(seen.slice(0, 3))].sort(), ['GBP/JPY (OTC)', 'NZD/CHF (OTC)', 'USD/DZD (OTC)'], 'each has its turn: ' + seen.join(', '));
+    assert(seen[3] !== seen[2], 'then round again: ' + seen.join(', '));
+    // a chart that stopped trending since the scan is passed over as soon as it is read, and is not picked again
+    for (const n of Object.keys(reads)) reads[n] = { range: { top: 2, bottom: 1 }, trend: 1 };
+    await quietCandle();
+    for (const end = Date.now() + 20000; Date.now() < end && p.bot.S.hunt && p.bot.S.hunt.check;) { if (p.bot.S.hunt.name) p.bot.S.judge = seenOnly(); await p.bot.scanPairs(); await sleep(10); }
+    assert(p.bot.S.hunt && !p.bot.S.hunt.check && /scanning your/.test(p.bot.S.status.text), 'every chart has gone sideways: each is passed over, and with nothing left on the list the tabs are scanned: ' + p.bot.S.status.text);
+    reads['USD/DZD (OTC)'] = { trend: 1 };
+    await run();
+    // an old list is not picked from
+    p.bot.S.scannedAt -= 601;
+    await quietCandle();
+    assert(p.bot.S.hunt && !p.bot.S.hunt.check, 'older than ten minutes: scanned afresh: ' + p.bot.S.status.text);
+    assert.strictEqual(p.log.buy + p.log.sell, 0, 'looking never trades');
+    // the sort buttons order the list, and the order is kept
+    await run();
+    const el = () => p.d.getElementById('tzb-host').shadowRoot;
+    const show = () => { p.bot.S.ui.tab = 'pairs'; p.bot.render(true); return el().getElementById('c'); };
+    reads['NZD/CHF (OTC)'] = { trend: -1 };
+    p.bot.S.judge = judged(reads[now()]); show().querySelector('[data-a="scan"]').click(); await sleep(20); await run();
+    const trends = () => [...show().querySelectorAll('.pr .tr')].map((x) => x.textContent.replace(/\W/g, ''));
+    assert.deepStrictEqual([...show().querySelectorAll('.sorts button')].map((b) => b.textContent), ['Strongest', 'Uptrend', 'Downtrend', 'Payout']);
+    for (const [key, first] of [['down', 'Downtrend'], ['up', 'Uptrend']]) {
+      show().querySelector(`.sorts [data-v="${key}"]`).click(); await sleep(30);
+      assert.strictEqual(p.mem.cfg.pairSort, key);
+      assert.strictEqual(trends()[0], first, key + ': ' + trends().join(','));
+      assert(show().querySelector(`.sorts [data-v="${key}"]`).classList.contains('on'));
+    }
+  }
+
+  // ---- 11e. after a loss too: with a scanned list the chart goes to the next on it, and the other tabs are not scanned again
+  {
+    const p = await start({ cfg: { account: 'demo', demo: { mode: 'auto', proof: 'off', autoSwitch: true } }, pageOpts: { chartLabels: ['15s'], openTabs: ['USD/DZD (OTC)', 'NZD/CHF (OTC)', 'GBP/JPY (OTC)'] } });
+    p.d.getElementById('wide').remove();
+    await p.bot.setEnabled(true);
+    const now = () => p.page.pair().name;
+    const symbol = () => `${now().slice(0, 7).replace('/', '')}_otc`;
+    const judged = () => ({ ok: true, key: `${symbol()}|15|7`, symbol: symbol(), tf: 15, at: Date.now(), t: 0, dir: 'SKIP', near: false, trend: 1 });
+    const run = async () => { for (const end = Date.now() + 20000; Date.now() < end && p.bot.S.hunt;) { if (p.bot.S.hunt.name) p.bot.S.judge = judged(); await p.bot.scanPairs(); await sleep(10); } assert(!p.bot.S.hunt, p.bot.S.status.text); await sleep(1100); };
+    p.bot.S.judge = judged(); p.bot.S.ui.tab = 'pairs'; p.bot.render(true);
+    p.d.getElementById('tzb-host').shadowRoot.querySelector('[data-a="scan"]').click(); await sleep(20);
+    await run();
+    const from = now();
+    await p.bot.leavePair({ name: from, symbol: symbol() }, { step: 0 });
+    assert(now() !== from && p.bot.S.hunt && p.bot.S.hunt.check, 'the next chart on the list, only that one read: ' + p.bot.S.status.text);
+    assert(/^Lost on .*next on your scanned list/.test(p.bot.S.status.text), p.bot.S.status.text);
+  }
+
   // ---- 12. the setup meter follows the running candle; "marginal entry" waits for a better price, then takes the trade anyway
   {
     const p = await start({ cfg: { account: 'demo', demo: { mode: 'auto', proof: 'off', waitPrice: true, waitSec: 1 } }, pageOpts: { chartLabels: ['15s'] } });

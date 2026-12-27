@@ -35,7 +35,7 @@
       maxTrades: 10, maxLosses: 2, dailyLoss: 5, targetKind: 'amount', dailyTarget: 0, dailyTargetPct: 0, cooldown: 60, maxLate: 6, followGuard: true, followChart: true, expiry: 'candle', expirySec: 60,
     },
   };
-  const DEFAULT_GLOBAL = { enabled: false, account: 'demo', selectors: {}, armMinutes: 120, voice: 'trades', voiceLength: 'short', voiceName: '', voiceLang: 'en', voiceNameHi: '' };
+  const DEFAULT_GLOBAL = { enabled: false, account: 'demo', selectors: {}, armMinutes: 120, voice: 'trades', voiceLength: 'short', voiceName: '', voiceLang: 'en', voiceNameHi: '', pairSort: 'strength' };
 
   const num = (v, d, lo, hi) => { const n = typeof v === 'string' ? parseFloat(v) : v; return typeof n === 'number' && Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
   const oneOf = (v, list, d) => (list.includes(v) ? v : d);
@@ -83,7 +83,7 @@
     const r = raw && typeof raw === 'object' ? raw : {};
     return {
       enabled: bool(r.enabled, false), account: oneOf(r.account, ['demo', 'live'], 'demo'), armMinutes: Math.round(num(r.armMinutes, DEFAULT_GLOBAL.armMinutes, 5, 480)), voice: oneOf(r.voice, ['off', 'trades', 'all'], DEFAULT_GLOBAL.voice),
-      voiceLength: oneOf(r.voiceLength, ['short', 'full'], DEFAULT_GLOBAL.voiceLength), voiceName: text(r.voiceName, ''), voiceLang: oneOf(r.voiceLang, ['en', 'hi'], DEFAULT_GLOBAL.voiceLang), voiceNameHi: text(r.voiceNameHi, ''),
+      voiceLength: oneOf(r.voiceLength, ['short', 'full'], DEFAULT_GLOBAL.voiceLength), voiceName: text(r.voiceName, ''), voiceLang: oneOf(r.voiceLang, ['en', 'hi'], DEFAULT_GLOBAL.voiceLang), voiceNameHi: text(r.voiceNameHi, ''), pairSort: oneOf(r.pairSort, PAIR_SORTS.map((s) => s[0]), DEFAULT_GLOBAL.pairSort),
       selectors: r.selectors && typeof r.selectors === 'object' ? Object.fromEntries(Object.entries(r.selectors).filter(([k, v]) => typeof k === 'string' && typeof v === 'string').slice(0, 12).map(([k, v]) => [k, v.slice(0, 200)])) : {},
       demo: normalizeAccount(r.demo, 'demo'), live: normalizeAccount(r.live, 'live'),
     };
@@ -366,11 +366,15 @@
   }
 
   /** Pairs in the order to look at them: a clear trend first, the strongest of those first; then no clear trend, then sideways, then the ones not read yet. With `byTrend`
-   *  false ("Trending charts only" off) the scan's own score decides. */
-  function rankPairs(list, byTrend = true) {
+   *  false ("Trending charts only" off) the scan's own score decides. `sort`, chosen on the Pairs tab: 'strength' (that order), 'up' / 'down' (those trends ahead of
+   *  the rest), 'payout' (the highest payout first, the order above between equals). */
+  function rankPairs(list, byTrend = true, sort = 'strength') {
     const group = (r) => (r.trend ? 0 : r.trend === undefined ? 3 : r.range ? 2 : 1);
-    return [...(list || [])].sort((x, y) => (byTrend ? group(x) - group(y) || (y.power || 0) - (x.power || 0) : 0) || (y.score || 0) - (x.score || 0) || (y.payout || 0) - (x.payout || 0));
+    const side = (r) => ((sort === 'up' && r.trend !== 1) || (sort === 'down' && r.trend !== -1) ? 1 : 0);
+    const strong = (x, y) => (byTrend ? group(x) - group(y) || (y.power || 0) - (x.power || 0) : 0) || (y.score || 0) - (x.score || 0) || (y.payout || 0) - (x.payout || 0);
+    return [...(list || [])].sort((x, y) => (sort === 'payout' ? (y.payout || 0) - (x.payout || 0) : side(x) - side(y)) || strong(x, y));
   }
+  const PAIR_SORTS = [['strength', 'Strongest'], ['up', 'Uptrend'], ['down', 'Downtrend'], ['payout', 'Payout']];
 
   const REST_WINS = 2, REST_CANDLES = 2;
   /** "Rest after two wins": two wins in a row on one chart, and it sits out the next two candles, so the trade after them is planned on a new set-up.
@@ -739,6 +743,6 @@
     return null;
   }
 
-  const api = { restUntil, trendBroke, lostOn, rankPairs, KOKORO_VOICES, kokoroVoice, TARGET_KINDS, dayStart, targetOf, rankVoices, pickVoice, pauseReason, expiryPlan, setupState, setupStarted, switchCandidates, pairRead, noLimit, leavesPair, RECOVERY, FIB, ladderState, recoveryStake, ladderPlan, recoveryName, DEFAULT_ACCOUNT, DEFAULT_GLOBAL, PROOF, MODES, STAKE_KINDS, normalizeAccount, normalizeConfig, breakEven, wilson, recordOf, proofOf, explain, dayKey, todayStats, decide, settle, parseOrders, pct, money, norm, reportDelta, decisionKey, strategyKey, speech };
+  const api = { restUntil, trendBroke, lostOn, rankPairs, PAIR_SORTS, KOKORO_VOICES, kokoroVoice, TARGET_KINDS, dayStart, targetOf, rankVoices, pickVoice, pauseReason, expiryPlan, setupState, setupStarted, switchCandidates, pairRead, noLimit, leavesPair, RECOVERY, FIB, ladderState, recoveryStake, ladderPlan, recoveryName, DEFAULT_ACCOUNT, DEFAULT_GLOBAL, PROOF, MODES, STAKE_KINDS, normalizeAccount, normalizeConfig, breakEven, wilson, recordOf, proofOf, explain, dayKey, todayStats, decide, settle, parseOrders, pct, money, norm, reportDelta, decisionKey, strategyKey, speech };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.TZB_CORE = api;
 })(typeof window !== 'undefined' ? window : globalThis);
