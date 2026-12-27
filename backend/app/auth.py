@@ -174,6 +174,7 @@ class Auth:
             raise RuntimeError("QXS_SECRET_KEY must be set (at least 16 random characters) when sign-in is enabled")
         self._key = (secret or "dev-not-used").encode()
         self._fails: dict[tuple[str, str], list[float]] = {}
+        self.seen: dict[int, dict[str, float]] = {}          # user id -> when their browser ('web') / extension ('ext') last asked for something (in memory: for "online now")
         self._tickets: dict[str, tuple[int, float]] = {}    # one-time side-panel tickets (hash -> user id, expiry); in memory: a restart just makes the panel ask again
 
     # ---- helpers

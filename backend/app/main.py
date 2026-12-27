@@ -22,7 +22,7 @@ from .auth import COOKIE as COOKIE_NAME, from_env
 from .strategy_access import Access, is_staff
 from .feature_flags import Features
 from .backtest import BacktestError
-from . import botstats
+from . import botstats, userwatch
 from .botlog import BotLog
 from .cryptofeed import CryptoFeed
 from .engine import Engine
@@ -1212,6 +1212,48 @@ async def bot_analytics(request: Request, source: str = "bot", account: str = "a
 async def bot_clear(request: Request) -> dict:
     """Forget the bot's history on the server (the extension keeps its own copy until it is cleared there)."""
     return {"ok": True, "removed": _bot(request).clear()}
+
+
+# ---- the admin's view of everyone (admin-only: no rule in auth.py opens these)
+_report_viewed: dict[tuple[str, int], float] = {}
+
+
+@app.get("/api/users/live")
+async def users_live(tz: int = 0) -> dict:
+    """Who is on now, who has the bot open or running, and each user's balances and today's bot trades."""
+    now = time.time()
+    rows = [userwatch.live_row(u, engine.peek_user(u["id"]), auth.seen.get(u["id"]), features.can(u, "menu.bot"), tz, now) for u in auth.list_users()]
+    return {"now": now, "counts": userwatch.counts(rows), "users": rows}
+
+
+@app.get("/api/users/{uid}/report")
+async def user_report(uid: int, request: Request, source: str = "bot", account: str = "all", tz: int = 0, days: float = 0) -> dict:
+    """One user's trading record: balances, the bot's state, the trades and the same analysis their own Bot page shows. source: bot | quotex; account: all | demo | live.
+    Opening it is written to the admin activity log (once an hour per user)."""
+    if account not in ("all", "demo", "live") or source not in ("bot", "quotex"):
+        raise HTTPException(400, "source must be bot or quotex, account all, demo or live")
+    u = auth.get_user(uid)
+    if not u:
+        raise HTTPException(404, "no such user")
+    now, by = time.time(), _user(request)["username"]
+    if now - _report_viewed.get((by, uid), 0) > 3600:
+        _report_viewed[(by, uid)] = now
+        auth.audit(by, "viewed-report", u["username"])
+    ctx = engine.peek_user(uid, create=True)
+    since = now - days * 86400 if days > 0 else None
+    log = BotLog(ctx.db)
+    status = log.status(now)
+    trades = None
+    if source == "bot":
+        rows, other = botstats.bot_rows(ctx.db, account, since)
+    else:
+        names = {s: i.get("name", s) for s, i in engine.instruments.items()}
+        rows, other = botstats.quotex_rows(ctx.db, account, since, names)
+        q = ctx.trades.query("real" if account == "live" else account, since, tz, 200, 0, engine.names)
+        trades = {"total": q["total"], "summary": q["summary"],
+                  "rows": [{**{k: t[k] for k in ("id", "t", "symbol", "direction", "amount", "payout", "profit", "status", "is_demo")}, "name": names.get(t["symbol"], t["symbol"])} for t in q["trades"]]}
+    return {"now": now, "user": {k: u[k] for k in ("id", "username", "role", "active")}, "bot_allowed": features.can(u, "menu.bot"), "balances": userwatch.balances(ctx, status),
+            "overview": log.overview(account, tz, days, 100, now), "quotex": trades, "report": {"source": source, "account": account, "days": days, **botstats.build(rows, other, tz)}}
 
 
 @app.get("/api/jobs")

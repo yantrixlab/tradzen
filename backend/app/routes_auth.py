@@ -1,6 +1,8 @@
 """Sign-in, the current user, user management (admin), extension tokens, and the guard that every route passes through (see auth.py for the rules)."""
 from __future__ import annotations
 
+import time
+
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
@@ -133,6 +135,7 @@ def bind(auth: Auth, features: Features, on_user_deleted=None) -> tuple[APIRoute
         if feature and not features.can(user, feature):
             raise HTTPException(403, f"“{BY_KEY[feature].label}” is not included in your plan")
         request.state.user = user
+        auth.seen.setdefault(user["id"], {})["ext" if user.get("via") == "token" else "web"] = time.time()
 
     def me_payload(user: dict) -> dict:
         plan = features._plan_for(user)

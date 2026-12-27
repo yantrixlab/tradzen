@@ -176,6 +176,17 @@ class Engine:
         ctx.last_seen = time.time()
         return ctx
 
+    def peek_user(self, uid: int, create: bool = False) -> "UserCtx | None":
+        """Another user's data for the admin to read: not counted as that user being here. None when they have none yet (and create is off)."""
+        uid = int(uid)
+        had = self._primary if uid == self.primary_uid else self.users.get(uid)
+        if had is None and not create and not (self.users_dir is not None and (self.users_dir / f"{uid}.db").exists()):
+            return None
+        before = had.last_seen if had else 0.0
+        ctx = self.user(uid)
+        ctx.last_seen = before
+        return ctx
+
     def purge_user_strategies(self, uid: int) -> None:
         """A deleted user's strategies stop running and go away (those that already have signals are archived), with their subscriptions and backtests."""
         for s in self.repo.list(include_archived=True):

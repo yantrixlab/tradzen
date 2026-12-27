@@ -3,6 +3,9 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
 import { ago, dateTime } from '../format';
 import { useMe } from '../hooks';
+import { useSearchParams } from 'react-router-dom';
+import UsersLive from '../components/UsersLive';
+import UserReport from '../components/UserReport';
 import { Badge, Card, Empty, ErrorBox, PageTitle, Spinner } from '../components/ui';
 import type { Feature, Plan } from './Features';
 
@@ -77,6 +80,9 @@ export default function Users() {
   const me = useMe().data?.user;
   const cat = useQuery({ queryKey: ['features'], queryFn: () => api<{ features: Feature[]; plans: Plan[] }>('/api/features') });
   const [open, setOpen] = useState<number | null>(null);
+  const [params, setParams] = useSearchParams();
+  const report = Number(params.get('report')) || null;          // ?report=<user id>: that user's trading record
+  const showReport = (id: number | null) => { setParams(id ? { report: String(id) } : {}); window.scrollTo(0, 0); };
   const users = useQuery({ queryKey: ['users'], queryFn: () => api<User[]>('/api/users'), refetchInterval: 15000 });
   const audit = useQuery({ queryKey: ['audit'], queryFn: () => api<Audit[]>('/api/audit?n=40'), refetchInterval: 30000 });
   const [notice, setNotice] = useState<{ user: string; password: string } | null>(null);
@@ -103,10 +109,12 @@ export default function Users() {
 
   if (users.isError) return <ErrorBox error={users.error} />;
   if (!users.data) return <Spinner />;
+  if (report) return <UserReport key={report} id={report} onBack={() => showReport(null)} />;
 
   return (
     <div>
       <PageTitle title="Users" sub="Accounts are created and managed here only. There is no public sign-up." />
+      <UsersLive onReport={showReport} />
       {err && <div role="alert" className="mb-3 flex items-start justify-between gap-3 rounded-lg border border-down/40 bg-down/10 px-3 py-2 text-sm text-down"><span>{err}</span><button className="text-xs underline" onClick={() => setErr(null)}>dismiss</button></div>}
       {notice && (
         <div className="mb-3 rounded-lg border border-warn/40 bg-warn/10 p-3">
@@ -167,6 +175,7 @@ export default function Users() {
                   <td className="td stack-full whitespace-nowrap text-right">
                     <div className="inline-flex flex-wrap justify-end gap-1.5 max-md:justify-start">
                       <button className="btn btn-sm" onClick={() => { if (confirm(`Reset the password of ${u.username}? They are signed out and get a new one.`)) patch.mutate({ id: u.id, body: { reset_password: true } }); }}>Reset password</button>
+                      <button className="btn btn-sm" onClick={() => showReport(u.id)}>Report</button>
                       {u.role !== 'admin' && <button className="btn btn-sm" onClick={() => setOpen(open === u.id ? null : u.id)}>Features</button>}
                       <button className="btn btn-sm" onClick={() => signOut.mutate(u.id)} title="Ends every browser session and disconnects every extension of this user">Sign out everywhere</button>
                       <button className="btn btn-sm" disabled={locked} onClick={() => patch.mutate({ id: u.id, body: { active: !u.active } })}>{u.active ? 'Deactivate' : 'Activate'}</button>

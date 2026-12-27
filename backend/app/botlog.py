@@ -149,6 +149,11 @@ class BotLog:
                 "refunds": sum(1 for t in trades if t["status"] == "refund"), "unconfirmed": sum(1 for t in trades if t["status"] in ("unconfirmed", "unknown")),
                 "staked": round(staked, 2), "net": round(net, 2), "win_rate": (wins / len(done)) if done else None, "lo": lo, "hi": hi, "break_even": be, "verdict": verdict}
 
+    def by_account(self, since: float) -> dict:
+        """The totals of the trades since `since`, on the demo and on the live account."""
+        trades = self._rows("trade", "all", since, 1000)
+        return {a: self.totals([t for t in trades if t["account"] == a]) for a in ACCOUNTS}
+
     def status(self, now: float | None = None) -> dict:
         now = time.time() if now is None else now
         s = control.get_setting(self.db, "bot_status", None)

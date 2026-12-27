@@ -14,7 +14,7 @@ const Rise = ({ i, className = '', children }: { i: number; className?: string; 
 const resultTone = (s: string) => (s === 'win' ? 'up' : s === 'loss' ? 'down' : s === 'open' ? 'acc' : s === 'refund' ? 'mut' : 'warn');
 const acctBadge = (a: string) => <Badge tone={a === 'live' ? 'down' : 'warn'}>{a.toUpperCase()}</Badge>;
 
-function TradeRow({ t, money, now }: { t: BotTrade; money: (x: number | null | undefined, sign?: boolean) => string; now: number }) {
+export function TradeRow({ t, money, now }: { t: BotTrade; money: (x: number | null | undefined, sign?: boolean) => string; now: number }) {
   return (
     <details className="group border-t border-line first:border-t-0">
       <summary className="bot-row flex cursor-pointer list-none flex-wrap items-center gap-x-3 gap-y-1 rounded-lg px-1 py-2.5 text-sm hover:bg-panel2/60">
@@ -35,7 +35,7 @@ function TradeRow({ t, money, now }: { t: BotTrade; money: (x: number | null | u
   );
 }
 
-function DecisionRow({ d, now }: { d: BotDecision; now: number }) {
+export function DecisionRow({ d, now }: { d: BotDecision; now: number }) {
   return (
     <details className="group border-t border-line first:border-t-0">
       <summary className="bot-row flex cursor-pointer list-none flex-wrap items-center gap-x-3 gap-y-1 rounded-lg px-1 py-2.5 text-sm hover:bg-panel2/60">
