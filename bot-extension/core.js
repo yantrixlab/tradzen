@@ -25,12 +25,12 @@
 
   const DEFAULT_ACCOUNT = {
     demo: {
-      mode: 'auto', stakeKind: 'fixed', stake: 1, stakePct: 1, maxStake: 10, maxStakePct: 100, recovery: 'off', mtgSteps: 1, mtgWhen: 'next', mtgAim: 'loss',
+      mode: 'auto', stakeKind: 'fixed', stake: 1, stakePct: 1, maxStake: 10, maxStakePct: 100, recovery: 'off', mtgSteps: 1, mtgWhen: 'next', mtgAim: 'loss', mtgAtOpen: true,
       timeMode: 'auto', autoSwitch: false, switchAfter: 3, closeTabs: true, waitPrice: false, waitSec: 3, earlyEntry: false, earlySec: 1, testing: false, proof: 'off', minSample: 30, minPayout: 70, tiers: 'AB', otc: true, live: true, allow: '', block: '', strategies: [],
       maxTrades: 50, maxLosses: 5, dailyLoss: 0, targetKind: 'amount', dailyTarget: 0, dailyTargetPct: 0, cooldown: 0, maxLate: 8, followGuard: true, followChart: true, expiry: 'candle', expirySec: 60,
     },
     live: {
-      mode: 'confirm', stakeKind: 'fixed', stake: 1, stakePct: 1, maxStake: 2, maxStakePct: 2, recovery: 'off', mtgSteps: 1, mtgWhen: 'next', mtgAim: 'loss',
+      mode: 'confirm', stakeKind: 'fixed', stake: 1, stakePct: 1, maxStake: 2, maxStakePct: 2, recovery: 'off', mtgSteps: 1, mtgWhen: 'next', mtgAim: 'loss', mtgAtOpen: false,
       timeMode: 'auto', autoSwitch: false, switchAfter: 3, closeTabs: true, waitPrice: false, waitSec: 3, earlyEntry: false, earlySec: 1, testing: false, proof: 'proven', minSample: 100, minPayout: 80, tiers: 'A', otc: true, live: true, allow: '', block: '', strategies: [],
       maxTrades: 10, maxLosses: 2, dailyLoss: 5, targetKind: 'amount', dailyTarget: 0, dailyTargetPct: 0, cooldown: 60, maxLate: 6, followGuard: true, followChart: true, expiry: 'candle', expirySec: 60,
     },
@@ -62,7 +62,7 @@
       mode: oneOf(r.mode, MODES, d.mode), stakeKind: oneOf(r.stakeKind, STAKE_KINDS, d.stakeKind),
       stake: num(r.stake, d.stake, 0.01, 100000), stakePct: num(r.stakePct, d.stakePct, 0.01, 100), maxStake: num(r.maxStake, d.maxStake, 0.01, 100000), maxStakePct: num(r.maxStakePct, d.maxStakePct, 0.01, 100),
       recovery: oneOf(r.recovery, RECOVERY, d.recovery), mtgSteps: Math.round(num(r.mtgSteps, d.mtgSteps, 0, 3)),          // 0 = no limit (MTG only)
-      mtgWhen: oneOf(r.mtgWhen, MTG_WHEN, d.mtgWhen), mtgAim: oneOf(r.mtgAim, AIMS, d.mtgAim),
+      mtgWhen: oneOf(r.mtgWhen, MTG_WHEN, d.mtgWhen), mtgAim: oneOf(r.mtgAim, AIMS, d.mtgAim), mtgAtOpen: bool(r.mtgAtOpen, d.mtgAtOpen),
       timeMode: oneOf(r.timeMode, TIME_MODES, d.timeMode), autoSwitch: bool(r.autoSwitch, d.autoSwitch), closeTabs: bool(r.closeTabs, d.closeTabs), switchAfter: Math.round(num(r.switchAfter, d.switchAfter, 1, 20)),
       waitPrice: bool(r.waitPrice, d.waitPrice), waitSec: Math.round(num(r.waitSec, d.waitSec, 1, 20)),
       earlyEntry: bool(r.earlyEntry, d.earlyEntry), earlySec: Math.round(num(r.earlySec, d.earlySec, 1, 3)),
@@ -478,7 +478,7 @@
       const r = closed ? settle(amount, profit, n(o.openPrice), n(o.closePrice)) : { net: null, status: 'open' };
       let status = r.status;
       if (closed && status === 'open' && ['win', 'won', 'loss', 'lost', 'draw'].includes(st)) status = ({ won: 'win', lost: 'loss' })[st] || st;
-      out.push({ id: String(o.id !== undefined ? o.id : o.ticket), asset: o.asset || null, amount, side: sideOf(o), demo: o.isDemo === undefined || o.isDemo === null ? null : !!o.isDemo, closed, status, net: r.net, openAt: tsOf(o.openTimestamp) || tsOf(o.openTime) });
+      out.push({ id: String(o.id !== undefined ? o.id : o.ticket), asset: o.asset || null, amount, side: sideOf(o), demo: o.isDemo === undefined || o.isDemo === null ? null : !!o.isDemo, closed, status, net: r.net, price: n(o.openPrice), openAt: tsOf(o.openTimestamp) || tsOf(o.openTime) });
     };
     deals(d, false);
     return out;

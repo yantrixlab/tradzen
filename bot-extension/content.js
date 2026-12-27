@@ -18,7 +18,7 @@
   // ------------------------------------------------------------------ state
   const S = {
     cfg: C.normalizeConfig(null), ledger: [], decisions: [], ui: { x: 24, y: 150, min: false, tab: 'bot' },
-    conn: { ok: null, err: '' }, skew: 0, armedUntil: 0, killed: null, bal: { live: null, demo: null }, early: {},
+    conn: { ok: null, err: '' }, skew: 0, armedUntil: 0, killed: null, bal: { live: null, demo: null }, early: {}, shot: null,
     status: { tone: 'idle', text: 'Loading…' }, current: null, awaiting: null, pending: null, busyExec: false, result: null, check: null, ctx: { guard: null, advice: null, chart: null }, open: {}, feedAge: undefined, rx: { n: 0, mine: 0, last: 0 }, activity: {}, probe: {}, activityAt: 0,
     seen: new Set(), lastSeq: null, known: {}, knownAt: 0, tidy: { since: {}, failed: {}, mutedAt: 0, screen: null, last: 0, shutUsed: false },
   };
@@ -136,9 +136,11 @@
   /** Quotex's own ceiling on one trade, once this tab has run into it (kept until the page is reloaded). */
   const ceiling = () => (S.ceiling && S.ceiling.account === S.cfg.account ? S.ceiling.max : null);
   const learnCeiling = (max) => { S.ceiling = { account: S.cfg.account, max }; };
-  function decideNow(ev, snap, useSeen = true) {
-    const today = todayNow();
-    return C.decide({ ev, cfg: S.cfg, page: { account: snap.account, payout: snap.payout, balance: snap.balance, pair: snap.pair, maxStake: ceiling() }, now: (ev.early && window.TZB_BOOK.clockNow(ev.symbol)) || nowS(), seen: useSeen ? S.seen : null, today, armedUntil: S.armedUntil + S.skew, guard: S.ctx.guard, advice: S.ctx.advice, killed: S.killed, ladder: ladderNow(), chart: chartNow() ? { ...(S.ctx.chart || {}), tf: chartNow() } : S.ctx.chart });
+  /** `as` = decide as things will stand, not as they stand: { ledger (with a result that is not in yet), at (the moment the press is meant for) }. */
+  function decideNow(ev, snap, useSeen = true, as = null) {
+    const ledger = as ? as.ledger : S.ledger;
+    const today = C.todayStats(ledger.filter((t) => t.status !== 'unknown'), S.cfg.account, nowS()), ladder = C.ladderState(ledger, S.cfg.account, acct(), nowS(), S.ui.ladderFrom);
+    return C.decide({ ev, cfg: S.cfg, page: { account: snap.account, payout: snap.payout, balance: snap.balance, pair: snap.pair, maxStake: ceiling() }, now: as ? as.at : (ev.early && window.TZB_BOOK.clockNow(ev.symbol)) || nowS(), seen: useSeen ? S.seen : null, today, armedUntil: S.armedUntil + S.skew, guard: S.ctx.guard, advice: S.ctx.advice, killed: S.killed, ladder, chart: chartNow() ? { ...(S.ctx.chart || {}), tf: chartNow() } : S.ctx.chart });
   }
   function logDecision(ev, d, extra) {
     if (d.action !== 'trade' && d.code !== 'strategy' && ev.target_t) S.skip = { symbol: ev.symbol, t: ev.target_t, why: d.why };
@@ -220,15 +222,15 @@
   }
 
   /** pair -> fresh decision with the page's real payout -> stake -> time, each read back. Nothing is pressed here. */
-  async function prepare(ev) {
+  async function prepare(ev, as = null) {
     if (S.switching) await S.switching;                                          // a pair change under way finishes first
     const sel = await page.selectPair(ev.name || ev.symbol, { add: false });        // only a pair you have open: a tab you (or the bot) closed stays closed
     if (!sel.ok) return { ok: false, step: 'pair', why: sel.why };
-    let d = decideNow(ev, snapshot(), false);
+    let d = decideNow(ev, snapshot(), false, as);
     if (d.action !== 'trade') return { ok: false, step: 'decision', why: d.why, d };
     let st = await page.setStake(d.stake);
     if (!st.ok && st.max) {                                                      // more than Quotex takes: decide again within that
-      learnCeiling(st.max); d = decideNow(ev, snapshot(), false);
+      learnCeiling(st.max); d = decideNow(ev, snapshot(), false, as);
       if (d.action !== 'trade') return { ok: false, step: 'decision', why: d.why, d };
       st = await page.setStake(d.stake);
     }
@@ -348,7 +350,7 @@
     if (!btn) return fail(ev, { step: 'button', why: `The ${side === 'CALL' ? 'Buy' : 'Sell'} button was not found.` });
     if (plan.clock) plan.sec = Math.max(1, Math.round(plan.until - nowS()));       // what is left of the candle at the press
     const entry = { id: 'p' + ev.id, ts: nowS(), account: S.cfg.account, symbol: ev.symbol, name: ev.name, side, stake: plan.stake, payout: plan.d.payout, status: 'open', net: null, sig: ev.id, strategy: ev.strategy, bal: snapshot(false).balance,
-                    why: plan.d.explain.short + (plan.d.step ? ` · ${C.recoveryName(acct())} step ${plan.d.step}` : ''), expireAt: plan.until || nowS() + plan.sec, confirmed: false };
+                    why: plan.d.explain.short + (plan.d.step ? ` · ${C.recoveryName(acct())} step ${plan.d.step}` : ''), expireAt: plan.until || nowS() + plan.sec, confirmed: false, price: priceNow(ev.symbol, ev.tf) };
     if (acct().recovery !== 'off') { Object.assign(entry, { step: plan.d.step, owed: plan.d.owed, base: plan.d.base, noLimit: C.noLimit(acct()) }); S.ladderEv = { sig: ev.id, ev }; }
     S.ledger.push(entry); saveLedger();
     S.pending = { entry, at: Date.now() };
@@ -458,6 +460,7 @@
         const p = S.pending;
         if (p && !p.entry.confirmed && o.asset === p.entry.symbol && o.amount !== null && Math.abs(o.amount - p.entry.stake) < 0.005 && (!o.side || o.side === p.entry.side) && Date.now() - p.at < 20000) {
           p.entry.confirmed = true; p.entry.id = o.id; S.pending = null; S.failures = 0;
+          if (o.price > 0) p.entry.price = o.price;                              // Quotex's own entry price, better than what this tab saw at the press
           if (o.demo !== null && o.demo !== (p.entry.account === 'demo')) { saveLedger(); kill(`A trade opened on the ${o.demo ? 'DEMO' : 'REAL'} account while the bot was set to ${p.entry.account.toUpperCase()}. Stopped.`); return; }
           saveLedger();
           setStatus('open', `Trade open: ${p.entry.side} ${p.entry.name}, ${C.money(p.entry.stake)}`);
@@ -641,12 +644,17 @@
   }
 
   // ------------------------------------------------------------------ recovery after a loss
-  /** The recovery trade of "next candle": the same signal, pair and side again, for the candle running now (the one after, when this one is nearly over). */
+  /** The same signal, pair and side once more, as recovery step `lad.step`, entering at `at` and ending with the candle that closes at `end`. */
+  function repeatOf(ev, lad, at, end) {
+    const from = ev.baseId || ev.id;
+    return { ...ev, early: false, watch: null, baseId: from, id: `${from}-m${lad.step}-${Math.floor(at) % 100000}`, t: at, target_t: at, expire_t: end, mtg: lad.step };
+  }
+  /** The recovery trade of "next candle", placed now: for the candle running now (the one after, when this one is nearly over). */
   function reentry(ev, lad) {
-    const now = nowS(), tf = ev.tf || 60, from = ev.baseId || ev.id;
+    const now = nowS(), tf = ev.tf || 60;
     let end = (Math.floor(now / tf) + 1) * tf;
     if (end - now < Math.max(5, tf / 2)) end += tf;
-    return { ...ev, early: false, watch: null, baseId: from, id: `${from}-m${lad.step}-${Math.floor(now) % 100000}`, t: now, target_t: now, expire_t: end, mtg: lad.step };
+    return repeatOf(ev, lad, now, end);
   }
   /** The end of the newest candle that has closed by Quotex's clock. The broker's result of a trade can arrive a moment BEFORE the first price of the next candle, while the
    *  candle the trade ran on still looks like it is running: wait briefly for that price, so the candle that lost the trade is counted. */
@@ -667,6 +675,10 @@
     const held = S.judge && S.judge.ok && S.judge.symbol === ev.symbol && S.judge.tf === tf ? S.judge : null;
     const last = res && res.ok && res.judged ? res.judged : held && held.t >= end ? held : null;
     if (!last) return held && typeof held.trend === 'number' ? 'unchecked' : false;
+    return turnedBy(ev, last);
+  }
+  /** What the server's answer about the chart says against repeating this side, or false. */
+  function turnedBy(ev, last) {
     if (last.range) return 'sideways';
     if (last.momentum && (ev.direction === 'CALL') !== (last.momentum > 0)) return 'momentum';       // price is running hard the other way from a live zone
     if (last.pullback && (ev.direction === 'CALL') === (last.pullback > 0)) return 'pullback';       // the strategy buys each new low there: not every candle
@@ -677,10 +689,15 @@
    *  With no step limit "next candle" means ONCE: a lost signal trade is followed by one trade at once; when that one is lost too, the bigger stake waits for a new signal (which may
    *  point the other way, or be on another pair). So the bot never chases one side candle after candle. */
   async function afterSettle(e) {
+    const q = S.shot && S.shot.sig === e.sig ? S.shot : null;
+    if (q && q.firing) await q.firing;                                           // its recovery trade is being pressed this moment
+    if (e.followed) return followedResult(e);
     if (!S.cfg.enabled || S.killed || e.test || e.step === undefined || e.account !== S.cfg.account || acct().recovery === 'off') return;
+    if (q && q.making && e.status === 'loss') await q.making;                     // the answer it asked for just before the close
     const lad = ladderNow();
     const last = S.ladderEv && String(S.ladderEv.sig) === String(e.sig) ? S.ladderEv.ev : null;
     const again = last && (!C.noLimit(acct()) || (last.mtg ? e.status === 'draw' : e.status === 'loss'));      // (a draw of the one trade at once lost nothing: it is taken again)
+    if (again && e.status === 'loss' && acct().mtgAtOpen && acct().mtgWhen === 'next' && shotReady(q) && lad.step === q.plan.d.step && await fireShot(q, 'made ready before the last candle closed')) return;
     const turned = lad.step && acct().mtgWhen === 'next' && again ? await trendTurned(last) : false;
     if (turned && S.ledger.some((t) => t.status === 'open')) return;               // a new signal was taken while the trend was being asked: it carries the stake
     if (turned) setStatus('idle', `${C.recoveryName(acct())} step ${lad.step}: ${turned === 'sideways' ? 'the market is sideways now' : turned === 'unchecked' ? 'the trend could not be checked on the last candle' : turned === 'pullback' ? 'price is in a pullback' : turned === 'momentum' ? 'momentum is against it' : `the trend is now ${turned}`}, so no ${last.direction} again. Waiting for a new signal.`);
@@ -689,6 +706,89 @@
       if (S.ledger.some((t) => t.status === 'open')) return;                        // placed. If a limit or the page stopped it, the box still has to show what comes next
     } else if (lad.step && C.noLimit(acct())) setStatus('idle', `${C.recoveryName(acct())} step ${lad.step}: ${C.money(lad.owed)} to win back. Waiting for a new signal before the next trade.`);
     await showNextStake(lad, e.base || e.stake, e.payout);
+  }
+
+  // ------------------------------------------------------------------ the recovery trade at the open
+  /** "Recovery at the open". Waiting for Quotex's result, then asking the server about the trend and only then filling the boxes put the recovery trade seconds into its candle.
+   *  So while a trade that is losing (or level) is in its last seconds, the server is asked and the stake and time are set: at the open only the button is left. It is pressed as
+   *  soon as the candle has closed clearly against the trade, without waiting for Quotex's result; when the close is too near the entry price to call, it waits for that result
+   *  and presses then. The same rules decide it as for any recovery trade: the steps, the day's limits, the trend. */
+  const SHOT_READY = 6;            // seconds before the trade ends in which it is made ready
+  const SHOT_SURE = 0.1;           // "clearly against": by this part of a usual candle
+  const priceNow = (symbol, tf) => { const rows = window.TZB_BOOK && symbol ? window.TZB_BOOK.candles(symbol, tf || 60, 1) : []; return rows.length ? rows[rows.length - 1].c : null; };
+  const shotReady = (q) => !!(q && !q.done && q.plan && q.turned === false);
+  /** The ledger as it will read once this trade is in as lost. */
+  const asLost = (e) => S.ledger.map((t) => (t === e ? { ...t, status: 'loss', net: -t.stake } : t));
+
+  async function recoveryAtOpen() {
+    const a = acct(), book = window.TZB_BOOK, from = S.ladderEv;
+    if (!from || !book || !a.mtgAtOpen || a.recovery === 'off' || a.mtgWhen !== 'next' || a.mode !== 'auto' || !S.cfg.enabled || S.killed) return;
+    const e = S.ledger.find((t) => t.status === 'open' && t.account === S.cfg.account && !t.test && t.confirmed && t.step !== undefined && String(t.sig) === String(from.sig));
+    if (!e || (C.noLimit(a) && from.ev.mtg) || e.symbol !== pageSymbol()) return;       // (with no step limit: once at once, then a new signal)
+    const tf = from.ev.tf || 60, end = Math.round(e.expireAt / tf) * tf, now = book.clockNow(e.symbol);
+    if (!now || Math.abs(e.expireAt - end) > 1.5 || end - now > SHOT_READY || now - end > 3) return;           // a trade that ends inside a candle has no open to hit
+    const q = S.shot && S.shot.sig === e.sig ? S.shot : (S.shot = { sig: e.sig, entry: e, end });
+    if (q.done) return;
+    const rows = book.candles(e.symbol, tf, 700), ran = rows.find((r) => r.t === end - tf);
+    if (!ran) return;
+    const closed = now >= Math.max(end, e.expireAt) && book.now(e.symbol) >= end;       // a price of the next candle has arrived, so this one is final
+    const price = closed && e.expireAt <= end + 0.05 ? ran.c : rows[rows.length - 1].c;
+    const usual = rows.filter((r) => r.t < ran.t).slice(-20), margin = SHOT_SURE * (usual.reduce((s, r) => s + r.h - r.l, 0) / (usual.length || 1));
+    const against = e.price > 0 ? (e.side === 'CALL' ? e.price - price : price - e.price) : null;
+    if (closed && shotReady(q) && against !== null && against > margin) { await fireShot(q, 'pressed at the open, before Quotex gave the result'); return; }
+    if ((against === null || against >= -margin) && !q.making) { q.making = readyShot(q, from.ev, rows, now).finally(() => { q.making = null; }); }
+  }
+  /** Ask the server about the chart with the running candle as it stands, and set the boxes for the trade to come. Asked once, and once more in the last two seconds. */
+  async function readyShot(q, last, rows, now) {
+    if (q.off || (q.askedAt && !(q.end - now < 2 && Date.now() - q.askedAt > 2000))) return;
+    const e = q.entry, lad = C.ladderState(asLost(e), S.cfg.account, acct(), nowS(), S.ui.ladderFrom), tf = last.tf || 60, key = acct().strategies[0];
+    if (!lad.step) return;                                                       // this was the last step
+    q.askedAt = Date.now();
+    q.ev = q.ev || repeatOf(last, lad, q.end, q.end + tf);
+    let turned = false;
+    if (/^\d+$/.test(key || '')) {
+      const res = await send({ t: 'chart', symbol: e.symbol, tf, strategy: +key, candles: rows.slice(-650).map((c) => [c.t, c.o, c.h, c.l, c.c]) });
+      if (!res || !res.ok || !res.judged) return;                                 // no answer: the result is waited for, and the trend asked then
+      turned = turnedBy(q.ev, res.judged);
+    }
+    q.turned = turned;
+    if (turned || q.plan || q.done || S.busyExec || S.awaiting || S.pending || e.status !== 'open') return;
+    S.busyExec = true;
+    try {
+      const plan = await prepare(q.ev, { ledger: asLost(e), at: q.end + 0.5 });
+      if (plan.ok) q.plan = plan; else q.off = true;                             // (a limit or the page stands in the way: said when the result is in)
+    } finally { S.busyExec = false; render(); }
+  }
+  /** Press the recovery trade that was made ready. True when it was pressed. */
+  function fireShot(q, how) {
+    if (q.done || S.busyExec || S.pending || S.awaiting || !S.cfg.enabled || S.killed) return Promise.resolve(false);
+    q.done = true; S.busyExec = true;
+    q.firing = (async () => {
+      try {
+        let plan = q.plan;
+        if (readiness(q.ev, plan)) plan = await prepare(q.ev, { ledger: asLost(q.entry), at: q.end + 0.5 });       // a box was changed meanwhile
+        if (!plan.ok) return false;
+        const clock = () => window.TZB_BOOK.clockNow(q.entry.symbol) || nowS(), stop = Date.now() + 2000;
+        while (clock() < q.end && Date.now() < stop) await sleep(30);             // the result came a moment before the open: press on the open
+        S.seen.add(String(q.ev.id)); learn(q.ev); S.current = { ev: q.ev, d: plan.d, at: nowS() };
+        await fire(q.ev, plan, false, how);
+        const next = S.ledger.find((t) => t.sig === q.ev.id);
+        if (next) { q.entry.followed = next.id; saveLedger(); }
+        return !!next;
+      } catch (err) { fail(q.ev, { why: 'Unexpected error: ' + (err && err.message || err), step: 'error' }); return false; }
+      finally { S.busyExec = false; q.firing = null; render(); }
+    })();
+    return q.firing;
+  }
+  /** The result of a trade whose recovery was already pressed. It was pressed on the candle's close; should Quotex count that trade as not lost after all, the books are put
+   *  right: a win leaves nothing to recover (the new trade is a fresh one, at the larger stake), a draw leaves the new trade on the step before. */
+  function followedResult(e) {
+    const next = S.ledger.find((t) => t.id === e.followed || (t.ts >= e.ts && t !== e && t.symbol === e.symbol && t.step !== undefined));
+    if (e.status === 'loss' || !next || next.status !== 'open') return;
+    if (e.status === 'win') Object.assign(next, { step: 0, owed: 0 });
+    else Object.assign(next, { step: Math.max(0, next.step - 1), owed: Math.max(0, Math.round((next.owed - e.stake) * 100) / 100) });
+    saveLedger();
+    setStatus('skip', `Quotex counted the last trade as a ${e.status}: the recovery trade was already placed at the open.`);
   }
   /** The Investment box shows what comes next: the recovery stake for the payout of the pair on screen, or the first stake again. The stake is worked out again when a trade is placed. */
   async function showNextStake(lad, base, fallbackPayout) {
@@ -1171,6 +1271,7 @@
       const once = C.noLimit(a);
       h += fr('Recovery trade', sel('mtgWhen', [['next', once ? 'Once at once, then signal' : 'Next candle'], ['signal', 'Next signal']], a.mtgWhen),
         a.mtgWhen !== 'next' ? 'waits for a signal' : once ? 'one more at once; if that loses, waits for a new signal' : 'same pair and side, at once');
+      if (a.mtgWhen === 'next') h += fr('Recovery at the open', chk('mtgAtOpen', a.mtgAtOpen), a.mode !== 'auto' ? 'needs the Fully automatic mode' : a.mtgAtOpen ? 'made ready as a losing trade ends, pressed as the next candle opens' : 'off: waits for Quotex\'s result first');
       if (a.recovery === 'mtg') h += fr('A win gives back', sel('mtgAim', [['loss', 'Only the loss'], ['profit', 'Loss + profit']], a.mtgAim));
       h += recoveryHtml(a);
     }
@@ -1498,10 +1599,11 @@
     setInterval(tick, 1000);
     setInterval(() => { judgeChart().catch(() => {}).then(scanPairs).catch(() => {}); }, 100);      // often: the trade has to go in as the candle opens
     setInterval(() => { earlyEntry().catch(() => {}); }, 100);
+    setInterval(() => { recoveryAtOpen().catch(() => {}); }, 100);
     setInterval(() => { tidyTabs().catch(() => {}); }, 1000);
     setInterval(() => { try { paintMeter(); } catch (_) { /* the next one */ } }, 200);
     setInterval(() => { report().catch(() => {}); }, 4000);
-    window.__tzb = { earlyEntry, scanPairs, tidyTabs, paintMeter, betterPrice, judgeChart, playBeam, toast, testTap, paintLive, voice, S, decideNow, handleSignal, onHook, poll, tick, report, render, loadStrategies, kill, setEnabled, chooseAccount, fire, prepare };      // for the tests and for debugging in the console
+    window.__tzb = { earlyEntry, recoveryAtOpen, scanPairs, tidyTabs, paintMeter, betterPrice, judgeChart, playBeam, toast, testTap, paintLive, voice, S, decideNow, handleSignal, onHook, poll, tick, report, render, loadStrategies, kill, setEnabled, chooseAccount, fire, prepare };      // for the tests and for debugging in the console
     render(true);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();

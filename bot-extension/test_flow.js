@@ -450,6 +450,69 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     assert.strictEqual(p.log.buy, 1, 'no repeat in a sideways market');
     assert(/the market is sideways now, so no CALL again/.test(p.bot.S.status.text), p.bot.S.status.text);
   }
+  // ---- 9b. recovery at the open: a losing trade gets its recovery trade made ready in its last seconds, and it is pressed as soon as the candle has closed against it
+  const atOpen = async (demo, id) => {
+    const p = await rig({ recovery: 'mtg', mtgSteps: 2, ...demo });
+    const end = Math.floor(NOW() / 60) * 60 + 60, o = { end, clock: end - 30, price: 10, trend: 1 };
+    p.bot.S.judging = true;                                     // (the meter does not ask anything itself here)
+    const old = [4, 3, 2].map((n) => ({ t: end - 60 * n, o: 10, h: 10.2, l: 9.7, c: 10, ok: true }));
+    p.w.TZB_BOOK.clockNow = () => o.clock;
+    p.w.TZB_BOOK.now = () => o.clock;
+    p.w.TZB_BOOK.candles = () => [...old, { t: end - 60, o: 10, h: 10.2, l: 9.7, c: o.price, ok: true }, ...(o.clock >= end ? [{ t: end, o: o.price, h: o.price, l: o.price, c: o.price, ok: false }] : [])];
+    p.state.judge = () => ({ ok: true, judged: { supported: true, dir: 'SKIP', trend: o.trend, watch: [] } });
+    p.asked = () => p.sent.filter((m) => m.t === 'chart').length;
+    p.bot.handleSignal(signal({ id })); const first = await p.confirm(1);
+    Object.assign(first, { expireAt: end, price: 10 });         // a CALL entered at 10, ending with this candle
+    p.result = async (e, won) => { p.bot.onHook(closeMsg({ id: Number(e.id), amount: e.stake, profit: won ? e.stake * (1 + p.payout) : 0 })); await sleep(30); };
+    return { p, o, first };
+  };
+  {
+    const { p, o, first } = await atOpen({}, 920);
+    o.clock = o.end - 3; o.price = 10.3; await sleep(250);
+    assert.deepStrictEqual([p.asked(), p.page.stakeNow(), p.log.buy], [0, 100, 1], 'a winning trade: nothing is made ready');
+    o.price = 9.8; await until(() => p.page.stakeNow() === 113); await sleep(150);
+    assert.deepStrictEqual([p.page.stakeNow(), p.log.buy], [113, 1], 'losing: the box is filled ahead, nothing is pressed yet: ' + p.bot.S.status.text);
+    const asked = p.asked(); assert.strictEqual(asked, 1, 'the trend was asked before the close');
+    o.clock = o.end + 0.1;
+    const next = await p.confirm(2);
+    assert.deepStrictEqual([next.stake, next.step, next.owed, next.side, next.symbol], [113, 1, 100, 'CALL', 'USDDZD_otc']);
+    assert.strictEqual(p.asked(), asked, 'nothing is asked at the open: only the press');
+    assert.strictEqual(first.status, 'open', 'pressed before Quotex gave the result');
+    assert(/before Quotex gave the result/.test(p.bot.S.decisions.at(-1).note), p.bot.S.decisions.at(-1).note);
+    await p.result(first, false); await sleep(200);
+    assert.strictEqual(p.log.buy, 2, 'its result does not place a second recovery trade');
+    assert.deepStrictEqual([p.page.stakeNow(), p.bot.S.killed, p.bot.S.failures || 0], [113, null, 0]);
+  }
+  {                                                              // too near the entry price to call: wait for Quotex's result, then press at once
+    const { p, o, first } = await atOpen({}, 921);
+    o.clock = o.end - 3; o.price = 9.99; await until(() => p.page.stakeNow() === 113);
+    o.clock = o.end + 0.1; await sleep(250);
+    assert.strictEqual(p.log.buy, 1, 'not pressed on a close that could still be a draw or a win');
+    const asked = p.asked();
+    p.result(first, false); const next = await p.confirm(2);
+    assert.deepStrictEqual([next.stake, next.step, p.asked()], [113, 1, asked], 'pressed with what was made ready');
+  }
+  {                                                              // pressed on the close, but Quotex counts the trade as won: the new trade is a fresh one
+    const { p, o, first } = await atOpen({}, 922);
+    o.clock = o.end - 3; o.price = 9.8; await until(() => p.page.stakeNow() === 113);
+    o.clock = o.end + 0.1; const next = await p.confirm(2);
+    await p.result(first, true); await sleep(100);
+    assert.deepStrictEqual([next.step, next.owed, p.log.buy], [0, 0, 2]);
+    assert(/counted the last trade as a win/.test(p.bot.S.status.text), p.bot.S.status.text);
+  }
+  {                                                              // the trend has turned: nothing is made ready, nothing is pressed
+    const { p, o, first } = await atOpen({}, 923);
+    o.trend = -1; o.clock = o.end - 3; o.price = 9.8; await until(() => p.asked() > 0); await sleep(100);
+    o.clock = o.end + 0.1; await sleep(250);
+    assert.deepStrictEqual([p.log.buy, p.page.stakeNow()], [1, 100]);
+    await p.result(first, false); await until(() => /the trend is now down/.test(p.bot.S.status.text));
+    assert.strictEqual(p.log.buy, 1, p.bot.S.status.text);
+  }
+  {                                                              // switched off: the result is waited for, as before
+    const { p, o } = await atOpen({ mtgAtOpen: false }, 924);
+    o.clock = o.end - 3; o.price = 9.8; await sleep(250); o.clock = o.end + 0.1; await sleep(250);
+    assert.deepStrictEqual([p.asked(), p.page.stakeNow(), p.log.buy], [0, 100, 1]);
+  }
   {
     const p = await rig({ recovery: 'mtg', mtgSteps: 1, mtgWhen: 'signal' });
     p.bot.handleSignal(signal({ id: 911 })); await p.confirm(1); await p.close(false); await sleep(60);
