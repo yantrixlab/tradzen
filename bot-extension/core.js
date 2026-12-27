@@ -585,8 +585,9 @@
     }
     if (w.kind === 'momentum') {
       const colour = call ? c > o : c < o, past = call ? c > w.level : c < w.level, big = rng > 0 && body >= w.body * rng - eps && body >= w.size - eps && body > w.beat;
-      const ready = colour && past && big && (!w.inside || (c >= w.inside[0] - eps && c <= w.inside[1] + eps));          // (in a sideways market: only while the close stays inside it)
-      return { stage: ready ? 'ready' : colour ? 'building' : 'waiting', dir: w.dir, score: ready ? 100 : colour ? 40 + 25 * (past + big) : 10, item: w, past, big,
+      const wall = (w.walls || []).find(([lo, hi]) => (call ? h >= lo - eps && c <= hi + eps : l <= hi + eps && c >= lo - eps));          // run into the last lower high (higher low)
+      const ready = colour && past && big && !wall && (!w.inside || (c >= w.inside[0] - eps && c <= w.inside[1] + eps));          // (in a sideways market: only while the close stays inside it)
+      return { stage: ready ? 'ready' : colour && !wall ? 'building' : 'waiting', dir: w.dir, score: ready ? 100 : colour && !wall ? 40 + 25 * (past + big) : 10, item: w, past, big, wall: wall || null,
         checks: [{ k: 'zone', label: `Momentum from ${call ? 'demand' : 'supply'}`, ok: true }, { k: 'colour', label: call ? 'Green candle' : 'Red candle', ok: colour },
           { k: 'beyond', label: `Closes ${call ? 'above' : 'below'}`, ok: colour && past }, { k: 'body', label: 'Takes it back', ok: colour && big }] };
     }
@@ -645,6 +646,8 @@
     const list = Array.isArray(watch) ? watch : [], out = [];
     for (const w of candle ? list : []) {
       if (typeof w.flip === 'number' && (w.dir === 'CALL' ? candle.c < w.flip : candle.c > w.flip)) continue;       // closing here turns the trend: this side is no longer traded
+      if (w.hold && (w.dir === 'CALL' ? candle.c < w.hold.at : candle.c > w.hold.at)                                // the other side has taken over ...
+        && !(w.hold.walls || []).some(([lo, hi]) => (w.dir === 'CALL' ? candle.l <= hi && candle.c >= lo : candle.h >= lo && candle.c <= hi))) continue;      // ... unless this candle runs into its walls
       if (w.kind === 'edge' && w.far && !(w.dir === 'CALL' ? candle.l <= w.reach : candle.h >= w.reach)) continue;       // sideways, price in the middle: nothing to wait for yet
       if (w.kind && w.kind !== 'zone') { out.push(otherSetup(w, candle)); continue; }
       if (w.level === null || w.level === undefined) continue;

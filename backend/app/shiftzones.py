@@ -91,7 +91,9 @@ Mirrored from a supply zone. `mom_look` = 0 switches it off.
 TAKEN OVER AT THE END OF A PUSH  no zone and no break of structure needed. Price has fallen `grip_fall` ATR or more to the lowest low of `grip_look` candles, the push ending in a BIG red
 candle (body `grip_big` ATR or more: the sellers have spent themselves), and straight off it come TWO green candles (bodies of `reject_atr` ATR), the second closing above the high of the first, that take `cover` of the last red candle back: the buyers have shown their
 strength. Only against a running trend (with it, the other set-ups do the work) and never in a sideways box. From there on no PUT is given (and the bot stops repeating one), and every strong green candle that closes above the high before it is a CALL - also against the trend
-and while a reversal is on trial. It ends when price gives back a third of the run, or after `mom_look` candles. Mirrored for sellers at a top: PUT. `grip` = 0 switches it off.
+and while a reversal is on trial. It ends when price gives back a third of the run, or after `mom_look` candles. NOT INTO THE LAST LOWER HIGH: a candle that reaches the supply zone
+standing at the last swing high without closing above it is no takeover and no CALL, and ends the buyers' run (the sellers are waiting there, so the trend speaks again). Mirrored for
+sellers at a top: PUT, not into the demand zone at the last swing low. `grip` = 0 switches it off.
 
 FIVE MORE SETUPS, all only with the trend (the failed bounce also with no trend):
   THE FAILED BOUNCE at a zone, a candle of the zone's colour that is mostly a wick (`weak_wick` of its range thrown back) and straight after it a firm candle the other way (body
@@ -451,6 +453,19 @@ def _grip(o, h, l, c, a, i: int, d: int, look: int, fall: float, cover: float, s
         return None
     tall = cover * (h[r] - l[r])
     return j, float(max(h[i - 1], l[r] + tall) if d > 0 else min(l[i - 1], h[r] - tall))
+
+
+def _walls(zones: list[dict], swings: list[dict], i: int, d: int, swing: int) -> list[list[float]]:
+    """Where the other side waits for candle `i` (`d` +1: the sellers over buyers): the zone(s) standing at the last swing high (low) known when the candle opened."""
+    kind, side = ("high", "supply") if d > 0 else ("low", "demand")
+    last = max((x for x in swings if x["kind"] == kind and x["i"] < i - swing), key=lambda x: x["i"], default=None)
+    return [] if last is None else [[float(z["lo"]), float(z["hi"])] for z in zones
+                                    if z["kind"] == side and z["born"] < i and (z["end"] is None or z["end"] >= i) and z["lo"] <= last["price"] <= z["hi"]]
+
+
+def _walled(h: float, l: float, c: float, d: int, walls) -> bool:
+    """Has a candle run into the other side: reached one of its zones (`walls`: (lo, hi) pairs) without closing through it? `d` +1: buyers, the walls are supply."""
+    return any((h >= lo and c <= hi) if d > 0 else (l <= hi and c >= lo) for lo, hi in walls)
 
 
 def _keeps(h, l, j: int, i: int, d: int) -> float:
@@ -852,6 +867,9 @@ def analyse(df: pd.DataFrame, swing: int = 3, max_age: int = 200, brk_atr: float
                 extra.append({"i": i, "dir": d, "why": "momentum"})   # the other side was weak: its candle is taken back whole
 
         for d in (1, -1):                                     # taken over at the end of a push
+            if grip and _walled(h[i], l[i], c[i], d, _walls(zones, swings, i, d, int(swing))):
+                grips[d] = None                                # run into the last lower high (higher low): no takeover here
+                continue
             got = _grip(o, h, l, c, a, i, d, int(grip_look), grip_fall, cover, reject_atr, grip_big) if grip and i and boxes[i - 1] is None and ways[i - 1] == -d else None     # only AGAINST the trend: with it, the other set-ups do the work
             if got is not None and (c[i] - o[i]) * d > 0 and (c[i] - got[1]) * d > 0 and body[i] >= reject_atr * a[i - 1]:
                 grips[d], grips[-d] = got[0], None            # the second strong candle, past the first and most of the push's last: they have it
@@ -983,19 +1001,21 @@ def watch(df: pd.DataFrame, within: float = 1.0, **params) -> list[dict]:
 
     holds = dict(bars)                          # way -> past this close the other side still has no say
     took = []                                   # taken over at the end of a push: the next strong candle past the last one's high (low) is with them
+    gripped = {}                                # way -> the same hold by a takeover: it lapses if the candle runs into the walls it must not reach
     for d, j in (an["grips"].items() if cfg["grip"] and an["boxes"][-1] is None else ()):
         if j is not None and i - j <= cfg["mom_look"]:                  # they have it already: the next strong candle past the last one is with them
             need = _keeps(h, l, j, i - 1, d)
             bar = float(max(need, o[-1]) if d > 0 else min(need, o[-1]))      # (a candle that takes the last one back whole is not strong for them)
-            holds[d] = (min if d > 0 else max)(holds[d], bar) if d in holds else bar
             level = float(max(need, h[-1]) if d > 0 else min(need, l[-1]))
         else:                                                           # or the running candle is the second strong one, and takes over
             got = _grip(o, h, l, c, an["atr"], i, d, int(cfg["grip_look"]), cfg["grip_fall"], cfg["cover"], cfg["reject_atr"], cfg["grip_big"]) if int(an["trend"][-1]) == -d else None
             if got is None:
                 continue
             level = got[1]
-            holds[d] = float((min if d > 0 else max)(holds[d], level)) if d in holds else level        # a candle that takes over gives nothing of the other side
-        took.append({"kind": "momentum", "grip": True, "dir": "CALL" if d > 0 else "PUT", "lo": None, "hi": None, "level": level, "ref": candle(i - 1), "left": 0, "body": cfg["min_body"],
+            bar = level                                                 # a candle that takes over gives nothing of the other side
+        walls = _walls(an["zones"], an["swings"], i, d, int(cfg["swing"]))
+        gripped[d] = {"at": float(bar), "walls": walls}
+        took.append({"kind": "momentum", "grip": True, "dir": "CALL" if d > 0 else "PUT", "lo": None, "hi": None, "level": level, "ref": candle(i - 1), "left": 0, "body": cfg["min_body"], "walls": walls,
                      "size": float(cfg["reject_atr"] * atr), "beat": 0.0, "far": bool((level - close) * d > within * atr)})
 
     def held(items: list[dict]) -> list[dict]:
@@ -1003,6 +1023,8 @@ def watch(df: pd.DataFrame, within: float = 1.0, **params) -> list[dict]:
             d = 1 if x["dir"] == "CALL" else -1
             if -d in holds:
                 x["flip"] = holds[-d] if x.get("flip") is None else (max if d > 0 else min)(x["flip"], holds[-d])
+            if -d in gripped:
+                x["hold"] = gripped[-d]
         return items
     box = an["boxes"][-1]
     if box:                                                           # SIDEWAYS: nothing but the two edges

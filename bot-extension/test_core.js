@@ -606,6 +606,10 @@ assert.deepStrictEqual(C.parseOrders('balance/update', { liveBalance: 5 }), []);
   assert.strictEqual(at(m, 12.85, 13.23, 12.82, 13.2), 'ready');
   assert.strictEqual(at(m, 12.85, 13.0, 12.82, 12.95), 'building', 'green, has not taken the red one back');
   assert.strictEqual(at(m, 12.85, 12.9, 12.6, 12.7), 'waiting', 'red');
+  const under = { ...m, walls: [[13.1, 13.4]] };                             // the sellers' zone at the last lower high
+  assert.strictEqual(at(under, 12.85, 13.23, 12.82, 13.2), 'waiting', 'it ran into the sellers');
+  assert.strictEqual(at(under, 12.85, 13.5, 12.82, 13.45), 'ready', 'closed above their zone');
+  assert.strictEqual(at({ ...m, walls: [[13.3, 13.4]] }, 12.85, 13.23, 12.82, 13.2), 'ready', 'their zone is not reached');
   assert(C.setupStarted([m]) && !C.setupStarted([{ ...m, far: true }]));
 }
 

@@ -488,6 +488,9 @@ def test_the_watch_list_says_what_the_running_candle_has_to_do():
                 call = x["dir"] == "CALL"
                 if x.get("flip") is not None and (c < x["flip"] if call else c > x["flip"]):
                     continue
+                hold = x.get("hold")                                  # a takeover of the other side, unless this candle runs into its walls
+                if hold and (c < hold["at"] if call else c > hold["at"]) and not any((l <= hi and c >= lo) if call else (h >= lo and c <= hi) for lo, hi in hold["walls"]):
+                    continue
                 if x["kind"] == "edge":
                     tail, back = (min(o, c) - l, h - max(o, c)) if call else (h - max(o, c), min(o, c) - l)
                     low, high = sorted((x["level"], x["room"]))
@@ -498,6 +501,8 @@ def test_the_watch_list_says_what_the_running_candle_has_to_do():
                 if x["kind"] == "momentum":                          # a run off a live zone goes on
                     body = abs(c - o)
                     if "inside" in x and not x["inside"][0] <= c <= x["inside"][1]:
+                        continue
+                    if any((h >= lo and c <= hi) if call else (l <= hi and c >= lo) for lo, hi in x.get("walls", [])):      # run into the last lower high (higher low)
                         continue
                     if (c > o and c > x["level"] if call else c < o and c < x["level"]) and body >= x["body"] * (h - l) and body >= x["size"] and body > x["beat"]:
                         got.add(x["dir"])
