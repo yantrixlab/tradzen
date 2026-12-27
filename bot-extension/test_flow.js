@@ -1100,6 +1100,60 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     assert.strictEqual(q.bot.S.ledger[0].status, 'unknown');
   }
 
+  // ---- 14b. back to back: the next signal comes as the last trade ends, before Quotex has said how. The candle it ran on says it, and the trade goes in at once
+  {
+    const back = async (demo, price, id) => {
+      const p = await rig({ stake: 10, maxStake: 1000, maxLosses: 0, ...demo });
+      const end = Math.floor(NOW() / 60) * 60, o = { price };
+      p.bot.S.judging = true;
+      const old = [4, 3, 2].map((n) => ({ t: end - 60 * n, o: 10, h: 10.2, l: 9.7, c: 10, ok: true }));
+      p.w.TZB_BOOK.clockNow = () => NOW();
+      p.w.TZB_BOOK.now = () => NOW();
+      p.w.TZB_BOOK.candles = () => [...old, { t: end - 60, o: 10, h: 10.3, l: 9.6, c: o.price, ok: true }, { t: end, o: o.price, h: o.price, l: o.price, c: o.price, ok: false }];
+      p.bot.handleSignal(signal({ id })); const first = await p.confirm(1);
+      // a CALL entered at 10, ended with the candle just closed (run later in a minute: it ended a second ago)
+      Object.assign(first, { price: 10, expireAt: NOW() - end > 3 ? NOW() - 1 : end });
+      p.result = async (e, won) => { p.bot.onHook(closeMsg({ id: Number(e.id), amount: e.stake, profit: won ? e.stake * (1 + p.payout) : 0 })); await sleep(30); };
+      return { p, o, first };
+    };
+    // closed well above the entry: a win is read off the candle, and the next one does not wait
+    let { p, first } = await back({ recovery: 'mtg', mtgSteps: 2 }, 10.4, 1451);
+    await p.bot.handleSignal(signal({ id: 1452 }));
+    assert.strictEqual(p.log.buy, 2, 'placed before the result: ' + p.bot.S.status.text);
+    let second = await p.confirm(2);
+    assert.deepStrictEqual([first.status, second.stake, second.step, first.assumed], ['open', 10, 0, 'win']);
+    assert(p.bot.S.decisions.some((d) => /without waiting for the last result/.test(d.note || '')));
+    await p.result(first, true);
+    assert.deepStrictEqual([second.step, p.log.buy], [0, 2]);
+    // ... and if Quotex counts it as a loss after all, the new trade carries the run
+    ({ p, first } = await back({ recovery: 'mtg', mtgSteps: 2 }, 10.4, 1461));
+    await p.bot.handleSignal(signal({ id: 1462 })); second = await p.confirm(2);
+    await p.result(first, false);
+    assert.deepStrictEqual([second.step, second.owed, p.log.buy], [1, 10, 2], p.bot.S.status.text);
+    // recovery on the next signal: closed well below, so this trade is the recovery step, at its stake
+    ({ p, first } = await back({ recovery: 'mtg', mtgSteps: 2, mtgWhen: 'signal' }, 9.6, 1471));
+    await p.bot.handleSignal(signal({ id: 1472 }));
+    second = await p.confirm(2);
+    assert(second.step === 1 && second.stake > 10 && first.assumed === 'loss', JSON.stringify([second.step, second.stake]));
+    // too near the entry to say, and the stake depends on it: the result is waited for
+    ({ p, first } = await back({ recovery: 'mtg', mtgSteps: 2, mtgWhen: 'signal' }, 10.001, 1481));
+    let waiting = p.bot.handleSignal(signal({ id: 1482 }));
+    await sleep(250); assert.strictEqual(p.log.buy, 1, 'too near to call'); assert(/waiting for the last trade/.test(p.bot.S.status.text), p.bot.S.status.text);
+    await p.result(first, true); await waiting;
+    assert.strictEqual(p.log.buy, 2, p.bot.S.status.text);
+    // too near, but the stake is the same either way: no reason to wait
+    ({ p, first } = await back({ recovery: 'off' }, 10.001, 1491));
+    await p.bot.handleSignal(signal({ id: 1492 }));
+    assert.strictEqual(p.log.buy, 2, 'flat stake: ' + p.bot.S.status.text);
+    // a loss that calls for the recovery trade at once: that one goes first, as before
+    ({ p, first } = await back({ recovery: 'mtg', mtgSteps: 2, mtgWhen: 'next', mtgAtOpen: false }, 9.6, 1501));
+    waiting = p.bot.handleSignal(signal({ id: 1502 }));
+    await sleep(250); assert.strictEqual(p.log.buy, 1, 'the recovery comes first');
+    await p.result(first, false); await waiting; await sleep(80);
+    assert.strictEqual(p.log.buy, 2, p.bot.S.status.text);
+    assert.strictEqual(p.bot.S.ledger.at(-1).step, 1);
+  }
+
   // ---- 15. a run the balance cannot pay for: the meter says why the signal was not traded; while testing on demo the next signal starts again
   for (const testing of [false, true]) {
     const p = await rig({ recovery: 'mtg', mtgSteps: 0, mtgWhen: 'signal', stake: 100, maxStake: 300, maxLosses: 0, testing });

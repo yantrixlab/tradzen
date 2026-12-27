@@ -140,7 +140,7 @@
   function decideNow(ev, snap, useSeen = true, as = null) {
     const ledger = as ? as.ledger : S.ledger;
     const today = C.todayStats(ledger.filter((t) => t.status !== 'unknown'), S.cfg.account, nowS()), ladder = C.ladderState(ledger, S.cfg.account, acct(), nowS(), S.ui.ladderFrom);
-    return C.decide({ ev, cfg: S.cfg, page: { account: snap.account, payout: snap.payout, balance: snap.balance, pair: snap.pair, maxStake: ceiling() }, now: as ? as.at : (ev.early && window.TZB_BOOK.clockNow(ev.symbol)) || nowS(), seen: useSeen ? S.seen : null, today, armedUntil: S.armedUntil + S.skew, rest: C.restUntil(ledger, S.cfg.account, ev), guard: S.ctx.guard, advice: S.ctx.advice, killed: S.killed, ladder, chart: chartNow() ? { ...(S.ctx.chart || {}), tf: chartNow() } : S.ctx.chart });
+    return C.decide({ ev, cfg: S.cfg, page: { account: snap.account, payout: snap.payout, balance: snap.balance, pair: snap.pair, maxStake: ceiling() }, now: (as && as.at) || (ev.early && window.TZB_BOOK.clockNow(ev.symbol)) || nowS(), seen: useSeen ? S.seen : null, today, armedUntil: S.armedUntil + S.skew, rest: C.restUntil(ledger, S.cfg.account, ev), guard: S.ctx.guard, advice: S.ctx.advice, killed: S.killed, ladder, chart: chartNow() ? { ...(S.ctx.chart || {}), tf: chartNow() } : S.ctx.chart });
   }
   function logDecision(ev, d, extra) {
     if (d.action !== 'trade' && d.code !== 'strategy' && ev.target_t) S.skip = { symbol: ev.symbol, t: ev.target_t, why: d.why };
@@ -159,13 +159,13 @@
     }
     if (!ev.mtg) { S.rx.n++; S.rx.last = nowS(); S.rx.lag = Math.max(0, nowS() - (ev.t || nowS())); if (acct().strategies.includes(C.strategyKey(ev))) S.rx.mine++; }        // (a recovery trade is the bot's own, not a signal that arrived)
     learn(ev);
-    if (!ev.mtg) await lastTradeDone(ev);
+    let as = ev.mtg ? null : await lastTradeDone(ev);                              // (the books with the last trade's result read off its candle)
     if (!ev.mtg && S.left && S.left.symbol === ev.symbol && (ev.target_t || nowS()) <= S.left.until) {   // (the pair the run has just left: its signal for this moment is let go)
       S.seen.add(String(ev.id)); logDecision(ev, { action: 'skip', code: 'moved', why: 'Just lost on this pair: the bot is moving to another one.' }); return;
     }
     const snap = snapshot();
     if (S.busyExec || S.awaiting) { S.seen.add(String(ev.id)); logDecision(ev, { action: 'skip', code: 'busy', why: 'Still working on the previous signal.' }); return; }
-    const d = decideNow(ev, snap);
+    const d = decideNow(ev, snap, true, as);
     if (d.code === 'late' || d.code === 'expired' || d.code === 'duplicate') { S.seen.add(String(ev.id)); if (d.code !== 'duplicate') logDecision(ev, d); return; }
     S.seen.add(String(ev.id));
     // signals that could never be traded here go to the log only: another strategy's, and another timeframe's while this chart is judged on its own
@@ -178,8 +178,13 @@
     setStatus('work', `${d.side} ${ev.name || ev.symbol}: preparing the page…`);
     S.busyExec = true;
     try {
-      let plan = await prepare(ev);
-      if (!plan.ok && ['pair', 'stake', 'time'].includes(plan.step) && nowS() - (ev.target_t || nowS()) < acct().maxLate - 1) { await sleep(150); plan = await prepare(ev); }     // not to miss the trade over one slow control
+      let plan = await prepare(ev, as);
+      if (!plan.ok && ['pair', 'stake', 'time'].includes(plan.step) && nowS() - (ev.target_t || nowS()) < acct().maxLate - 1) { await sleep(150); plan = await prepare(ev, as); }     // not to miss the trade over one slow control
+      if (as && as.trade.status !== 'open') {                                 // Quotex's result came in while the page was being set: it has the last word
+        const same = as.trade.status === as.result;
+        as = null;
+        if (!same) plan = await prepare(ev);
+      }
       if (!plan.ok) { fail(ev, plan); return; }
       if (acct().mode === 'confirm') {
         const until = (ev.target_t || nowS()) + acct().maxLate;
@@ -195,7 +200,9 @@
         how = await betterPrice(ev, plan);
         if (how === null) { logDecision(ev, plan.d, { note: 'not placed: the bot was stopped while it waited for a better price' }); return; }
       }
-      await fire(ev, plan, false, how);
+      await fire(ev, plan, false, as ? [how, 'without waiting for the last result'].filter(Boolean).join(', ') : how);
+      const next = as && S.ledger.find((t) => t.sig === ev.id);
+      if (next) { Object.assign(as.trade, { followed: next.sig, assumed: as.result }); saveLedger(); if (as.trade.status !== 'open') followedResult(as.trade); }
     } catch (e) { fail(ev, { why: 'Unexpected error: ' + (e && e.message || e), step: 'error' }); }
     finally { S.busyExec = false; render(); }
   }
@@ -218,14 +225,54 @@
     return !S.cfg.enabled || S.killed ? null : 'no better price came, taken as it was';
   }
 
-  /** A trade on a fast chart often ends a moment AFTER the next candle has opened, which is exactly when that candle's signal arrives. Instead of dropping the signal ("a trade is
-   *  still open"), wait for the result, as long as the entry is still in time. A recovery trade placed at once by that result goes first. */
+  /** A trade on a fast chart ends just as the next candle opens, which is exactly when that candle's signal arrives, and Quotex's result comes seconds later. Waiting for it put
+   *  the next trade well into its candle and lost the opening price. So the candle the last trade ran on is read here: when it says clearly how that trade ended (or the next
+   *  trade would be the same either way), the new one is decided on that and placed at once, each set-up at its own open. The result is checked when it comes (followedResult).
+   *  When the price is too near the entry to call, or a loss calls for its own move first, the result is waited for, as long as the entry is still in time.
+   *  -> null, or { trade: the one ending, result: what it is taken to be, ledger: the books with that result in } */
   async function lastTradeDone(ev) {
     const ending = () => S.ledger.some((t) => t.account === S.cfg.account && t.status === 'open' && t.expireAt <= nowS() + 5 && t.expireAt > nowS() - 8);
-    if (!ending() || !acct().strategies.includes(C.strategyKey(ev))) return;
+    if (!ending() || !acct().strategies.includes(C.strategyKey(ev))) return null;
     const until = (ev.target_t || nowS()) + acct().maxLate - 1;
-    setStatus('work', `${ev.direction} ${ev.name || ev.symbol}: waiting for the last trade's result…`);
-    while (ending() && nowS() < until && S.cfg.enabled && !S.killed) await sleep(80);
+    let said = false;
+    while (ending() && nowS() < until && S.cfg.enabled && !S.killed) {
+      const view = callLast(ev);
+      if (view) return view;
+      if (!said) { said = true; setStatus('work', `${ev.direction} ${ev.name || ev.symbol}: waiting for the last trade's result…`); }
+      await sleep(80);
+    }
+    return null;
+  }
+  function callLast(ev) {
+    if (acct().mode !== 'auto' || S.busyExec || S.awaiting || S.pending || (S.shot && (S.shot.making || S.shot.firing))) return null;
+    const open = S.ledger.filter((t) => t.account === S.cfg.account && t.status === 'open' && t.expireAt > nowS() - 8), e = open[0];
+    if (open.length !== 1 || !e.confirmed || e.test || e.expireAt > nowS() + 5) return null;
+    const read = readResult(e, ev.tf || 60);
+    const views = (read ? [read] : ['win', 'loss']).map((result) => ({ trade: e, result,
+      ledger: S.ledger.map((t) => (t === e ? { ...t, status: result, net: result === 'win' ? Math.round(t.stake * (t.payout || 0)) / 100 : -t.stake } : t)) }));
+    if (views.some((v) => v.result === 'loss' && lossComesFirst(v))) return null;
+    const snap = snapshot(), ds = views.map((v) => decideNow(ev, snap, false, v));
+    return ds.every((d) => d.action === 'trade' && d.stake === ds[0].stake) ? views[0] : null;
+  }
+  /** How a trade that is ending stands on its own candle: 'win' / 'loss', or null when the price is too near the entry to say (nearer still counts with seconds left to run). */
+  function readResult(e, tf) {
+    const book = window.TZB_BOOK, rows = book && e.price > 0 && e.symbol === pageSymbol() ? book.candles(e.symbol, tf, 700) : [];
+    if (!rows.length) return null;
+    const end = Math.round(e.expireAt / tf) * tf, ran = rows.find((r) => r.t === end - tf), at = book.clockNow(e.symbol) || nowS();
+    const closed = !!ran && e.expireAt <= end + 0.05 && book.now(e.symbol) >= end;       // a price of the next candle has arrived: this one is final
+    const usual = rows.filter((r) => r.t < end - tf).slice(-20);
+    if (!usual.length || (!closed && at - e.expireAt > 1.5)) return null;
+    const margin = SHOT_SURE * (usual.reduce((s, r) => s + r.h - r.l, 0) / usual.length) * (1 + Math.max(0, e.expireAt - at));
+    const ahead = (e.side === 'CALL' ? 1 : -1) * ((closed ? ran.c : rows[rows.length - 1].c) - e.price);
+    return ahead > margin ? 'win' : ahead < -margin ? 'loss' : null;
+  }
+  /** Does a loss of this trade call for something of its own before any new signal: the recovery trade at once, or a move to another pair? */
+  function lossComesFirst({ trade: e, ledger }) {
+    const a = acct();
+    if (a.recovery === 'off' || e.step === undefined) return false;
+    if (C.leavesPair(a, lostFor(e, ledger))) return true;
+    const last = S.ladderEv && String(S.ladderEv.sig) === String(e.sig) ? S.ladderEv.ev : null;
+    return !!last && a.mtgWhen === 'next' && !(C.noLimit(a) && last.mtg) && C.ladderState(ledger, S.cfg.account, a, nowS(), S.ui.ladderFrom).step > 0;
   }
 
   /** pair -> fresh decision with the page's real payout -> stake -> time, each read back. Nothing is pressed here. */
@@ -967,15 +1014,19 @@
     })();
     return q.firing;
   }
-  /** The result of a trade whose recovery was already pressed. It was pressed on the candle's close; should Quotex count that trade as not lost after all, the books are put
-   *  right: a win leaves nothing to recover (the new trade is a fresh one, at the larger stake), a draw leaves the new trade on the step before. */
+  /** The result of a trade whose follower was already pressed: a recovery at the open (taken to be lost) or the next signal's trade (e.assumed). Should Quotex count it
+   *  otherwise, the books are put right, so the run owes what it really owes: a win leaves nothing to recover, a loss adds the step, a draw leaves it where it was. */
   function followedResult(e) {
-    const next = S.ledger.find((t) => t.id === e.followed || (t.ts >= e.ts && t !== e && t.symbol === e.symbol && t.step !== undefined));
-    if (e.status === 'loss' || !next || next.status !== 'open') return;
+    const said = e.assumed || 'loss';
+    const next = S.ledger.find((t) => t !== e && (t.id === e.followed || t.sig === e.followed)) || S.ledger.find((t) => t.ts >= e.ts && t !== e && t.symbol === e.symbol && t.step !== undefined);
+    if (e.status === said || !next || next.status !== 'open' || next.step === undefined) return;
+    const cents = (x) => Math.max(0, Math.round(x * 100) / 100);
     if (e.status === 'win') Object.assign(next, { step: 0, owed: 0 });
-    else Object.assign(next, { step: Math.max(0, next.step - 1), owed: Math.max(0, Math.round((next.owed - e.stake) * 100) / 100) });
+    else if (e.status === 'loss') { const more = C.noLimit(acct()) || e.step < acct().mtgSteps; Object.assign(next, { step: more ? e.step + 1 : 0, owed: more ? cents((e.owed || 0) + e.stake) : 0, base: e.base || e.stake }); }
+    else if (said === 'loss') Object.assign(next, { step: Math.max(0, next.step - 1), owed: cents(next.owed - e.stake) });
+    else Object.assign(next, { step: e.step || 0, owed: e.owed || 0, base: e.base || next.base });
     saveLedger();
-    setStatus('skip', `Quotex counted the last trade as a ${e.status}: the recovery trade was already placed at the open.`);
+    setStatus('skip', `Quotex counted the last trade as a ${e.status}: the next trade was already placed at the open.`);
   }
   /** The Investment box shows what comes next: the recovery stake for the payout of the pair on screen, or the first stake again. The stake is worked out again when a trade is placed. */
   async function showNextStake(lad, base, fallbackPayout) {
