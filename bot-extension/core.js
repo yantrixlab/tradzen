@@ -681,6 +681,37 @@
         ...(w.min_body ? [{ k: 'body', label: 'Strong body', ok: colour && firm }] : [])] };
   }
 
+  const WICK_X = 3, WICK_OTHER = 0.45;
+  /** The long wick of a candle: side 1 = upper, -1 = lower (0: there is no wick), `times` = how many bodies long it is, `clean` = the wick on the other side is small. */
+  function wickShape({ o, h, l, c }, other = WICK_OTHER) {
+    const up = h - Math.max(o, c), down = Math.min(o, c) - l, long = Math.max(up, down), short = Math.min(up, down), body = Math.abs(c - o);
+    if (!(long > 0)) return { side: 0, times: 0, clean: false };
+    return { side: up >= down ? 1 : -1, times: body > long / 100 ? long / body : 100, clean: short <= other * long + 1e-12 };
+  }
+  const timesText = (t) => (t >= 20 ? '20×+' : `${(Math.floor(t * 10 + 1e-6) / 10).toFixed(1)}×`);
+
+  /** THE LONG WICK (shiftzones.py) read on the running candle. `info` is the server's `wick` for this candle: null when no wick can speak now (no clear trend, sideways, a
+   *  reversal on trial, an older server). -> { side, times, text, ready, dir, why }: `ready` = closing like this, the candle gives `dir`; `why` = what is missing. */
+  function wickRead(candle, info) {
+    const w = info || null, shape = candle ? wickShape(candle, w ? w.other : WICK_OTHER) : { side: 0, times: 0, clean: false }, x = w ? w.x : WICK_X;
+    const text = shape.side ? `${shape.side > 0 ? 'upper' : 'lower'} wick ${timesText(shape.times)} the body` : 'no wick';
+    const no = (why) => ({ ...shape, text, ready: false, dir: null, why });
+    if (!shape.side || shape.times < x - 1e-9) return no(`a signal needs ${x}× or more`);
+    if (!shape.clean) return no('the wick on the other side is too long');
+    if (!w) return no(info === undefined ? 'the server does not have the wick rule yet' : 'no wick signal now: no clear trend, or price is sideways');       // (an older server sends none)
+    const { o, h, l, c } = candle, way = w.trend;
+    if (h - l < w.size - 1e-12) return no('the candle is too small');
+    if (typeof w.turn === 'number' && (way > 0 ? c < w.turn : c > w.turn)) return no('closing here turns the trend');
+    const colour = Math.sign(c - o), d = colour !== -way ? way : shape.side === colour ? colour : 0;
+    if (!d) return no(`a ${colour > 0 ? 'green' : 'red'} candle with this wick is no set-up in ${way > 0 ? 'an up' : 'a down'}-trend`);
+    const walls = (d > 0 ? w.supply : w.demand) || [];
+    const walled = walls.some(([lo, hi]) => (d > 0 ? h >= lo && c <= hi : l <= hi && c >= lo));
+    const ahead = d > 0 ? walls.filter(([, hi]) => hi >= c).map(([lo]) => lo - c) : walls.filter(([lo]) => lo <= c).map(([, hi]) => c - hi);
+    if (d !== way) ahead.push(...(w.levels || []).map((p) => (p - c) * d).filter((gap) => gap > 0));          // against the trend: the last swing high and low too
+    if (walled || ahead.some((gap) => gap < w.room - 1e-12)) return no(`no room: a ${d > 0 ? 'supply' : 'demand'} zone or swing is too close`);
+    return { ...shape, text, ready: true, dir: d > 0 ? 'CALL' : 'PUT', why: '' };
+  }
+
   /** watch: the server's list for this candle (shiftzones.watch); candle: { o, h, l, c } as it stands. The score says how much of the RULE is met, not how likely a win is.
    *  stage: 'ready' (closing like this gives the signal), 'building' (right colour), 'waiting', 'zone' (at a zone, nothing to beat yet), 'both' (ready both ways: none), 'none'. */
   function setupState(watch, candle) {
@@ -743,6 +774,6 @@
     return null;
   }
 
-  const api = { restUntil, trendBroke, lostOn, rankPairs, PAIR_SORTS, KOKORO_VOICES, kokoroVoice, TARGET_KINDS, dayStart, targetOf, rankVoices, pickVoice, pauseReason, expiryPlan, setupState, setupStarted, switchCandidates, pairRead, noLimit, leavesPair, RECOVERY, FIB, ladderState, recoveryStake, ladderPlan, recoveryName, DEFAULT_ACCOUNT, DEFAULT_GLOBAL, PROOF, MODES, STAKE_KINDS, normalizeAccount, normalizeConfig, breakEven, wilson, recordOf, proofOf, explain, dayKey, todayStats, decide, settle, parseOrders, pct, money, norm, reportDelta, decisionKey, strategyKey, speech };
+  const api = { restUntil, trendBroke, lostOn, rankPairs, PAIR_SORTS, KOKORO_VOICES, kokoroVoice, TARGET_KINDS, dayStart, targetOf, rankVoices, pickVoice, pauseReason, expiryPlan, setupState, wickShape, wickRead, timesText, setupStarted, switchCandidates, pairRead, noLimit, leavesPair, RECOVERY, FIB, ladderState, recoveryStake, ladderPlan, recoveryName, DEFAULT_ACCOUNT, DEFAULT_GLOBAL, PROOF, MODES, STAKE_KINDS, normalizeAccount, normalizeConfig, breakEven, wilson, recordOf, proofOf, explain, dayKey, todayStats, decide, settle, parseOrders, pct, money, norm, reportDelta, decisionKey, strategyKey, speech };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.TZB_CORE = api;
 })(typeof window !== 'undefined' ? window : globalThis);

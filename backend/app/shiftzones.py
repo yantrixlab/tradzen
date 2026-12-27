@@ -72,7 +72,16 @@ Inside the box there is no trend side and none of the other setups count, and no
   one or with its own long wick): PUT. The other side is given nothing without a failed break. Mirrored after a rise; when the box was not entered from either side, both
   count. The answering candle must close within `range_room` of its edge: in the middle nothing is traded. A poke is `reject_atr` ATR or more past the edge.
 
-THE PIN BAR WHOSE WICK IS FILLED  only in a clear trend (never sideways). In an up-trend the push reaches a high (`pin_move` ATR or more over the last `pin_look` candles) and the
+THE LONG WICK  a candle whose wick on ONE side is `wick_x` bodies or more, the wick on the other side no more than `wick_other` of it, `wick_size` ATR or more from end to end.
+It is read at the close and traded on the very next candle:
+  a candle of the trend's colour (or none), the long wick on either side: the trend's way - CALL in an up-trend, PUT in a down-trend
+  a PULLBACK candle whose wick runs ahead of it (up-trend: red with a long LOWER wick; down-trend: green with a long UPPER wick): the candle's way, against the trend
+  anything else (up-trend: red with a long upper wick; down-trend: green with a long lower wick): nothing
+Never into a zone of the other side: a candle that reached one gives nothing, nor one that closed within `wick_room` ATR of it. A trade against the trend also needs that room
+to the last swing high and low. Not in a sideways box, not on the candle that turns the trend, not while a reversal is on trial. Where it speaks it has the last word: the other
+set-ups' signals the opposite way on that candle are dropped. `wick_x` = 0 switches it off and brings back the wait for a pin bar's wick to be filled (below).
+
+THE PIN BAR WHOSE WICK IS FILLED  only with `wick_x` = 0, and only in a clear trend (never sideways). In an up-trend the push reaches a high (`pin_move` ATR or more over the last `pin_look` candles) and the
 very next candle is a RED pin bar / hammer (body no more than `pin_body` of its range, a lower wick of `pin_wick` of it or more, `pin_size` ATR or more from end to end) that
 breaks the low of the green candle before it: the set-up stands. Price may run on first. The first candle, within `pin_within`, to go `pin_fill` ATR under the pin bar's low
 has filled the wick: if it is red (and the trend is still up) that is a CALL. Said once. While the wick is open and price has not closed past the push's high again, the other
@@ -138,7 +147,7 @@ FIELDS = ["call", "put", "dz_lo", "dz_hi", "sz_lo", "sz_hi"]
 RANGE_LOOK = 80                             # candles: the oldest swing a new sideways box is built on
 FRESH = 1.0                                 # ATR: a break that has carried price no further than this can still be taken back by the first bounce after it
 # `against_body` / `against_atr` no longer do anything (there are no trades against the trend): strategies saved with them must still load
-DEFAULTS = {"swing": 3, "max_age": 200, "brk_atr": 0.05, "leave_atr": 0.4, "turn_atr": 0.15, "confirm_within": 4, "min_body": 0.4, "max_wick": 0.45, "cover": 0.7, "reject_body": 0.5, "reject_atr": 0.25, "trend_swing": 5, "against_body": 0.6, "against_atr": 0.8, "weak_wick": 0.45, "break_body": 0.6, "break_atr": 0.5, "break_max_atr": 2.5, "fill_run": 1, "fill_min": 0.9, "fill_max": 1.15, "fill_body": 0.2, "swing_run": 3, "swing_pull": 5, "swing_body": 0.5, "retest_tol": 0.1, "retest_age": 100, "retest_gap": 2, "held_wick": 0.3, "swing_depth": 2.0, "swing_age": 60, "base_atr": 0.5, "depart_atr": 1.2, "min_zone_atr": 0.8, "max_zone_atr": 2.5, "atr_n": 14, "range_on": 1, "range_min": 10, "range_hold": 4, "range_height": 2.5, "range_back": 0.85, "range_chop": 2.5, "range_edge": 0.3, "range_room": 0.4, "range_body": 0.6, "range_strong": 0.7, "range_wait": 8, "turn_break": 0.6, "pin_body": 0.3, "pin_wick": 0.55, "pin_size": 0.5, "pin_within": 10, "pin_fill": 0.1, "pin_move": 3.0, "pin_look": 15, "pull": 1, "mom_atr": 4.0, "mom_look": 15, "grip": 1, "grip_look": 40, "grip_fall": 4.0, "grip_big": 1.5, "prove": 1, "prove_run": 3, "engulf_atr": 1.0, "rejected": 1}
+DEFAULTS = {"swing": 3, "max_age": 200, "brk_atr": 0.05, "leave_atr": 0.4, "turn_atr": 0.15, "confirm_within": 4, "min_body": 0.4, "max_wick": 0.45, "cover": 0.7, "reject_body": 0.5, "reject_atr": 0.25, "trend_swing": 5, "against_body": 0.6, "against_atr": 0.8, "weak_wick": 0.45, "break_body": 0.6, "break_atr": 0.5, "break_max_atr": 2.5, "fill_run": 1, "fill_min": 0.9, "fill_max": 1.15, "fill_body": 0.2, "swing_run": 3, "swing_pull": 5, "swing_body": 0.5, "retest_tol": 0.1, "retest_age": 100, "retest_gap": 2, "held_wick": 0.3, "swing_depth": 2.0, "swing_age": 60, "base_atr": 0.5, "depart_atr": 1.2, "min_zone_atr": 0.8, "max_zone_atr": 2.5, "atr_n": 14, "range_on": 1, "range_min": 10, "range_hold": 4, "range_height": 2.5, "range_back": 0.85, "range_chop": 2.5, "range_edge": 0.3, "range_room": 0.4, "range_body": 0.6, "range_strong": 0.7, "range_wait": 8, "turn_break": 0.6, "pin_body": 0.3, "pin_wick": 0.55, "pin_size": 0.5, "wick_x": 3.0, "wick_other": 0.45, "wick_size": 0.5, "wick_room": 0.5, "pin_within": 10, "pin_fill": 0.1, "pin_move": 3.0, "pin_look": 15, "pull": 1, "mom_atr": 4.0, "mom_look": 15, "grip": 1, "grip_look": 40, "grip_fall": 4.0, "grip_big": 1.5, "prove": 1, "prove_run": 3, "engulf_atr": 1.0, "rejected": 1}
 
 
 def _atr(df: pd.DataFrame, n: int) -> np.ndarray:
@@ -421,6 +430,35 @@ def _pin_bar(o, h, l, c, a, p: int, d: int, body: float, wick: float, size: floa
     return bool(at_end and (c[g] - c[j]) * d >= move * a[g])
 
 
+def _long_wick(o: float, h: float, l: float, c: float, atr: float, x: float, other: float, size: float) -> int:
+    """+1: a long UPPER wick, -1: a long LOWER one, 0: neither. See THE LONG WICK above."""
+    up, down = h - max(o, c), min(o, c) - l
+    long, short, side = (up, down, 1) if up >= down else (down, up, -1)
+    if long <= 0 or h - l < size * atr or long < x * abs(c - o) - 1e-12 or short > other * long + 1e-12:
+        return 0
+    return side
+
+
+def _wick_way(o, h, l, c, a, i: int, way: int, x: float, other: float, size: float) -> int:
+    """The side candle `i`'s long wick speaks for in the trend `way`: +1 CALL, -1 PUT, 0 nothing."""
+    side = _long_wick(o[i], h[i], l[i], c[i], a[i - 1], x, other, size)
+    colour = int(np.sign(c[i] - o[i]))
+    if not side or colour != -way:
+        return way if side else 0
+    return colour if side == colour else 0          # a pullback candle: only with the wick running ahead of it
+
+
+def _has_room(h: float, l: float, c: float, d: int, zones: list[dict], levels: list[float], room: float) -> bool:
+    """Is there clear ground for a trade `d` after a candle that closed at `c`? Not reaching a zone of the other side without closing through it, and `room` (price) or
+    more short of every such zone ahead and of every one of `levels` ahead."""
+    walls = [(z["lo"], z["hi"]) for z in zones if z["kind"] == ("supply" if d > 0 else "demand")]
+    if _walled(h, l, c, d, walls):
+        return False
+    ahead = [lo - c for lo, hi in walls if hi >= c] if d > 0 else [c - hi for lo, hi in walls if lo <= c]
+    ahead += [(p - c) * d for p in levels if (p - c) * d > 0]
+    return all(gap >= room for gap in ahead)
+
+
 def _run(h, l, a, i: int, d: int, zones: list[dict], look: int, move: float) -> float | None:
     """Momentum from a live zone, as it stood when candle `i` opened: the price it has to close at (`d` +1 up from demand, -1 down from supply) for the run off the
     extreme of the last `look` candles to still count - `move` ATR from it and two thirds of the run kept. None when that extreme does not sit on a zone still standing."""
@@ -563,6 +601,7 @@ def analyse(df: pd.DataFrame, swing: int = 3, max_age: int = 200, brk_atr: float
             against_body: float = 0.6, against_atr: float = 0.8, held_wick: float = 0.3, swing_depth: float = 2.0, swing_age: int = 60,
             range_on: int = 1, range_min: int = 10, range_hold: int = 4, range_height: float = 2.5, range_back: float = 0.85, range_chop: float = 2.5, range_edge: float = 0.3, range_room: float = 0.4, turn_break: float = 0.6,
             range_body: float = 0.6, range_strong: float = 0.7, range_wait: int = 8,
+            wick_x: float = 3.0, wick_other: float = 0.45, wick_size: float = 0.5, wick_room: float = 0.5,
             pin_body: float = 0.3, pin_wick: float = 0.55, pin_size: float = 0.5, pin_within: int = 10, pin_fill: float = 0.1, pin_move: float = 3.0, pin_look: int = 15, pull: int = 1, mom_atr: float = 4.0, mom_look: int = 15, prove: int = 1, prove_run: int = 3, engulf_atr: float = 1.0, rejected: int = 1, grip: int = 1, grip_look: int = 40, grip_fall: float = 4.0, grip_big: float = 1.5) -> dict:
     """Everything the rule sees on `df`: {"zones": [...], "swings": [...], "breaks": [...], "atr": array}. Candle positions are row numbers."""
     o, h, l, c = (df[k].to_numpy(float) for k in ("open", "high", "low", "close"))
@@ -660,6 +699,7 @@ def analyse(df: pd.DataFrame, swing: int = 3, max_age: int = 200, brk_atr: float
     surge: set[tuple[int, int]] = set()              # (candle, way) where momentum from a live zone runs that way
     grips: dict[int, int | None] = {1: None, -1: None}      # way -> the candle of the extreme where that side took over, while it still holds
     filled: dict[int, int] = {}                      # candle -> the way of the filled candle / swing it completed
+    wicks: dict[int, int] = {}                       # candle -> the side its long wick speaks for (THE LONG WICK)
     shown: dict[int, int] = {}                       # candle -> the way it engulfed the candle before it at a zone (+1 up from demand, -1 down from supply)
     way, run = 0, 0                                  # the colour of the running leg (+1 up, -1 down) and the candle it started on
     for i in range(n):
@@ -721,7 +761,7 @@ def analyse(df: pd.DataFrame, swing: int = 3, max_age: int = 200, brk_atr: float
                 held_back.add((i, d))
             waiting.append(x)
         open_pins = waiting
-        if pin_within > 0 and way_before and ways[i] == way_before and boxes[i - 1] is None and _pin_bar(o, h, l, c, a, i, way_before, pin_body, pin_wick, pin_size, pin_move, int(pin_look), turn_atr, brk_atr):
+        if wick_x <= 0 and pin_within > 0 and way_before and ways[i] == way_before and boxes[i - 1] is None and _pin_bar(o, h, l, c, a, i, way_before, pin_body, pin_wick, pin_size, pin_move, int(pin_look), turn_atr, brk_atr):
             d = way_before
             x = {"i": i, "dir": d, "tip": float(l[i] if d > 0 else h[i]), "top": float(max(h[i - 1], h[i]) if d > 0 else min(l[i - 1], l[i])), "holds": True, "state": "waiting", "end": None}
             pins.append(x)
@@ -930,6 +970,14 @@ def analyse(df: pd.DataFrame, swing: int = 3, max_age: int = 200, brk_atr: float
             d = 1 if c[i] > o[i] else -1
             if (c[i - 1] - o[i - 1]) * d < 0 and (c[i] > h[i - 1] if d > 0 else c[i] < l[i - 1]):
                 add("demand" if d > 0 else "supply", i - 1, i, "engulf", edges=(float(l[i - 1]), float(h[i - 1])))
+
+        if wick_x > 0 and i and way_before and ways[i] == way_before and boxes[i - 1] is None and abs(testing[i]) != 1:     # 5) a long wick
+            d = _wick_way(o, h, l, c, a, i, way_before, wick_x, wick_other, wick_size)
+            if d:
+                last = {s["kind"]: s["price"] for s in sorted(swings, key=lambda s: s["i"]) if not s["single"] and s["i"] < i}
+                levels_at = [] if d == way_before else list(last.values())          # against the trend: the last swing high and low are in the way too
+                if _has_room(h[i], l[i], c[i], d, [z for z in live if z["end"] is None and z["born"] < i], levels_at, wick_room * a[i - 1]):
+                    wicks[i] = d
     def sided(i: int, d: int) -> bool:                           # ONE SIDE ONLY: the trend is not against `d` when candle `i` opens, nor when it closes
         return ways[i] != -d and (not i or ways[i - 1] != -d)
 
@@ -941,9 +989,13 @@ def analyse(df: pd.DataFrame, swing: int = 3, max_age: int = 200, brk_atr: float
     within = lambda i: boxed(i) and boxes[i - 1][1] <= c[i] <= boxes[i - 1][0]      # still inside: a run off a zone may speak; a close outside has to prove itself first    # noqa: E731
     extra = [x for x in extra if not (quiet(x["i"]) and x["why"] not in ("rejected", "grip") and not (x["why"] == "momentum" and within(x["i"]))) and (not boxed(x["i"]) or (x["why"] == "momentum" and within(x["i"]))) and (sided(x["i"], x["dir"]) or x["why"] == "grip" or (x["why"] == "momentum" and within(x["i"]))) and (x["why"] == "pin" or (x["i"], x["dir"]) not in held_back)
              and (x["why"] in ("pin", "lower", "turn", "swing", "momentum", "rejected") or (x["i"], x["dir"]) not in pulling) and (x["i"], -x["dir"]) not in surge]
+    for z in zones:                                                  # a long wick has the last word on its candle
+        z["confirms"] = [i for i in z["confirms"] if wicks.get(i, 0) != (-1 if z["kind"] == "demand" else 1)]
+    extra = [x for x in extra if wicks.get(x["i"], 0) != -x["dir"]]
     stood = {(x["i"], x["dir"]) for x in extra if x["why"] in ("fill", "swing")}       # a follow-through needs its filled candle to have signalled
     extra = [x for x in extra if x["why"] != "follow" or (x["i"] - 1, x["dir"]) in stood]
     extra += [{"i": i, "dir": d, "why": "edge"} for i in range(1, n) if boxed(i) for d in _at_edges(o, h, l, c, a, i, boxes[i - 1], box_cfg) if (i, -d) not in surge]
+    extra += [{"i": i, "dir": d, "why": "wick"} for i, d in wicks.items()]
     swings.sort(key=lambda s: s["i"])
     return {"zones": zones, "swings": swings, "breaks": breaks, "atr": a, "extra": extra, "trend": ways, "levels": levels, "targets": targets, "boxes": boxes, "pins": pins, "pullback": pb, "surge": surge, "shown": shown, "grips": grips}
 
@@ -1162,6 +1214,30 @@ def watch(df: pd.DataFrame, within: float = 1.0, **params) -> list[dict]:
     out += [x for x in took if not any(y["kind"] == "momentum" and y["dir"] == x["dir"] for y in out)]
     out.sort(key=lambda w: (idle(w), abs(close - at(w))))
     return out
+
+
+def wick_watch(df: pd.DataFrame, an: dict | None = None, **params) -> dict | None:
+    """What THE LONG WICK needs from the candle running NOW (the one after the last of `df`), for whoever holds that candle: None when no wick can speak (switched off, no
+    clear trend, a sideways box, a reversal on trial). `trend`, the three shape limits (`x`, `other`, `size` as a price), the zones standing (`supply`, `demand` as
+    [lo, hi]), the last swing high and low (`levels`: in the way of a trade against the trend), `room` (price) and `turn`: a close beyond it turns the trend.
+    `an` = analyse(df, **params), when the caller has it already."""
+    cfg = {**DEFAULTS, **params}
+    if len(df) < 2 or cfg["wick_x"] <= 0:
+        return None
+    an = analyse(df, **params) if an is None else an
+    way = int(an["trend"][-1])
+    if not way or an["boxes"][-1] is not None:
+        return None
+    state: dict = {}
+    _ways(df, cfg, state)
+    if state.get("quiet"):
+        return None
+    atr = float(an["atr"][-1])
+    last = {s["kind"]: float(s["price"]) for s in sorted(an["swings"], key=lambda s: s["i"]) if not s["single"]}
+    standing = lambda kind: [[z["lo"], z["hi"]] for z in an["zones"] if z["end"] is None and z["kind"] == kind]        # noqa: E731
+    flip = state.get("flip")
+    return {"trend": way, "x": float(cfg["wick_x"]), "other": float(cfg["wick_other"]), "size": float(cfg["wick_size"] * atr), "room": float(cfg["wick_room"] * atr),
+            "supply": standing("supply"), "demand": standing("demand"), "levels": list(last.values()), "turn": None if flip is None else float(flip)}
 
 
 def near_zone(df: pd.DataFrame, within: float = 1.0, **params) -> bool:

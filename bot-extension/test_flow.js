@@ -1025,6 +1025,13 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     p.bot.S.judge = { ...p.bot.S.judge, watch: [{ kind: 'edge', dir: 'PUT', lo: 1.0, hi: 1.2, level: 1.2, reach: 1.18, room: 1.09, far: false, turned: true, size: 0.001, max_wick: 0.45, wick: 0.45, ref: [open - tf, 1.1, 1.15, 1.09, 1.14] }] };
     text = meter(); assert(/PUT (waiting|building)/.test(text) && /Needs to come up to 1\.18/.test(text) && /Top of the range/.test(text), text);
     p.bot.S.judge = { ...p.bot.S.judge, range: null };
+    // the size of the wick is under the meter, and a candle the long-wick rule speaks for takes the meter over
+    p.bot.S.judge = { ...p.bot.S.judge, range: null, trend: 1, watch: [], wick: { trend: 1, x: 3, other: 0.45, size: 0.001, room: 0.001, supply: [], demand: [], levels: [], turn: null } };
+    text = meter(); assert(/Wick now:/.test(text), text);
+    book.tick(sym, open + 1, 1.5); book.tick(sym, open + 1.5, 1.021);     // a high far over the open, then back to it: a long upper wick
+    p.bot.S.judge = { ...p.bot.S.judge, wick: { ...p.bot.S.judge.wick, x: 0.1, other: 100 } };
+    text = meter(); assert(/(CALL|PUT) ready: long wick/.test(text) && /Wick now: upper wick/.test(text) && /Not a chance of winning/.test(text), text);
+    p.bot.S.judge = { ...p.bot.S.judge, wick: null }; text = meter(); assert(/Nothing can signal/.test(text) && /Wick now:/.test(text), text);
     p.bot.S.judge = { ...p.bot.S.judge, dir: 'SKIP', watch: null }; assert.strictEqual(meter(), '', 'a strategy without zones has no meter');
     assert.strictEqual(p.log.buy, 0, 'the meter never trades');
 

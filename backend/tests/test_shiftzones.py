@@ -12,6 +12,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 
 import numpy as np  # noqa: E402
+import pytest  # noqa: E402
 import pandas as pd  # noqa: E402
 
 from app import evaluator, shiftzones, spec as spec_mod  # noqa: E402
@@ -47,7 +48,8 @@ def mirror(cs):
 
 
 def signals(cs, **params):
-    params = params or {"fill_run": 99, "swing_run": 99, "swing_depth": 1e9}       # the zone rules alone, unless a test asks for the other setups
+    params = {"wick_x": 0, **(params or {"fill_run": 99, "swing_run": 99, "swing_depth": 1e9})}       # the zone rules alone, unless a test asks for the other setups
+    # (wick_x = 0: the long-wick rule has its own tests, at the end of this file)
     f = shiftzones.compute(frame(cs), **params)
     return [(i, "CALL" if f.call.iloc[i] else "PUT") for i in range(len(cs)) if f.call.iloc[i] or f.put.iloc[i]]
 
@@ -208,7 +210,7 @@ def test_the_trend_of_the_major_structure_decides_which_zones_are_traded():
     assert shiftzones.trend(frame(up)) == 1 and shiftzones.trend(frame(mirror(up))) == -1
     for seed in (3, 7, 11):                                                        # no trade of any kind against the trend as it stands at the signal candle's close
         cs = walk(1500, seed)
-        an = shiftzones.analyse(frame(cs), range_on=0, grip=0)                      # (sideways trades both edges, a takeover trades against the trend: each tested on its own)
+        an = shiftzones.analyse(frame(cs), range_on=0, grip=0, wick_x=0)                      # (sideways trades both edges, a takeover trades against the trend: each tested on its own)
         ways = an["trend"]
         found = [(i, 1 if z["kind"] == "demand" else -1) for z in an["zones"] for i in z["confirms"]] + [(x["i"], x["dir"]) for x in an["extra"]]
         assert any(d > 0 for _, d in found) and any(d < 0 for _, d in found)
@@ -479,11 +481,11 @@ def test_the_watch_list_says_what_the_running_candle_has_to_do():
     assert shiftzones.watch(frame(mirror(SETUP)))[0]["dir"] == "PUT"
     for seed in range(3):                                     # what it says before a candle closes is exactly what that candle then does
         cs = walk(600, seed)
-        f = shiftzones.compute(frame(cs))
+        f = shiftzones.compute(frame(cs), wick_x=0)                               # (a long wick is not in this list: it has wick_watch)
         for i in range(60, len(cs)):
             o, h, l, c = cs[i]
             got = set()
-            for x in shiftzones.watch(frame(cs[:i])):
+            for x in shiftzones.watch(frame(cs[:i]), wick_x=0):
                 call = x["dir"] == "CALL"
                 if x.get("flip") is not None and (c < x["flip"] if call else c > x["flip"]):
                     continue
@@ -621,34 +623,34 @@ PUSH = BASE + [PIN]
 def test_a_pin_bar_that_ends_a_push_is_traded_once_its_wick_is_filled():
     cs = PUSH + WAIT + [FILL]
     pin, fill = len(BASE), len(cs) - 1
-    got = shiftzones.analyse(frame(cs))
+    got = shiftzones.analyse(frame(cs), wick_x=0)
     assert [(p["i"], p["dir"], p["state"], p["end"]) for p in got["pins"]] == [(pin, 1, "filled", fill)]
     assert [x["i"] for x in got["extra"] if x["why"] == "pin"] == [fill]
     assert not [s for s in signals(cs, **{}) if pin <= s[0] < fill], "nothing is bought while the wick is open"
-    assert shiftzones.compute(frame(cs)).call.iloc[fill] == 1
-    assert shiftzones.compute(frame(mirror(cs))).put.iloc[fill] == 1                # down-trend: a green pin bar, filled by a green candle
+    assert shiftzones.compute(frame(cs), wick_x=0).call.iloc[fill] == 1
+    assert shiftzones.compute(frame(mirror(cs)), wick_x=0).put.iloc[fill] == 1                # down-trend: a green pin bar, filled by a green candle
 
 
 def test_without_the_pin_rule_the_wick_is_not_waited_for():
-    f = shiftzones.compute(frame(PUSH), pin_within=0)
+    f = shiftzones.compute(frame(PUSH), pin_within=0, wick_x=0)
     assert f.call.iloc[len(BASE)] == 0, "the pin bar closes above the green candle's open: that candle is not filled yet"
 
 def test_the_pin_rule_needs_a_red_fill_in_time_after_a_real_push():
     cs = PUSH + WAIT + [FILL]
-    pins = lambda rows, **kw: [x["i"] for x in shiftzones.analyse(frame(rows), **kw)["extra"] if x["why"] == "pin"]
+    pins = lambda rows, **kw: [x["i"] for x in shiftzones.analyse(frame(rows), wick_x=0, **kw)["extra"] if x["why"] == "pin"]
     assert not pins(PUSH + WAIT + [candle(13.45, 13.75, low=13.4)]), "a green candle filled it"
     assert not pins(PUSH + WAIT + [candle(13.75, 13.55, low=13.5)]), "only touched: not filled"
     assert not pins(cs, pin_within=2), "too long ago"
     assert not pins(cs, pin_move=50), "no real push before it: not a clear trend"
     assert not pins(BASE + [candle(14.0, 13.6, low=13.5)] + WAIT + [FILL]), "a plain red candle is no pin bar"
-    assert not [x for x in shiftzones.analyse(frame(RANGE + [candle(11.9, 11.86, high=11.92, low=11.4)]))["pins"] if x["i"] == len(RANGE)], "sideways"
+    assert not [x for x in shiftzones.analyse(frame(RANGE + [candle(11.9, 11.86, high=11.92, low=11.4)]), wick_x=0)["pins"] if x["i"] == len(RANGE)], "sideways"
 
 
 def test_the_meter_shows_the_open_wick_and_nothing_else_of_that_side():
-    w = shiftzones.watch(frame(PUSH + WAIT))
+    w = shiftzones.watch(frame(PUSH + WAIT), wick_x=0)
     assert [(x["kind"], x["dir"]) for x in w] == [("pin", "CALL")], w
     assert abs(w[0]["level"] - 13.5) < 1e-9 and w[0]["reach"] < 13.5 and w[0]["ref"][1:] == list(PIN) and w[0]["left"] == 7
-    assert not [x for x in shiftzones.watch(frame(PUSH + WAIT + [FILL])) if x["kind"] == "pin"], "filled: said once"
+    assert not [x for x in shiftzones.watch(frame(PUSH + WAIT + [FILL]), wick_x=0) if x["kind"] == "pin"], "filled: said once"
 
 
 # ---- a pullback with its own structure: lower high, lower low
@@ -710,7 +712,7 @@ def test_a_weak_candle_against_a_run_off_a_live_zone_is_taken_back_and_bought():
 
 def test_nothing_is_sold_from_a_weak_candle_against_a_run_off_demand():
     for seed in range(3):
-        an = shiftzones.analyse(frame(walk(1500, seed)))
+        an = shiftzones.analyse(frame(walk(1500, seed)), wick_x=0)
         said = [(x["i"], x["dir"]) for x in an["extra"]] + [(i, 1 if z["kind"] == "demand" else -1) for z in an["zones"] for i in z["confirms"]]
         assert an["surge"] and not [(i, d) for i, d in said if (i, -d) in an["surge"]]
 
@@ -795,3 +797,83 @@ def test_three_strong_candles_back_to_back_prove_a_break_without_a_second_high()
     small = two + [candle(11.8, 11.82)]                                                  # the third one is a nothing
     assert shiftzones.trend(frame(small)) == -1
 
+
+
+# ---- the long wick: three bodies or more on one side, traded on the next candle
+UP = chart(10, 12, 11, 14)                                                        # an up-trend, price at its top, no supply zone over it
+TOP = UP[-1][3]                                                                   # the last close
+GREEN_UPPER = candle(TOP, TOP + 0.1, high=TOP + 0.55, low=TOP - 0.02)
+GREEN_LOWER = candle(TOP, TOP + 0.1, high=TOP + 0.12, low=TOP - 0.45)
+RED_LOWER = candle(TOP, TOP - 0.1, high=TOP + 0.02, low=TOP - 0.55)
+RED_UPPER = candle(TOP, TOP - 0.1, high=TOP + 0.45, low=TOP - 0.12)
+
+
+def wicks(cs, **params):
+    return [(x["i"], x["dir"]) for x in shiftzones.analyse(frame(cs), **params)["extra"] if x["why"] == "wick" and x["i"] == len(cs) - 1]
+
+
+@pytest.mark.parametrize("last,way", [(GREEN_UPPER, 1), (GREEN_LOWER, 1), (RED_LOWER, -1), (RED_UPPER, 0)], ids=["green-upper", "green-lower", "red-lower", "red-upper"])
+def test_the_colour_and_the_side_of_a_long_wick_say_which_way(last, way):
+    cs, at = UP + [last], len(UP)
+    assert shiftzones.trend(frame(UP)) == 1
+    assert wicks(cs) == ([(at, way)] if way else [])
+    assert wicks(mirror(cs)) == ([(at, -way)] if way else []), "a down-trend is the mirror"
+    assert not wicks(cs, wick_x=0), "switched off"
+    if way:
+        f = shiftzones.compute(frame(cs))
+        assert (f.call if way > 0 else f.put).iloc[at] == 1 and (f.put if way > 0 else f.call).iloc[at] == 0, "it has the last word on its candle"
+
+
+def test_a_long_wick_has_to_be_long_one_sided_and_on_a_candle_of_some_size():
+    assert not wicks(UP + [candle(TOP, TOP + 0.2, high=TOP + 0.7, low=TOP - 0.02)]), "2.5 bodies only"
+    assert not wicks(UP + [candle(TOP, TOP + 0.1, high=TOP + 0.55, low=TOP - 0.35)]), "a long wick on the other side too"
+    assert not wicks(UP + [candle(TOP, TOP + 0.005, high=TOP + 0.05, low=TOP - 0.001)]), "a tiny candle"
+
+
+def test_no_trade_on_a_long_wick_into_the_zone_under_it():
+    hi = demand_zone(BASE)["hi"]
+    down = SETUP[:-3]                                                             # on the way back to the zone
+    last = down[-1][3]
+    reaching = candle(last, last - 0.08, high=last + 0.01, low=hi - 0.02)
+    assert shiftzones.trend(frame(down + [reaching])) == 1
+    assert not wicks(down + [reaching]), "its wick is in the demand zone"
+
+
+def test_a_long_wick_overrides_the_other_set_ups_the_opposite_way():
+    hammer = FALL + [candle(13.3, 13.12, high=13.31, low=12.4)]                   # a red candle that breaks the last low: the pullback rule's CALL
+    at = len(hammer) - 1
+    assert (at, "lower", 1) in [(x["i"], x["why"], x["dir"]) for x in shiftzones.analyse(frame(hammer), wick_x=0)["extra"]]
+    got = shiftzones.compute(frame(hammer))
+    assert got.put.iloc[at] == 1 and got.call.iloc[at] == 0
+
+
+def test_the_wick_details_for_the_running_candle_agree_with_what_the_closed_candle_does():
+    def read(k, w):                                                               # the bot's own reading (core.js wickRead)
+        o, h, l, c = k
+        up, dn = h - max(o, c), min(o, c) - l
+        long, short, side = (up, dn, 1) if up >= dn else (dn, up, -1)
+        way, colour = w["trend"], (c > o) - (c < o)
+        d = way if colour != -way else colour if side == colour else 0
+        if long <= 0 or long < w["x"] * abs(c - o) or short > w["other"] * long or h - l < w["size"] or not d:
+            return 0
+        if w["turn"] is not None and (c < w["turn"] if way > 0 else c > w["turn"]):
+            return 0
+        walls = w["supply" if d > 0 else "demand"]
+        ahead = [lo - c for lo, hi in walls if hi >= c] if d > 0 else [c - hi for lo, hi in walls if lo <= c]
+        if d != way:
+            ahead += [(p - c) * d for p in w["levels"] if (p - c) * d > 0]
+        walled = any((h >= lo and c <= hi) if d > 0 else (l <= hi and c >= lo) for lo, hi in walls)
+        return 0 if walled or any(gap < w["room"] for gap in ahead) else d
+
+    said = agreed = 0
+    for seed in range(4):
+        cs = walk(1500, seed)
+        for x in shiftzones.analyse(frame(cs))["extra"]:                           # (nothing looks ahead: the whole chart says what each candle did at its close)
+            i = x["i"]
+            if x["why"] != "wick" or i < 60:
+                continue
+            w = shiftzones.wick_watch(frame(cs[:i]))
+            said += 1
+            agreed += bool(w) and read(cs[i], w) == x["dir"]
+    assert said > 30 and agreed >= 0.9 * said, (agreed, said)                     # (a swing or a trend turn seen only at the close can differ)
+    assert shiftzones.wick_watch(frame(UP), wick_x=0) is None and shiftzones.wick_watch(frame(RANGE)) is None

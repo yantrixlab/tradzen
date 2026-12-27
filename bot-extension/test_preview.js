@@ -81,4 +81,13 @@ assert.strictEqual(P.holes(candles, 15), 0);
 assert.strictEqual(P.holes([...candles.slice(0, 10), ...candles.slice(13)], 15), 3);
 assert.strictEqual(P.holes([], 15), 0);
 
+// a long wick is measured at its tip: green from 3 bodies, red from 2; a short one says nothing
+{
+  const flat = Array.from({ length: 12 }, (_, i) => ({ t: 60 * i, o: 10, h: 10.11, l: 9.99, c: 10.1 }));
+  flat.push({ t: 720, o: 10, h: 10.022, l: 9.9, c: 10.02 }, { t: 780, o: 10, h: 10.14, l: 9.998, c: 10.06 });         // lower wick 5 bodies, upper wick 1.3
+  const w = recorder();
+  P.draw(w.ctx, { candles: flat }, 800, 400);
+  assert.deepStrictEqual(w.texts().filter((s) => s.endsWith('×')), ['5.0×']);
+}
+
 console.log('preview.js: all tests passed');

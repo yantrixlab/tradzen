@@ -562,7 +562,7 @@
       }
       S.judgedStamp = stamp;
       if (!j.supported) { S.judge = { ok: false, why: 'this strategy or timeframe cannot be checked on the chart: only the server\'s own signals are used' }; return; }
-      S.judge = { ok: true, key: `${symbol}|${tf}|${key}`, at: Date.now(), t: last.t + tf, tf, symbol, dir: j.dir, near: !!j.near, trend: j.trend, pullback: j.pullback, momentum: j.momentum, range: j.range || null, watch: Array.isArray(j.watch) ? j.watch : null };
+      S.judge = { ok: true, key: `${symbol}|${tf}|${key}`, at: Date.now(), t: last.t + tf, tf, symbol, dir: j.dir, near: !!j.near, trend: j.trend, pullback: j.pullback, momentum: j.momentum, range: j.range || null, watch: Array.isArray(j.watch) ? j.watch : null, wick: j.wick };
       if (onScreen && page.pair().name === onScreen && pageSymbol() === symbol) {          // (still the chart that was asked about)
         const tab = page.tabs().find((t) => page.sameName(t.name, onScreen));
         noteRead(onScreen, S.judge, rows.slice(-40), tf, tab && tab.payout);
@@ -582,7 +582,7 @@
     if (!now || end - now <= 0.1 || end - now > a.earlySec + EARLY_ASK || e.done === stamp) return;
     const rows = book.candles(j.symbol, j.tf, 650), live = rows[rows.length - 1];
     if (!live || live.t !== j.t) return;
-    const s = C.setupState(j.watch, live);
+    const wick = C.wickRead(live, j.wick), s = wick.ready ? { stage: 'ready', dir: wick.dir } : C.setupState(j.watch, live);          // a long wick has the last word
     if (s.stage !== 'ready') return;
     e.busy = true;
     try {
@@ -597,13 +597,15 @@
       const at = book.clockNow(j.symbol);
       if (!at || end - at > a.earlySec + 0.3) return;                              // not yet
       e.done = stamp;
-      await handleSignal({ ...e.ask.ev, early: true, watch: j.watch });
+      await handleSignal({ ...e.ask.ev, early: true, watch: j.watch, wick: j.wick });
     } finally { e.busy = false; }
   }
   /** Does the signal candle still meet the rule, as it stands now (or as it closed)? */
   function stillReady(ev) {
-    const c = window.TZB_BOOK.candles(ev.symbol, ev.tf, 4).find((r) => r.t === ev.target_t - ev.tf), s = c ? C.setupState(ev.watch, c) : null;
-    return !!s && s.stage === 'ready' && s.dir === ev.direction;
+    const c = window.TZB_BOOK.candles(ev.symbol, ev.tf, 4).find((r) => r.t === ev.target_t - ev.tf);
+    if (!c) return false;
+    const wick = C.wickRead(c, ev.wick), s = wick.ready ? { stage: 'ready', dir: wick.dir } : C.setupState(ev.watch, c);
+    return s.stage === 'ready' && s.dir === ev.direction;
   }
   const chartCovers = (ev) => !!(S.judge && S.judge.ok && S.judge.key === `${ev.symbol}|${ev.tf}|${C.strategyKey(ev)}` && Date.now() - S.judge.at < (ev.tf * 2 + 10) * 1000);
   const judgeText = () => {
@@ -874,7 +876,7 @@
   /** The same signal, pair and side once more, as recovery step `lad.step`, entering at `at` and ending with the candle that closes at `end`. */
   function repeatOf(ev, lad, at, end) {
     const from = ev.baseId || ev.id;
-    return { ...ev, early: false, watch: null, baseId: from, id: `${from}-m${lad.step}-${Math.floor(at) % 100000}`, t: at, target_t: at, expire_t: end, mtg: lad.step };
+    return { ...ev, early: false, watch: null, wick: null, baseId: from, id: `${from}-m${lad.step}-${Math.floor(at) % 100000}`, t: at, target_t: at, expire_t: end, mtg: lad.step };
   }
   /** The recovery trade of "next candle", placed now: for the candle running now (the one after, when this one is nearly over). */
   function reentry(ev, lad) {
@@ -1276,6 +1278,7 @@
   .mt-ch{display:flex;flex-wrap:wrap;gap:4px}.mt-ch span{padding:2px 7px;border-radius:999px;font-size:10px;font-weight:650;color:var(--mut);background:var(--s1);border:1px solid var(--line);font-variant-numeric:tabular-nums}
   .mt-ch span.ok{color:var(--tx);border-color:color-mix(in srgb,var(--k) 55%,transparent);background:color-mix(in srgb,var(--k) 16%,transparent)}
   .mt-f{margin-top:5px;font-size:10px;color:var(--mut);line-height:1.35}
+  .mt-w{margin-top:6px;padding-top:5px;border-top:1px solid rgba(255,255,255,.08);font-size:11px;color:var(--mut);line-height:1.4}.mt-w b{color:#cdd3e1;font-weight:650}.mt-w.ok b{color:var(--up)}
   .foot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px}.foot .dg{flex:none}
   .lnk{all:unset;cursor:pointer;color:var(--mut);font-size:11px;text-decoration:underline;text-underline-offset:2px;transition:color .2s}.lnk:hover{color:#fff}
   .dg{position:relative}.dg>summary{margin:0}.dg[open]{flex-basis:100%}.foot:has(.dg[open]){flex-wrap:wrap}.dg .diag{margin-top:4px}
@@ -1626,7 +1629,17 @@
     const h = meterNow();
     if (h !== meterHtml) { meterHtml = h; el.innerHTML = h; }
   }
+  /** The meter, with the size of the wick under it: on the candle running now and on the one before. A candle that the long-wick rule speaks for takes the meter over. */
   function meterNow() {
+    const html = setupMeter(), j = S.judge;
+    if (!html || !j) return html;
+    const rows = window.TZB_BOOK.candles(j.symbol, j.tf, 6), live = rows.find((r) => r.t === j.t), closed = rows.find((r) => r.t === j.t - j.tf);
+    if (!live) return html;
+    const now = C.wickRead(live, j.wick), was = closed && C.wickShape(closed);
+    const line = `<div class="mt-w${now.ready ? ' ok' : ''}">Wick now: <b>${esc(now.text)}</b>${now.ready ? '' : ` · ${esc(now.why)}`}${was && was.side ? `<br>Candle before: ${was.side > 0 ? 'upper' : 'lower'} wick ${C.timesText(was.times)}` : ''}</div>`;
+    return html.replace(/<\/div>$/, () => line + '</div>');
+  }
+  function setupMeter() {
     const j = S.judge, book = window.TZB_BOOK;
     if (!S.cfg.enabled || S.killed || !j || !j.ok || !j.watch || !book || j.symbol !== pageSymbol() || j.tf !== chartNow()) return '';
     const rows = book.candles(j.symbol, j.tf, 6), live = rows.find((r) => r.t === j.t), closed = rows.find((r) => r.t === j.t - j.tf), left = j.t + j.tf - nowS();
@@ -1637,6 +1650,12 @@
       const why = stop ? 'the bot is paused (see above).' : S.skip && S.skip.symbol === j.symbol && S.skip.t === j.t ? S.skip.why : '';
       return card(up ? 'up' : 'dn', 'trade', `${up ? '▲ CALL' : '▼ PUT'} signal${why ? ': not traded' : ''}`, why ? 'Not traded: ' + why : 'The signal candle has closed. This is the trade candle.', rem,
         picture({ dir: j.dir, signal: closed, trade: live }), 100);
+    }
+    const wick = C.wickRead(live, j.wick);
+    if (wick.ready) {                                                        // the long wick has the last word on this candle
+      const call = wick.dir === 'CALL';
+      return card(call ? 'up' : 'dn', 'ready', `${call ? '▲ CALL' : '▼ PUT'} ready: long wick`, stop ? 'Ready, but the bot is paused and will not trade it.' : `If it closes like this, the bot ${call ? 'buys' : 'sells'} at the next open.`, rem,
+        picture({ dir: wick.dir, signal: live }) + `<div class="mt-f">How much of your rule this candle meets now. Not a chance of winning.</div>`, 100);
     }
     const s = C.setupState(j.watch, live), up = s.dir === 'CALL', w = s.item;
     const trend = j.range ? `Sideways between ${price(j.range.bottom)} and ${price(j.range.top)}: it trades only when one side shows its strength at an edge (a strong candle, or a break that fails), nothing in the middle.`

@@ -54,7 +54,19 @@ A zone signals when a candle of its colour closes past the last candle of the ot
 
 **Taking over at the end of a push:** price has fallen a long way and the fall ends in a big red candle; then two green candles, the second closing above the first one's high, take most of that red candle back. The buyers have it: no PUT is given (and the bot stops repeating one), and each further strong green candle that closes above the high before it is a **CALL**, even though the trend still reads down. It ends when price gives back a third of that run, or after 15 candles. Sellers taking over at a top give **PUT** the same way. Needs the server of the same version. Tested on 48,000 stored OTC candles these CALL / PUT signals won 47% (±6), so they are not a proven edge.
 
-**Pin bar wick filled (clear trend only, never sideways):** in an up-trend, after a real push up, a **red pin bar / hammer** (tiny body, long lower wick) breaks the low of the green candle before it. The strategy then waits: within 10 candles, the first candle to go just under the pin bar's low has filled the wick, and if that candle is red (and the trend is still up) the next candle is a **CALL**. While the wick is open, and price has not closed above the push's high again, the other CALL set-ups are held back. Down-trend: a green pin bar with a long upper wick breaks the red candle's high; a green candle that fills it gives a **PUT**. The preview draws the wick's tip as a dotted yellow line (PIN WICK OPEN, then FILLED).
+**Long wick (3× the body or more):** a candle with a long wick on one side and little or none on the other (the other wick at most 45% of the long one), at least half an average candle tall, is traded on the **very next candle**.
+
+| Trend | Signal candle | Trade |
+|---|---|---|
+| Up | green, or no colour, long wick on either side | CALL |
+| Up | red with a long **lower** wick (pullback) | PUT |
+| Down | red, or no colour, long wick on either side | PUT |
+| Down | green with a long **upper** wick (pullback) | CALL |
+| Up / Down | the other pullback candle (red upper / green lower) | nothing |
+
+No trade into a zone of the other side (reached, or closed within half an average candle of it); a pullback trade also needs that room to the last swing high and low. Nothing inside a sideways market, on the candle that turns the trend, or while a reversal is on trial. Where this rule speaks it has the last word: other signals the opposite way on that candle are dropped. The meter shows the wick's size on the running candle and on the one before, and the preview writes it at the wick's tip (green from 3×, yellow from 2.5×, red from 2×). **A long wick is not an edge:** on 130,000 stored 1-minute OTC candles these signals won 50.7% of 2,872, and you need about 54% to break even at an 85% payout.
+
+**Pin bar wick filled (now off: the long-wick rule replaces it; it returns if that rule is switched off):** in an up-trend, after a real push up, a **red pin bar / hammer** (tiny body, long lower wick) breaks the low of the green candle before it. The strategy then waits: within 10 candles, the first candle to go just under the pin bar's low has filled the wick, and if that candle is red (and the trend is still up) the next candle is a **CALL**. While the wick is open, and price has not closed above the push's high again, the other CALL set-ups are held back. Down-trend: a green pin bar with a long upper wick breaks the red candle's high; a green candle that fills it gives a **PUT**. The preview draws the wick's tip as a dotted yellow line (PIN WICK OPEN, then FILLED).
 
 With **Structure Shift Zones**, the Bot tab shows a **Setup meter** while a candle is running: the candle to beat, the running (signal) candle and the trade candle, the price to close past, and how much of the rule is met (colour, close past the level, body, wick). The percentage is **not a chance of winning**. It needs the server of the same version (it sends the watch list with each chart check).
 

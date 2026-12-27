@@ -31,6 +31,16 @@
     return { x, y, w: Math.max(320, Math.min(W, r) - x), h: Math.max(220, Math.min(H, b) - y) };
   }
 
+  const core = () => (typeof window !== 'undefined' && window.TZB_CORE) || (typeof require === 'function' ? require('./core.js') : null);
+  /** The candles with a long wick, and how many bodies long it is: green from 3 bodies (the rule's line), yellow from 2.5, red from 2. A tiny candle is left out. */
+  function wickMarks(view) {
+    const C = core();
+    if (!C || !view.length) return [];
+    const usual = view.reduce((s, c) => s + c.h - c.l, 0) / view.length;
+    return view.map((c, i) => ({ i, ...C.wickShape(c) })).filter((m) => m.clean && m.times >= 2 && view[m.i].h - view[m.i].l >= usual / 2)
+      .map((m) => ({ i: m.i, side: m.side, text: C.timesText(m.times), tone: m.times >= 3 ? 'up' : m.times >= 2.5 ? 'mark' : 'dn' }));
+  }
+
   const decimals = (span) => Math.max(2, Math.min(6, 2 - Math.floor(Math.log10(span || 1))));
 
   /** The zigzag as a trader draws it: high, low, high, low - of two highs in a row the higher one stays, of two lows the lower one. */
@@ -130,6 +140,15 @@
       ctx.beginPath(); ctx.moveTo(x, Y(c.h)); ctx.lineTo(x, Y(c.l)); ctx.stroke();
       ctx.fillRect(x - bw / 2, Y(Math.max(c.o, c.c)), bw, Math.max(1, Y(Math.min(c.o, c.c)) - Y(Math.max(c.o, c.c))));
     });
+
+    // how long the wick is, in bodies, at the tip of each long one (clear of the CALL / PUT word on a signal candle)
+    const called = new Set((data.signals || []).map((s) => `${s.t}${s.dir}`));
+    ctx.font = '10px Inter, "Segoe UI", system-ui, sans-serif';
+    for (const m of wickMarks(view)) {
+      const c = view[m.i], upper = m.side > 0, extra = called.has(`${c.t}${upper ? 'PUT' : 'CALL'}`) ? 13 : 0;
+      ctx.fillStyle = COL[m.tone]; ctx.fillText(m.text, X(m.i) - 12, upper ? Y(c.h) - 9 - extra : Y(c.l) + 9 + extra);
+    }
+    ctx.font = '11px Inter, "Segoe UI", system-ui, sans-serif';
 
     // the signal candles, boxed in yellow the way the trader marks them
     let signals = 0;
