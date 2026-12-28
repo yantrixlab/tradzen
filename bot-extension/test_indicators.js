@@ -48,4 +48,11 @@ globalThis.localStorage = { getItem: (k) => mem[k] || null, setItem: (k, v) => {
 assert.strictEqual(I.isOn('levels'), false);
 I.setOn('levels', true);
 assert.strictEqual(I.isOn('levels'), true);
+// ---- the manifest: Chrome injects a file only once per run_at, so a file listed for both worlds needs two different ones (else the page side silently gets nothing)
+const scripts = require('./manifest.json').content_scripts, seen = new Map();
+for (const s of scripts) for (const f of s.js) {
+  const key = f + ' @ ' + s.run_at, world = s.world || 'ISOLATED';
+  assert.ok(!seen.has(key) || seen.get(key) === world, key + ' is listed for both worlds');
+  seen.set(key, world);
+}
 console.log('indicators: all passed');
