@@ -18,7 +18,7 @@ The popup's **Alerts** tab: cards on the Quotex page, sounds, win / loss sounds,
 `signal -> decide -> select pair -> set stake -> set time -> read all of it back -> verify the account again -> press Buy/Sell -> wait for the broker's own order message`
 
 * The **why** (bias explanation) is built only from what the signal carries: the factors that voted and their notes, how many agreed, the tier, and the strategy's **measured record with its 95% range against the break-even win rate** at the page's payout. It says plainly when a record is not proven. It never makes up a reason.
-* Every skipped signal is logged with the reason too (Log tab).
+* Every skipped signal is logged with the reason too (Settings → Activity log).
 * Expiry = until the signal's candle ends (what the strategy measured), or a fixed number of seconds.
 
 ## Safety (all enforced in `core.js`, covered by tests)
@@ -181,7 +181,7 @@ Settings > **Test the Buy / Sell buttons** has **Tap Buy** and **Tap Sell**. Aft
 ## Timeframe follows your chart
 The server knows which timeframe your own Quotex chart is on (the bot reports the pair and timeframe it reads from the page; the server follows it). With **Follow my chart's timeframe** on (the default, in Settings → Strategies) the bot only trades signals for that timeframe, and a fixed expiry uses it too. Change the chart from 1 to 5 minutes and the bot follows within seconds; a 1 minute signal is then skipped with the reason "Signal is for another chart timeframe". If the chart's timeframe is not known yet, nothing is filtered and the Bot tab says "not known yet".
 
-**Signals exist only for 1, 5 and 15 minute candles**, whatever candle size your chart shows. A chart on 15 seconds (or any other period) has no signals of its own, so the bot does not filter by it: the 1 minute signals still come and are traded as usual, and the Bot tab says so. The Bot tab also shows what the server itself made for your strategy in the last 30 minutes and how many signals reached the bot, so "nothing happens" can be told apart: the strategy has not fired, no prices reach the server, or the bot skipped what arrived (see the Log tab).
+**Signals exist only for 1, 5 and 15 minute candles**, whatever candle size your chart shows. A chart on 15 seconds (or any other period) has no signals of its own, so the bot does not filter by it: the 1 minute signals still come and are traded as usual, and the Bot tab says so. The Bot tab also shows what the server itself made for your strategy in the last 30 minutes and how many signals reached the bot, so "nothing happens" can be told apart: the strategy has not fired, no prices reach the server, or the bot skipped what arrived (see Settings → Activity log).
 
 ## Voice explanation
 On by default, and **short**: when the bot places a trade it says the side, pair, stake and time ("Call, EUR USD. Stake 50, 1 minute."), then the result with today's total ("Win, plus 41. Today plus 41."), and when the kill switch stops it. **Settings → Voice → How much it says → Full explanation** reads the whole reason instead, in the same words as the panel (the bias, the factors that voted, the strategy's measured record). **Settings → Voice** can also read out the signals of your strategy that it skipped, with the reason, or switch the voice off; **Test the voice** plays a sample. It uses the browser's own speech synthesis. **Settings → Voice → Voice** picks which voice; "Most natural" takes the most human-sounding English one the browser has (a Natural voice, else a Google one). A voice marked **online** is made by Google or Microsoft, so the words it speaks are sent to them; a voice on your computer sends nothing. **Kokoro** (the first four entries of the list) is an open-source voice that sounds more like a person and runs on your computer, so nothing you hear is sent anywhere. The first time you choose it, the extension downloads its model (92 MB) from Hugging Face; the engine itself is in `vendor/kokoro/` (see `NOTICE.md` there, including the licence note about eSpeak NG). A new sentence takes a few seconds to be made and a repeated one comes at once; while Kokoro is getting ready the browser's voice speaks instead. **Settings → Voice → Language** can be set to **हिन्दी (Hindi)**: trades, results, skips and stops are then spoken in Hindi by the browser's Hindi voice (Google Chrome has one, made online by Google). Kokoro as built here pronounces English only, and the panel's text stays in English. Chrome only speaks on a page you have clicked at least once since it loaded, so click anywhere on the Quotex page after reloading it.
@@ -215,3 +215,13 @@ Every few seconds the bot reports to your Tradzen server (the same address and t
 - From 0.32.0 each trade carries its expiry, the trend and the setup behind it; older trades have no trend or setup. Diagnostics in the panel says when the last report reached the server, or why reports are failing.
 - Reports are stored per user, behind the `menu.bot` switch on the Features page. **Clear bot history** on the page forgets the server's copy; the extension keeps its own (last 200 decisions, last 1000 trades).
 - If the server is unreachable the bot keeps trading by its own rules and sends the rows again later.
+
+## Indicators
+
+The **Indicators** tab, and the "Tradzen indicators" block in Quotex's own Indicators panel, switch these drawings on Quotex's chart. All start off. They place no trades and feed nothing to the bot.
+
+- **Major Levels**: prices the chart turned at two times or more (swings of 4 candles each side); red `R` above the price, green `S` below.
+- **Supply & Demand Zones**: a swing candle price left by 2 average candle ranges within 6 candles. A close through it flips it to the other side once; a close back removes it. Up to 3 of each side, the nearest; "with trend" from the last two swing highs and lows.
+- **Wick Ratio**: the longer wick in bodies, shaded one body per band, from 2x. From 3x, once the candle closes: upper wick **CALL**, lower wick **PUT**. This is the opposite of the usual "rejection" reading and is not tested as an edge.
+
+They read Quotex's chart object, which Quotex can change at any time; then the drawings stop showing.

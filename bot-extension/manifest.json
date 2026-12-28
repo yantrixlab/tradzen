@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Tradzen Bot",
-  "version": "0.42.0",
+  "version": "0.43.0",
   "description": "Your Tradzen signals on your Quotex tab: alerts, trade history and an optional trading bot (off until you press Start).",
   "minimum_chrome_version": "116",
   "permissions": ["storage", "offscreen", "unlimitedStorage", "sidePanel", "notifications"],
@@ -30,8 +30,15 @@
     },
     {
       "matches": ["https://*.quotex.com/*", "https://quotex.com/*", "https://*.qxbroker.com/*", "https://qxbroker.com/*", "https://*.quotex.io/*", "https://quotex.io/*", "https://*.market-qx.pro/*", "https://market-qx.pro/*"],
-      "js": ["core.js", "page.js", "preview.js", "content.js", "sound.js", "notify.js"],
+      "js": ["indicators-core.js", "core.js", "page.js", "preview.js", "content.js", "sound.js", "notify.js"],
       "run_at": "document_idle",
+      "all_frames": false
+    },
+    {
+      "matches": ["https://*.quotex.com/*", "https://quotex.com/*", "https://*.qxbroker.com/*", "https://qxbroker.com/*", "https://*.quotex.io/*", "https://quotex.io/*", "https://*.market-qx.pro/*", "https://market-qx.pro/*"],
+      "js": ["indicators-core.js", "indicators.js"],
+      "run_at": "document_idle",
+      "world": "MAIN",
       "all_frames": false
     }
   ]

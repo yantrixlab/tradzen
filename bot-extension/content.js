@@ -1312,7 +1312,7 @@
   @media (prefers-reduced-motion:reduce){:host(.sys) *,:host(.sys) *::before,:host(.sys) *::after{animation-duration:.001s!important;animation-iteration-count:1!important;transition-duration:.001s!important}:host(.sys) .scan i{animation:none}}
   `;
 
-  const TABS = [['bot', 'Bot'], ['pairs', 'Pairs'], ['log', 'Log'], ['set', 'Settings']];
+  const TABS = [['bot', 'Bot'], ['pairs', 'Pairs'], ['ind', 'Indicators'], ['set', 'Settings']];
   let host, root, bodyEl;
   function mount() {
     if (host) return;
@@ -1535,6 +1535,14 @@
     if (tf) S.trendScanned = Math.floor(nowS() / tf) * tf;                  // (your pick is not scanned away from at once)
     setStatus('idle', r.ok ? `Opened ${name}.` : `Could not open ${name}: ${r.why}`);
   }
+  /** The chart indicators (indicators-core.js): switched here or in Quotex's own Indicators panel, drawn by indicators.js. */
+  function indicatorsHtml() {
+    const I = window.TZB_IND;
+    if (!I) return '<div class="mut">Reload this tab to load the indicators.</div>';
+    return `<div class="log">${I.LIST.map((d) => { const on = I.isOn(d.id); return `<div class="it"><div class="row"><b>${esc(d.name)}</b><button class="btn" data-a="ind" data-v="${d.id}" aria-pressed="${on}">${on ? 'On ✓' : 'Off'}</button></div><small>${esc(d.about)}</small></div>`; }).join('')}</div>
+      <div class="mut sm">Drawn on your Quotex chart. The same switches are in Quotex's Indicators panel. They do not place trades, and no edge is proven for any of them.</div>`;
+  }
+  const activityHtml = () => `<details data-d="set:activity" ${isOpen('set:activity', false) ? 'open' : ''}><summary>Activity log</summary>${logHtml()}</details>`;
   function logHtml() {
     const rows = [...S.decisions].reverse().slice(0, 40);
     if (!rows.length) return '<div class="mut">No signals handled yet.</div>';
@@ -1825,6 +1833,7 @@
     w.classList.toggle('min', !!S.ui.min); host.classList.toggle('sys', S.ui.motion === 'system');
     host.style.display = S.locked === 'off' ? 'none' : '';                         // switched off by the admin: no window at all
     root.getElementById('tabs').style.display = S.locked ? 'none' : '';
+    try { localStorage.setItem('tzb.ind.locked', S.locked ? '1' : '0'); } catch (_) { /* storage blocked */ }     // indicators.js hides with the bot
     if (S.locked) { lastHtml = ''; bodyEl.innerHTML = '<div class="b"><div class="banner bad">Sign in again in the Tradzen Bot popup: your access token is not accepted.</div></div>'; return; }
     const scanning = stateOf()[1] === 'scan'; w.classList.toggle('scanning', scanning);
     { const pr = snapshot(false).pair || null, tfk = chartNow() || 0;
@@ -1835,13 +1844,14 @@
     chip.className = 'chip ' + (live ? 'livec' : 'demo'); chip.textContent = live ? 'REAL' : 'DEMO';
     root.getElementById('dot').className = 'dot ' + (S.killed ? 'bad' : S.cfg.enabled ? (live ? 'live' : 'run') : 'idle');
     root.getElementById('min').textContent = '▾';
+    if (S.ui.tab === 'log') S.ui.tab = 'bot';                  // (saved by a version that had a Log tab)
     const tab = S.ui.tab, idx = Math.max(0, TABS.findIndex(([id]) => id === tab));
     root.getElementById('ind').style.transform = `translateX(${idx * 100}%)`;
     root.querySelectorAll('.tab').forEach((b) => b.classList.toggle('on', b.dataset.v === tab));
     if (S.ui.min) { paintLive(); return; }                           // folded away by CSS; the content is refreshed when it is opened again
     const ae = root.activeElement, keep = ae && bodyEl.contains(ae) && /^(SELECT|INPUT|TEXTAREA)$/.test(ae.tagName);
     if (keep && !force && !S.settingsDirty) { paintLive(); return; } // never rebuild while a drop-down is open or a field is being edited
-    const html = `<div class="b">${tab === 'bot' ? botHtml() : tab === 'pairs' ? pairsHtml() : tab === 'log' ? logHtml() : settingsHtml()}</div>`;
+    const html = `<div class="b">${tab === 'bot' ? botHtml() : tab === 'pairs' ? pairsHtml() : tab === 'ind' ? indicatorsHtml() : settingsHtml() + activityHtml()}</div>`;
     if (html === lastHtml && !force) { paintLive(); return; }         // nothing changed: do not rebuild (it would close the sections you opened)
     const swap = lastTab !== tab;
     lastHtml = html; bodyEl.innerHTML = html;
@@ -1856,6 +1866,7 @@
     const el = e.target.closest('[data-a]'); if (!el || el.disabled || S.locked) return;
     const a = el.dataset.a, v = el.dataset.v;
     if (a === 'tab') { S.ui.tab = v; store.set({ ui: S.ui }); render(true); if (v === 'set') loadStrategies(false); }
+    else if (a === 'ind') { const I = window.TZB_IND; if (I) I.setOn(v, !I.isOn(v)); render(true); }
     else if (a === 'acct') { await chooseAccount(v); render(true); }
     else if (a === 'scan') { scanNow(); render(true); }
     else if (a === 'sort') { S.cfg.pairSort = v; await saveCfg(); render(true); }

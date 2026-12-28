@@ -5,7 +5,7 @@ const fs = require('fs');
 const { build, JSDOM } = require('./test_fixture.js');
 if (!JSDOM) { console.log('flow tests skipped (jsdom not installed; set JSDOM_PATH)'); process.exit(0); }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const code = ['core.js', 'page.js', 'book.js', 'preview.js', 'content.js'].map((f) => fs.readFileSync(__dirname + '/' + f, 'utf8'));
+const code = ['indicators-core.js', 'core.js', 'page.js', 'book.js', 'preview.js', 'content.js'].map((f) => fs.readFileSync(__dirname + '/' + f, 'utf8'));
 
 const NOW = () => Date.now() / 1000;
 const signal = (o = {}) => ({
@@ -65,6 +65,19 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     assert.strictEqual(p.log.buy + p.log.sell, 0, 'looking never trades');
     over().shadowRoot.querySelector('.x').click(); await sleep(20);
     assert(!over() && p.mem.tzbPreview === false && /Show zone preview/.test(btn().textContent));
+  }
+
+  // ---- 0b. the Indicators tab (where the Log tab was): lists every indicator, switches it for this page; the log is under Settings
+  {
+    const p = await start(), shadow = () => p.d.getElementById('tzb-host').shadowRoot, c = () => shadow().getElementById('c');
+    assert.deepStrictEqual([...shadow().querySelectorAll('.tab')].map((b) => b.textContent), ['Bot', 'Pairs', 'Indicators', 'Settings']);
+    shadow().querySelector('.tab[data-v="ind"]').click(); await sleep(20);
+    assert.strictEqual(c().querySelectorAll('[data-a="ind"]').length, p.w.TZB_IND.LIST.length);
+    c().querySelector('[data-v="wicks"]').click(); await sleep(20);
+    assert.strictEqual(p.w.TZB_IND.isOn('wicks'), true); assert(/On/.test(c().querySelector('[data-v="wicks"]').textContent));
+    c().querySelector('[data-v="wicks"]').click(); await sleep(20); assert.strictEqual(p.w.TZB_IND.isOn('wicks'), false);
+    p.bot.S.ui.tab = 'log'; p.bot.render(true); assert.strictEqual(p.bot.S.ui.tab, 'bot', 'a saved Log tab opens the Bot tab');
+    p.bot.S.ui.tab = 'set'; p.bot.render(true); assert(/Activity log/.test(c().textContent));
   }
 
   // ---- 1. demo, automatic: signal -> pair switched, stake and time set, Buy pressed, broker confirms, result recorded
