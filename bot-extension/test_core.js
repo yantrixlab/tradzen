@@ -295,6 +295,12 @@ assert.deepStrictEqual(C.parseOrders('balance/update', { liveBalance: 5 }), []);
     const two = C.normalizeAccount({ winSwitch: true, winSwitchAt: 2 }, 'demo');
     assert.deepStrictEqual([1, 2].map((n) => C.leavesOnWin(two, n)), [false, true]);
     assert.strictEqual(C.leavesOnWin(C.normalizeAccount({}, 'demo'), 5), false, 'off by default');
+    // late entry at the open price: half the candle, only once the price is back, and it ends with the candle
+    const late = C.normalizeAccount({}, 'demo'), live = C.normalizeAccount({}, 'live');
+    assert.deepStrictEqual([late.lateEntry, live.lateEntry], [true, false]);
+    assert.deepStrictEqual([C.lateLimit(late, { tf: 60 }), C.lateLimit(late, { tf: 60, late: true }), C.lateLimit(late, { tf: 15, late: true }), C.lateLimit(live, { tf: 60, late: true })], [8, 29, 8, 6]);
+    assert.deepStrictEqual([C.atOpen('CALL', { o: 10, c: 10 }), C.atOpen('CALL', { o: 10, c: 10.1 }), C.atOpen('PUT', { o: 10, c: 10.1 }), C.atOpen('PUT', { o: 10, c: 9.9 })], [true, false, true, false]);
+    assert.deepStrictEqual(C.expiryPlan(late, { tf: 60, late: true, target_t: 600, expire_t: 660 }, 'timer', 60, 612), { clock: true, until: 660 });
   }
   const mtg = C.normalizeAccount({ recovery: 'mtg', mtgSteps: 3 }, 'demo');
 

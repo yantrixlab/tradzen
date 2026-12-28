@@ -151,21 +151,22 @@
 
   async function handleSignal(ev) {
     if (S.locked) return;
-    if (!ev || ev.kind !== 'signal' || S.seen.has(String(ev.id))) return;
-    if (!ev.mtg) {                                                                   // one signal per candle: the server's own and the chart's answer are the same trade
+    if (!ev || ev.kind !== 'signal' || (!ev.late && S.seen.has(String(ev.id)))) return;      // (ev.late: the one that was waiting for its price)
+    if (!ev.mtg && !ev.late) {                                                                   // one signal per candle: the server's own and the chart's answer are the same trade
       const twin = `${ev.symbol}|${ev.tf}|${ev.target_t}|${C.strategyKey(ev)}`;
       if (S.seen.has(twin) || (!ev.chart && chartCovers(ev))) { S.seen.add(String(ev.id)); return; }
       S.seen.add(twin);
     }
-    if (!ev.mtg) { S.rx.n++; S.rx.last = nowS(); S.rx.lag = Math.max(0, nowS() - (ev.t || nowS())); if (acct().strategies.includes(C.strategyKey(ev))) S.rx.mine++; }        // (a recovery trade is the bot's own, not a signal that arrived)
+    if (!ev.mtg && !ev.late) { S.rx.n++; S.rx.last = nowS(); S.rx.lag = Math.max(0, nowS() - (ev.t || nowS())); if (acct().strategies.includes(C.strategyKey(ev))) S.rx.mine++; }        // (a recovery trade is the bot's own, not a signal that arrived)
     learn(ev);
-    let as = ev.mtg ? null : await lastTradeDone(ev);                              // (the books with the last trade's result read off its candle)
+    let as = ev.mtg || ev.late ? null : await lastTradeDone(ev);                              // (the books with the last trade's result read off its candle)
     if (!ev.mtg && S.left && S.left.symbol === ev.symbol && (ev.target_t || nowS()) <= S.left.until) {   // (the pair the run has just left: its signal for this moment is let go)
       S.seen.add(String(ev.id)); logDecision(ev, { action: 'skip', code: 'moved', why: 'Just lost on this pair: the bot is moving to another one.' }); return;
     }
     const snap = snapshot();
     if (S.busyExec || S.awaiting) { S.seen.add(String(ev.id)); logDecision(ev, { action: 'skip', code: 'busy', why: 'Still working on the previous signal.' }); return; }
-    const d = decideNow(ev, snap, true, as);
+    const d = decideNow(ev, snap, !ev.late, as);
+    if (waitForOpen(ev, d, snap)) { S.seen.add(String(ev.id)); render(); return; }
     if (d.code === 'late' || d.code === 'expired' || d.code === 'duplicate') { S.seen.add(String(ev.id)); if (d.code !== 'duplicate') logDecision(ev, d); return; }
     S.seen.add(String(ev.id));
     // signals that could never be traded here go to the log only: another strategy's, and another timeframe's while this chart is judged on its own
@@ -186,8 +187,9 @@
         if (!same) plan = await prepare(ev);
       }
       if (!plan.ok) { fail(ev, plan); return; }
+      if (ev.late && !priceBack(ev)) { armLate(ev); return; }                  // it left the open while the page was being set: wait again
       if (acct().mode === 'confirm') {
-        const until = (ev.target_t || nowS()) + acct().maxLate;
+        const until = (ev.target_t || nowS()) + C.lateLimit(acct(), ev);
         S.awaiting = { ev, plan, until };
         S.busyExec = false;
         logDecision(ev, plan.d, { note: 'waiting for you to press Take trade' });
@@ -196,6 +198,7 @@
       }
       let how = '';
       if (ev.early) how = `${Math.max(0, ev.target_t - window.TZB_BOOK.clockNow(ev.symbol)).toFixed(1)} s before the signal candle closed`;
+      else if (ev.late) how = `late, at the open price or better, ${Math.round(nowS() - ev.target_t)} s into the candle`;
       else if (acct().waitPrice && !ev.mtg) {
         how = await betterPrice(ev, plan);
         if (how === null) { logDecision(ev, plan.d, { note: 'not placed: the bot was stopped while it waited for a better price' }); return; }
@@ -392,7 +395,7 @@
         Object.assign(plan, { sec: b.sec, clock: b.clock, until: b.until });
       }
     }
-    if (nowS() - (ev.target_t || nowS()) > acct().maxLate) return fail(ev, { step: 'late', why: `Too slow: more than ${acct().maxLate} s passed since the entry moment.` });
+    if (nowS() - (ev.target_t || nowS()) > C.lateLimit(acct(), ev)) return fail(ev, { step: 'late', why: `Too slow: more than ${Math.round(C.lateLimit(acct(), ev))} s passed since the entry moment.` });
     let bad = readiness(ev, plan);
     const shown = bad ? page.stakeNow() : null;
     if (shown !== null && shown < plan.stake) {                      // the box took the stake and lowered it a moment later: Quotex's ceiling?
@@ -549,7 +552,7 @@
     if (!symbol || !tf) return;
     const now = book.now(symbol), rows = book.candles(symbol, tf, 700).filter((c) => c.t + tf <= now), last = rows[rows.length - 1];
     if (!last || !last.ok) return;
-    const stamp = `${symbol}|${tf}|${key}|${last.t}`, late = nowS() - (last.t + tf) > acct().maxLate, visit = S.hunt && S.hunt.name ? S.hunt : null;
+    const stamp = `${symbol}|${tf}|${key}|${last.t}`, late = nowS() - (last.t + tf) > C.lateLimit(acct(), { tf, late: true }), visit = S.hunt && S.hunt.name ? S.hunt : null;
     if (stamp === S.judgedStamp || (late && !visit)) return;               // (an old candle could not be traded: it is only asked about to rank a tab the scan is looking at)
     if (visit && book.heard(symbol) * 1000 < visit.since - 1500) return;   // (wait for this tab's own prices: what the book holds from the last visit is stale)
     S.judging = true;
@@ -571,6 +574,42 @@
       if (j.signal && !late) await handleSignal(j.signal);
     } finally { S.judging = false; render(); }
   }
+  // ------------------------------------------------------------------ late entry at the open price
+  /** "Late entry at the open price". A signal whose candle is already running (the bot has just come to this chart, or the last result was slow) is not chased: it waits, in
+   *  the first half of the candle, for the price to come back to the candle's open or beyond it on the good side, and is placed then. It never comes back: no trade. */
+  const runningCandle = (ev) => (window.TZB_BOOK ? window.TZB_BOOK.candles(ev.symbol, ev.tf || 60, 2).find((r) => r.t === ev.target_t) : null);
+  const priceBack = (ev) => C.atOpen(ev.direction, runningCandle(ev));
+  /** Is `d`, the answer for this signal, one that waiting for the open price can put right? Then it waits. */
+  function waitForOpen(ev, d, snap) {
+    const a = acct(), tf = ev.tf || 60;
+    if (ev.late || ev.mtg || ev.early || !a.lateEntry || tf < 60 || !ev.target_t || ev.symbol !== pageSymbol()) return false;
+    if (nowS() - ev.target_t >= C.lateWindow(tf) || !runningCandle(ev)) return false;
+    const ending = S.ledger.some((t) => t.account === S.cfg.account && t.status === 'open' && t.expireAt <= nowS() + 5);
+    if (!(d.code === 'late' || (d.code === 'busy' && ending))) return false;
+    const then = decideNow({ ...ev, late: true }, snap, false);
+    if (then.action !== 'trade' && then.code !== 'busy') return false;           // some other rule says no: that is the reason to log
+    armLate(ev);
+    return true;
+  }
+  function armLate(ev) {
+    S.lateWait = { ev: { ...ev, late: true }, until: ev.target_t + C.lateWindow(ev.tf || 60) };
+    const c = runningCandle(ev);
+    setStatus('work', `${ev.direction} ${ev.name || ev.symbol}: waiting for the price to come back to the open${c ? ' (' + price(c.o) + ')' : ''}…`);
+  }
+  async function lateEntry() {
+    const w = S.lateWait;
+    if (!w) return;
+    const ev = w.ev, drop = (code, why) => { S.lateWait = null; logDecision(ev, { action: 'skip', code, why }); setStatus('skip', `Skipped ${ev.name || ev.symbol}: ${why}`); render(); };
+    if (!S.cfg.enabled || S.killed || !acct().lateEntry) { S.lateWait = null; return; }
+    if (ev.symbol !== pageSymbol()) return drop('moved', 'The chart moved to another pair while it waited for the open price.');
+    if (nowS() > w.until) return drop('no-open', 'The price did not come back to the candle\'s open in its first half, so no trade.');
+    if (S.busyExec || S.awaiting || S.pending || S.switching || !priceBack(ev)) return;
+    const d = decideNow(ev, snapshot(), false);
+    if (d.action !== 'trade') return d.code === 'busy' ? undefined : drop(d.code, d.why);
+    S.lateWait = null;
+    await handleSignal(ev);
+  }
+
   // ------------------------------------------------------------------ entering before the close
   /** "Enter before the close": waiting for the signal candle to close, asking the server and then setting the page costs a second or two of the trade candle. With this on, the
    *  running candle is looked at while it still runs: when it meets the rule (worked out here, as the meter does), the server is asked what it would say if the candle closed as it
@@ -716,6 +755,7 @@
    *  (core.pairRead), and the chart goes to the best one. A signal met on the way is taken at once. A pair where a set-up has started (core.setupStarted) is given a little
    *  longer. With "Trending charts only" on, the scan also runs as soon as the chart on screen goes sideways or its trend turns. Never while a trade is open or being placed. */
   async function scanPairs() {
+    if (S.lateWait) return;
     const a = acct(), idle = a.autoSwitch || movedAway();
     if (!(idle || a.trendOnly || (S.hunt && S.hunt.manual)) || !S.cfg.enabled || S.killed) { S.scan = null; S.hunt = null; return; }      // (a scan you asked for runs whatever is switched off)
     if (S.busyExec || S.awaiting || S.pending || S.ledger.some((t) => t.status === 'open' && t.expireAt > nowS() - 5)) { S.hunt = null; return; }      // a trade: the scan ends where it is
@@ -1655,6 +1695,7 @@
     if (a.earlyEntry) entry += sel('How early', 'earlySec', [[1, '1 second'], [2, '2 seconds'], [3, '3 seconds']], a.earlySec, 'the candle can still turn in that moment');
     entry += fr('Marginal entry', chk('waitPrice', a.waitPrice), a.waitPrice ? 'waits for a better price, then takes it anyway' : 'off: enters as the candle opens');
     if (a.waitPrice) entry += sel('Wait at most', 'waitSec', [[2, '2 s'], [3, '3 s'], [5, '5 s'], [8, '8 s']], a.waitSec, 'for a price better than the open');
+    entry += fr('Late entry at the open price', chk('lateEntry', a.lateEntry), a.lateEntry ? 'a signal missed at the open waits, for half the candle, until the price is back at the open or better (1 min charts and longer)' : 'off: a missed signal is skipped');
     entry += fr('Latest entry (s)', num('maxLate', a.maxLate), 'after the signal') + fr('Seconds between trades', num('cooldown', a.cooldown));
 
     // ---- daily limits
@@ -2031,11 +2072,12 @@
     setInterval(tick, 1000);
     setInterval(() => { judgeChart().catch(() => {}).then(scanPairs).catch(() => {}); }, 100);      // often: the trade has to go in as the candle opens
     setInterval(() => { earlyEntry().catch(() => {}); }, 100);
+    setInterval(() => { lateEntry().catch(() => {}); }, 100);
     setInterval(() => { recoveryAtOpen().catch(() => {}); }, 100);
     setInterval(() => { tidyTabs().catch(() => {}); }, 1000);
     setInterval(() => { try { paintMeter(); } catch (_) { /* the next one */ } }, 200);
     setInterval(() => { report().catch(() => {}); }, 4000);
-    window.__tzb = { leavePair, checkAccess, earlyEntry, recoveryAtOpen, scanPairs, tidyTabs, paintMeter, betterPrice, judgeChart, playBeam, toast, testTap, paintLive, voice, S, decideNow, handleSignal, onHook, poll, tick, report, render, loadStrategies, kill, setEnabled, chooseAccount, fire, prepare };      // for the tests and for debugging in the console
+    window.__tzb = { leavePair, checkAccess, earlyEntry, lateEntry, recoveryAtOpen, scanPairs, tidyTabs, paintMeter, betterPrice, judgeChart, playBeam, toast, testTap, paintLive, voice, S, decideNow, handleSignal, onHook, poll, tick, report, render, loadStrategies, kill, setEnabled, chooseAccount, fire, prepare };      // for the tests and for debugging in the console
     render(true);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();

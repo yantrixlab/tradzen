@@ -476,6 +476,25 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     assert.strictEqual(p.log.buy, 1, 'no repeat in a sideways market');
     assert(/the market is sideways now, so no CALL again/.test(p.bot.S.status.text), p.bot.S.status.text);
   }
+  // ---- late entry at the open price: a signal missed at the open waits for the price to come back, and only in the first half of its candle
+  {
+    const run = async (age, id) => {
+      const p = await rig({ lateEntry: true, expiry: 'fixed', expirySec: 60 }), at = NOW() - age, o = { price: 10.2 };
+      p.w.TZB_BOOK.candles = () => [{ t: at, o: 10, h: 10.3, l: 9.8, c: o.price, ok: true }];
+      await p.page.selectPair('USD/DZD (OTC)', { add: false });             // the chart the bot is on
+      await p.bot.handleSignal(signal({ id, target_t: at, t: at, expire_t: at + 60 }));
+      return { p, o };
+    };
+    const { p, o } = await run(12, 960);
+    await sleep(250);
+    assert.strictEqual(p.log.buy, 0, 'a CALL is not bought above the open');
+    assert(/waiting for the price to come back to the open/.test(p.bot.S.status.text), p.bot.S.status.text);
+    o.price = 9.95;
+    assert.strictEqual((await p.confirm(1)).symbol, 'USDDZD_otc', 'taken once the price is back under the open');
+    const over = await run(40, 961); over.o.price = 9.9; await sleep(250);
+    assert.strictEqual(over.p.log.buy, 0, 'past the first half of the candle: no trade');
+    assert.strictEqual(over.p.bot.S.decisions.at(-1).code, 'late');
+  }
   // ---- 9b. recovery at the open: a losing trade gets its recovery trade made ready in its last seconds, and it is pressed as soon as the candle has closed against it
   const atOpen = async (demo, id) => {
     const p = await rig({ recovery: 'mtg', mtgSteps: 2, ...demo });

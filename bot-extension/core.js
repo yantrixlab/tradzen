@@ -25,12 +25,12 @@
 
   const DEFAULT_ACCOUNT = {
     demo: {
-      mode: 'auto', stakeKind: 'fixed', stake: 1, stakePct: 1, maxStake: 10, maxStakePct: 100, recovery: 'off', mtgSteps: 1, mtgWhen: 'next', mtgAim: 'loss', mtgAtOpen: true, mtgSwitch: false, mtgSwitchAt: 2, mtgSwitchEach: true, winSwitch: false, winSwitchAt: 1,
+      mode: 'auto', stakeKind: 'fixed', stake: 1, stakePct: 1, maxStake: 10, maxStakePct: 100, recovery: 'off', mtgSteps: 1, mtgWhen: 'next', mtgAim: 'loss', mtgAtOpen: true, mtgSwitch: false, mtgSwitchAt: 2, mtgSwitchEach: true, winSwitch: false, winSwitchAt: 1, lateEntry: true,
       timeMode: 'auto', autoSwitch: false, switchAfter: 3, winRest: true, trendOnly: true, closeTabs: true, waitPrice: false, waitSec: 3, earlyEntry: false, earlySec: 1, testing: false, proof: 'off', minSample: 30, minPayout: 70, tiers: 'AB', otc: true, live: true, allow: '', block: '', strategies: [],
       maxTrades: 50, maxLosses: 5, dailyLoss: 0, targetKind: 'amount', dailyTarget: 0, dailyTargetPct: 0, cooldown: 0, maxLate: 8, followGuard: true, followChart: true, expiry: 'candle', expirySec: 60,
     },
     live: {
-      mode: 'confirm', stakeKind: 'fixed', stake: 1, stakePct: 1, maxStake: 2, maxStakePct: 2, recovery: 'off', mtgSteps: 1, mtgWhen: 'next', mtgAim: 'loss', mtgAtOpen: false, mtgSwitch: false, mtgSwitchAt: 2, mtgSwitchEach: true, winSwitch: false, winSwitchAt: 1,
+      mode: 'confirm', stakeKind: 'fixed', stake: 1, stakePct: 1, maxStake: 2, maxStakePct: 2, recovery: 'off', mtgSteps: 1, mtgWhen: 'next', mtgAim: 'loss', mtgAtOpen: false, mtgSwitch: false, mtgSwitchAt: 2, mtgSwitchEach: true, winSwitch: false, winSwitchAt: 1, lateEntry: false,
       timeMode: 'auto', autoSwitch: false, switchAfter: 3, winRest: true, trendOnly: true, closeTabs: true, waitPrice: false, waitSec: 3, earlyEntry: false, earlySec: 1, testing: false, proof: 'proven', minSample: 100, minPayout: 80, tiers: 'A', otc: true, live: true, allow: '', block: '', strategies: [],
       maxTrades: 10, maxLosses: 2, dailyLoss: 5, targetKind: 'amount', dailyTarget: 0, dailyTargetPct: 0, cooldown: 60, maxLate: 6, followGuard: true, followChart: true, expiry: 'candle', expirySec: 60,
     },
@@ -46,7 +46,8 @@
   /** How the end of a trade is to be put into Quotex's time box. In clock mode the box holds the moment it ends (whole minutes), so it ends exactly with its candle. boxMode: what the box
    *  shows now; sec: the length decide() chose; now: the server's clock. out: { clock: false, why? } = set a duration, or { clock: true, until }. */
   function expiryPlan(a, ev, boxMode, sec, now) {
-    if (!(a.timeMode === 'clock' || (a.timeMode === 'auto' && boxMode === 'clock'))) return { clock: false };
+    // a late entry has to end with its candle, and Quotex's timer only takes set lengths: it always uses the clock
+    if (!((ev.late && a.expiry === 'candle') || a.timeMode === 'clock' || (a.timeMode === 'auto' && boxMode === 'clock'))) return { clock: false };
     const tf = ev.tf || 60, close = ev.expire_t || (ev.target_t || Math.floor(now / tf) * tf) + tf;
     const len = a.expiry === 'candle' ? tf : sec, until = close - tf + len;
     if (len < 60 || until % 60 !== 0 || until <= now) return { clock: false, why: 'Clock mode ends on whole minutes and this trade does not, so the timer is used.' };
@@ -54,6 +55,14 @@
   }
 
   const strategyKey = (ev) => (ev && ev.strategy_id !== undefined && ev.strategy_id !== null ? String(ev.strategy_id) : norm((ev && ev.strategy) || ''));
+
+  // ------------------------------------------------------------------ late entry at the open price
+  /** "Late entry at the open price": a signal missed at the open may still be taken in the first half of its candle (30 s of a 1 minute one, less a second to press). */
+  const lateWindow = (tf) => tf / 2 - 1;
+  /** Seconds after the entry moment in which this signal may still be placed. `ev.late` is set only once the price has come back. */
+  const lateLimit = (a, ev) => (ev.late && a.lateEntry && (ev.tf || 60) >= 60 ? Math.max(a.maxLate, lateWindow(ev.tf || 60)) : a.maxLate);
+  /** Is the running candle at its open or better: at or under it for a CALL, at or over it for a PUT? */
+  const atOpen = (side, candle) => !!candle && (side === 'CALL' ? candle.c <= candle.o : candle.c >= candle.o);
 
   /** Every stored setting goes through here, so a bad or hand-edited value can never make the bot riskier than its limits say. */
   function normalizeAccount(raw, kind) {
@@ -64,7 +73,7 @@
       recovery: oneOf(r.recovery, RECOVERY, d.recovery), mtgSteps: Math.round(num(r.mtgSteps, d.mtgSteps, 0, 3)),          // 0 = no limit (MTG only)
       mtgWhen: oneOf(r.mtgWhen, MTG_WHEN, d.mtgWhen), mtgAim: oneOf(r.mtgAim, AIMS, d.mtgAim), mtgAtOpen: bool(r.mtgAtOpen, d.mtgAtOpen),
       mtgSwitch: bool(r.mtgSwitch, d.mtgSwitch), mtgSwitchAt: Math.round(num(r.mtgSwitchAt, d.mtgSwitchAt, 1, 4)), mtgSwitchEach: bool(r.mtgSwitchEach, d.mtgSwitchEach),
-      winSwitch: bool(r.winSwitch, d.winSwitch), winSwitchAt: Math.round(num(r.winSwitchAt, d.winSwitchAt, 1, 3)),
+      lateEntry: bool(r.lateEntry, d.lateEntry), winSwitch: bool(r.winSwitch, d.winSwitch), winSwitchAt: Math.round(num(r.winSwitchAt, d.winSwitchAt, 1, 3)),
       timeMode: oneOf(r.timeMode, TIME_MODES, d.timeMode), autoSwitch: bool(r.autoSwitch, d.autoSwitch), closeTabs: bool(r.closeTabs, d.closeTabs), switchAfter: Math.round(num(r.switchAfter, d.switchAfter, 1, 20)),
       winRest: bool(r.winRest, d.winRest), trendOnly: bool(r.trendOnly, d.trendOnly),
       waitPrice: bool(r.waitPrice, d.waitPrice), waitSec: Math.round(num(r.waitSec, d.waitSec, 1, 20)),
@@ -431,7 +440,7 @@
     if (kind === 'live' && !(armedUntil && armedUntil > now)) return SKIP('not-armed', 'Live trading is locked. Arm it in the panel first (it unlocks for a limited time only).');
     if (seen && seen.has(String(ev.id))) return SKIP('duplicate', 'Already handled this signal.');
     const age = now - (ev.target_t || ev.t || now);
-    if (age > a.maxLate) return SKIP('late', `Too late: the entry moment was ${Math.round(age)} s ago (limit ${a.maxLate} s), so the trade would not match what the strategy measured.`);
+    if (age > lateLimit(a, ev)) return SKIP('late', `Too late: the entry moment was ${Math.round(age)} s ago (limit ${a.maxLate} s), so the trade would not match what the strategy measured.`);
     if (age < -5) return SKIP('early', `The entry moment is ${Math.round(-age)} s away: trading now would be on the wrong candle.`);
     if (ev.expire_t && ev.expire_t - now < 5) return SKIP('expired', 'The candle this signal is about is already over.');
     if (ev.direction !== 'CALL' && ev.direction !== 'PUT') return SKIP('no-side', 'The signal says SKIP: no side to take.');
@@ -786,6 +795,6 @@
     return null;
   }
 
-  const api = { restUntil, trendBroke, lostOn, wonOn, leavesOnWin, rankPairs, PAIR_SORTS, KOKORO_VOICES, kokoroVoice, TARGET_KINDS, dayStart, targetOf, rankVoices, pickVoice, pauseReason, expiryPlan, setupState, wickShape, wickRead, timesText, setupStarted, switchCandidates, pairRead, noLimit, leavesPair, RECOVERY, FIB, ladderState, recoveryStake, ladderPlan, recoveryName, DEFAULT_ACCOUNT, DEFAULT_GLOBAL, PROOF, MODES, STAKE_KINDS, normalizeAccount, normalizeConfig, breakEven, wilson, recordOf, proofOf, explain, dayKey, todayStats, decide, settle, parseOrders, pct, money, norm, reportDelta, decisionKey, strategyKey, speech };
+  const api = { restUntil, trendBroke, lateWindow, lateLimit, atOpen, lostOn, wonOn, leavesOnWin, rankPairs, PAIR_SORTS, KOKORO_VOICES, kokoroVoice, TARGET_KINDS, dayStart, targetOf, rankVoices, pickVoice, pauseReason, expiryPlan, setupState, wickShape, wickRead, timesText, setupStarted, switchCandidates, pairRead, noLimit, leavesPair, RECOVERY, FIB, ladderState, recoveryStake, ladderPlan, recoveryName, DEFAULT_ACCOUNT, DEFAULT_GLOBAL, PROOF, MODES, STAKE_KINDS, normalizeAccount, normalizeConfig, breakEven, wilson, recordOf, proofOf, explain, dayKey, todayStats, decide, settle, parseOrders, pct, money, norm, reportDelta, decisionKey, strategyKey, speech };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.TZB_CORE = api;
 })(typeof window !== 'undefined' ? window : globalThis);
