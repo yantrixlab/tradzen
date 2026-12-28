@@ -280,11 +280,21 @@ assert.deepStrictEqual(C.parseOrders('balance/update', { liveBalance: 5 }), []);
   }
   {                                                                // change pair on a loss: off unless ticked, after the first or the second lost trade of a run
     assert.deepStrictEqual([off.mtgSwitch, off.mtgSwitchAt], [false, 2]);
-    assert.strictEqual(C.normalizeAccount({ mtgSwitchAt: '7' }, 'demo').mtgSwitchAt, 2);
+    assert.strictEqual(C.normalizeAccount({ mtgSwitchAt: '7' }, 'demo').mtgSwitchAt, 4);
     const second = C.normalizeAccount({ recovery: 'mtg', mtgSwitch: true }, 'demo'), first = C.normalizeAccount({ recovery: 'fib', mtgSwitch: true, mtgSwitchAt: '1' }, 'demo');
     assert.deepStrictEqual([0, 1, 2, 3].map((n) => C.leavesPair(second, n)), [false, false, true, true]);
     assert.deepStrictEqual([0, 1].map((n) => C.leavesPair(first, n)), [false, true]);
     assert.strictEqual(C.leavesPair(C.normalizeAccount({ mtgSwitch: true }, 'demo'), 3), false, 'no recovery, no switching');
+    const third = C.normalizeAccount({ recovery: 'mtg', mtgSteps: 3, mtgSwitch: true, mtgSwitchAt: 3 }, 'demo'), short = C.normalizeAccount({ recovery: 'mtg', mtgSteps: 1, mtgSwitch: true, mtgSwitchAt: 4 }, 'demo');
+    assert.deepStrictEqual([2, 3].map((n) => C.leavesPair(third, n)), [false, true]);
+    assert.strictEqual(C.leavesPair(short, 2), true, 'never later than the last trade of the run');
+    // "change pair on a win": wins in a row on one chart; a loss or another chart ends the row, a draw does not
+    const row = (ts, symbol, status) => ({ account: 'demo', ts, symbol, status }), book = [row(1, 'A', 'loss'), row(2, 'A', 'win'), row(3, 'A', 'draw'), row(4, 'A', 'win')];
+    assert.strictEqual(C.wonOn(book, 'demo', book[3]), 2);
+    assert.strictEqual(C.wonOn([...book, row(5, 'B', 'win'), row(6, 'A', 'win')], 'demo', row(6, 'A', 'win')), 1, 'a trade elsewhere ends the row');
+    const two = C.normalizeAccount({ winSwitch: true, winSwitchAt: 2 }, 'demo');
+    assert.deepStrictEqual([1, 2].map((n) => C.leavesOnWin(two, n)), [false, true]);
+    assert.strictEqual(C.leavesOnWin(C.normalizeAccount({}, 'demo'), 5), false, 'off by default');
   }
   const mtg = C.normalizeAccount({ recovery: 'mtg', mtgSteps: 3 }, 'demo');
 

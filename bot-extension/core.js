@@ -25,12 +25,12 @@
 
   const DEFAULT_ACCOUNT = {
     demo: {
-      mode: 'auto', stakeKind: 'fixed', stake: 1, stakePct: 1, maxStake: 10, maxStakePct: 100, recovery: 'off', mtgSteps: 1, mtgWhen: 'next', mtgAim: 'loss', mtgAtOpen: true, mtgSwitch: false, mtgSwitchAt: 2, mtgSwitchEach: true,
+      mode: 'auto', stakeKind: 'fixed', stake: 1, stakePct: 1, maxStake: 10, maxStakePct: 100, recovery: 'off', mtgSteps: 1, mtgWhen: 'next', mtgAim: 'loss', mtgAtOpen: true, mtgSwitch: false, mtgSwitchAt: 2, mtgSwitchEach: true, winSwitch: false, winSwitchAt: 1,
       timeMode: 'auto', autoSwitch: false, switchAfter: 3, winRest: true, trendOnly: true, closeTabs: true, waitPrice: false, waitSec: 3, earlyEntry: false, earlySec: 1, testing: false, proof: 'off', minSample: 30, minPayout: 70, tiers: 'AB', otc: true, live: true, allow: '', block: '', strategies: [],
       maxTrades: 50, maxLosses: 5, dailyLoss: 0, targetKind: 'amount', dailyTarget: 0, dailyTargetPct: 0, cooldown: 0, maxLate: 8, followGuard: true, followChart: true, expiry: 'candle', expirySec: 60,
     },
     live: {
-      mode: 'confirm', stakeKind: 'fixed', stake: 1, stakePct: 1, maxStake: 2, maxStakePct: 2, recovery: 'off', mtgSteps: 1, mtgWhen: 'next', mtgAim: 'loss', mtgAtOpen: false, mtgSwitch: false, mtgSwitchAt: 2, mtgSwitchEach: true,
+      mode: 'confirm', stakeKind: 'fixed', stake: 1, stakePct: 1, maxStake: 2, maxStakePct: 2, recovery: 'off', mtgSteps: 1, mtgWhen: 'next', mtgAim: 'loss', mtgAtOpen: false, mtgSwitch: false, mtgSwitchAt: 2, mtgSwitchEach: true, winSwitch: false, winSwitchAt: 1,
       timeMode: 'auto', autoSwitch: false, switchAfter: 3, winRest: true, trendOnly: true, closeTabs: true, waitPrice: false, waitSec: 3, earlyEntry: false, earlySec: 1, testing: false, proof: 'proven', minSample: 100, minPayout: 80, tiers: 'A', otc: true, live: true, allow: '', block: '', strategies: [],
       maxTrades: 10, maxLosses: 2, dailyLoss: 5, targetKind: 'amount', dailyTarget: 0, dailyTargetPct: 0, cooldown: 60, maxLate: 6, followGuard: true, followChart: true, expiry: 'candle', expirySec: 60,
     },
@@ -63,7 +63,8 @@
       stake: num(r.stake, d.stake, 0.01, 100000), stakePct: num(r.stakePct, d.stakePct, 0.01, 100), maxStake: num(r.maxStake, d.maxStake, 0.01, 100000), maxStakePct: num(r.maxStakePct, d.maxStakePct, 0.01, 100),
       recovery: oneOf(r.recovery, RECOVERY, d.recovery), mtgSteps: Math.round(num(r.mtgSteps, d.mtgSteps, 0, 3)),          // 0 = no limit (MTG only)
       mtgWhen: oneOf(r.mtgWhen, MTG_WHEN, d.mtgWhen), mtgAim: oneOf(r.mtgAim, AIMS, d.mtgAim), mtgAtOpen: bool(r.mtgAtOpen, d.mtgAtOpen),
-      mtgSwitch: bool(r.mtgSwitch, d.mtgSwitch), mtgSwitchAt: Math.round(num(r.mtgSwitchAt, d.mtgSwitchAt, 1, 2)), mtgSwitchEach: bool(r.mtgSwitchEach, d.mtgSwitchEach),
+      mtgSwitch: bool(r.mtgSwitch, d.mtgSwitch), mtgSwitchAt: Math.round(num(r.mtgSwitchAt, d.mtgSwitchAt, 1, 4)), mtgSwitchEach: bool(r.mtgSwitchEach, d.mtgSwitchEach),
+      winSwitch: bool(r.winSwitch, d.winSwitch), winSwitchAt: Math.round(num(r.winSwitchAt, d.winSwitchAt, 1, 3)),
       timeMode: oneOf(r.timeMode, TIME_MODES, d.timeMode), autoSwitch: bool(r.autoSwitch, d.autoSwitch), closeTabs: bool(r.closeTabs, d.closeTabs), switchAfter: Math.round(num(r.switchAfter, d.switchAfter, 1, 20)),
       winRest: bool(r.winRest, d.winRest), trendOnly: bool(r.trendOnly, d.trendOnly),
       waitPrice: bool(r.waitPrice, d.waitPrice), waitSec: Math.round(num(r.waitSec, d.waitSec, 1, 20)),
@@ -270,7 +271,18 @@
   /** MTG with no step limit: the run goes on until everything lost has been won back. */
   const noLimit = (a) => a.recovery === 'mtg' && a.mtgSteps === 0;
   /** "Change pair on a loss": has the run lost enough to leave the pair? `lost` = trades of the run lost so far: 1 = the signal's trade, 2 = the first recovery trade too. */
-  const leavesPair = (a, lost) => a.recovery !== 'off' && a.mtgSwitch && lost >= a.mtgSwitchAt;
+  const leavesPair = (a, lost) => a.recovery !== 'off' && a.mtgSwitch && lost >= Math.min(a.mtgSwitchAt, noLimit(a) ? a.mtgSwitchAt : a.mtgSteps + 1);     // (never later than the run's last trade)
+  /** "Change pair on a win": the wins in a row just taken on the chart of `e`. A loss there, or a trade on another chart, ends the row; a draw neither counts nor ends it. */
+  function wonOn(trades, account, e) {
+    const rows = (trades || []).filter((t) => t.account === account && !t.test && t.ts <= e.ts && ['win', 'loss', 'draw'].includes(t.status)).sort((x, y) => y.ts - x.ts);
+    let won = 0;
+    for (const t of rows) {
+      if (t.symbol !== e.symbol || t.status === 'loss') break;
+      if (t.status === 'win') won++;
+    }
+    return won;
+  }
+  const leavesOnWin = (a, won) => !!a.winSwitch && won >= a.winSwitchAt;
   /** "Count on each chart": the trades of the run lost in a row on the chart of `e`, up to and with `e`. A draw neither counts nor ends the row. */
   function lostOn(trades, account, e) {
     const rows = (trades || []).filter((t) => t.account === account && !t.test && t.step !== undefined && t.ts <= e.ts && ['win', 'loss', 'draw'].includes(t.status)).sort((x, y) => y.ts - x.ts);
@@ -774,6 +786,6 @@
     return null;
   }
 
-  const api = { restUntil, trendBroke, lostOn, rankPairs, PAIR_SORTS, KOKORO_VOICES, kokoroVoice, TARGET_KINDS, dayStart, targetOf, rankVoices, pickVoice, pauseReason, expiryPlan, setupState, wickShape, wickRead, timesText, setupStarted, switchCandidates, pairRead, noLimit, leavesPair, RECOVERY, FIB, ladderState, recoveryStake, ladderPlan, recoveryName, DEFAULT_ACCOUNT, DEFAULT_GLOBAL, PROOF, MODES, STAKE_KINDS, normalizeAccount, normalizeConfig, breakEven, wilson, recordOf, proofOf, explain, dayKey, todayStats, decide, settle, parseOrders, pct, money, norm, reportDelta, decisionKey, strategyKey, speech };
+  const api = { restUntil, trendBroke, lostOn, wonOn, leavesOnWin, rankPairs, PAIR_SORTS, KOKORO_VOICES, kokoroVoice, TARGET_KINDS, dayStart, targetOf, rankVoices, pickVoice, pauseReason, expiryPlan, setupState, wickShape, wickRead, timesText, setupStarted, switchCandidates, pairRead, noLimit, leavesPair, RECOVERY, FIB, ladderState, recoveryStake, ladderPlan, recoveryName, DEFAULT_ACCOUNT, DEFAULT_GLOBAL, PROOF, MODES, STAKE_KINDS, normalizeAccount, normalizeConfig, breakEven, wilson, recordOf, proofOf, explain, dayKey, todayStats, decide, settle, parseOrders, pct, money, norm, reportDelta, decisionKey, strategyKey, speech };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.TZB_CORE = api;
 })(typeof window !== 'undefined' ? window : globalThis);

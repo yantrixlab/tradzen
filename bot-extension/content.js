@@ -251,6 +251,7 @@
     const views = (read ? [read] : ['win', 'loss']).map((result) => ({ trade: e, result,
       ledger: S.ledger.map((t) => (t === e ? { ...t, status: result, net: result === 'win' ? Math.round(t.stake * (t.payout || 0)) / 100 : -t.stake } : t)) }));
     if (views.some((v) => v.result === 'loss' && lossComesFirst(v))) return null;
+    if (views.some((v) => v.result === 'win' && C.leavesOnWin(acct(), C.wonOn(v.ledger, S.cfg.account, v.trade)))) return null;      // (this win moves the bot to another chart)
     const snap = snapshot(), ds = views.map((v) => decideNow(ev, snap, false, v));
     return ds.every((d) => d.action === 'trade' && d.stake === ds[0].stake) ? views[0] : null;
   }
@@ -639,16 +640,16 @@
     return !!last && C.leavesPair(a, lostFor(last));
   };
   /** "Change pair on a loss": the chart goes to the next open pair tab at once. The next recovery step waits there for a signal; nothing is repeated on the pair that lost. */
-  async function leavePair(e, lad) {
+  async function leavePair(e, lad, on = 'Lost') {
     const a = acct(), from = e.name || e.symbol, owed = lad.step ? ` ${C.money(lad.owed)} to win back:` : '';
     const bad = S.badTabs || (S.badTabs = {});
     const others = () => C.switchCandidates(a, page.tabs(), snapshot(false).pair).filter((t) => !page.sameName(t.name, from) && !(Date.now() - bad[t.name] < 600000));
     if (S.switching) await S.switching;
-    if (await moveDownList(from, `Lost on ${from}.${owed}`)) return;           // (no new scan: the next chart comes from the list)
+    if (await moveDownList(from, `${on} on ${from}.${owed}`)) return;           // (no new scan: the next chart comes from the list)
     const list = others();
     for (const next of list) {
       if (S.ledger.some((t) => t.status === 'open' && t.expireAt > nowS() - 5) || S.busyExec || S.awaiting || S.pending) return;
-      setStatus('idle', `Lost on ${from}.${owed} moving to ${next.name} and waiting for a signal.`);
+      setStatus('idle', `${on} on ${from}.${owed} moving to ${next.name} and waiting for a signal.`);
       S.switching = page.selectPair(next.name);
       let r;
       try { r = await S.switching; } finally { S.switching = null; S.scan = null; snapshot(); render(true); }
@@ -659,7 +660,7 @@
       bad[next.name] = Date.now();
     }
     S.left = null;                                                               // nowhere to go: the next signal is taken where it comes
-    setStatus('skip', `Lost on ${from}.${owed} no other pair tab to move to, so the bot waits for a new signal. Open more pair tabs on Quotex.`);
+    setStatus('skip', `${on} on ${from}.${owed} no other pair tab to move to, so the bot waits for a new signal. Open more pair tabs on Quotex.`);
   }
 
   // ------------------------------------------------------------------ nothing to trade here: look at another pair
@@ -921,6 +922,13 @@
     const q = S.shot && S.shot.sig === e.sig ? S.shot : null;
     if (q && q.firing) await q.firing;                                           // its recovery trade is being pressed this moment
     if (e.followed) return followedResult(e);
+    if (e.status === 'win' && S.cfg.enabled && !S.killed && !e.test && e.account === S.cfg.account && C.leavesOnWin(acct(), C.wonOn(S.ledger, S.cfg.account, e))) {
+      const run = ladderNow();                                                   // (a win that gave back only part of a run: what is owed goes with the bot)
+      S.left = { symbol: e.symbol, until: (e.expireAt || nowS()) + 5 };
+      await leavePair(e, run, 'Won');
+      if (acct().recovery !== 'off' && e.step !== undefined) await showNextStake(run, e.base || e.stake, e.payout);
+      return;
+    }
     if (!S.cfg.enabled || S.killed || e.test || e.step === undefined || e.account !== S.cfg.account || acct().recovery === 'off') return;
     if (q && q.making && e.status === 'loss') await q.making;                     // the answer it asked for just before the close
     const lad = ladderNow();
@@ -1282,6 +1290,17 @@
   .foot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px}.foot .dg{flex:none}
   .lnk{all:unset;cursor:pointer;color:var(--mut);font-size:11px;text-decoration:underline;text-underline-offset:2px;transition:color .2s}.lnk:hover{color:#fff}
   .dg{position:relative}.dg>summary{margin:0}.dg[open]{flex-basis:100%}.foot:has(.dg[open]){flex-wrap:wrap}.dg .diag{margin-top:4px}
+  .grp{margin:0 0 6px;border:1px solid var(--line);border-radius:12px;background:var(--s1);overflow:hidden;transition:border-color .2s}.grp[open]{border-color:rgba(139,123,255,.4)}
+  .grp>summary{padding:8px 10px;gap:9px}.grp>summary::before{order:3;margin-left:auto;margin-right:2px}
+  .grp>summary i{flex:none;width:26px;height:26px;border-radius:8px;display:grid;place-content:center;font-style:normal;font-size:13px;background:rgba(139,123,255,.16);color:#c9c1ff}
+  .grp>summary span{min-width:0;display:block}.grp>summary b{display:block;color:var(--tx);font-size:12px;font-weight:700}.grp>summary small{display:block;font-size:10px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .grp>div{padding:2px 10px 10px;border-top:1px solid var(--line)}
+  .grp h5{margin:10px 0 2px;font-size:9.5px;font-weight:750;letter-spacing:.09em;text-transform:uppercase;color:#8b7bff}
+  .fr:has(>input[type=checkbox]){grid-template-columns:minmax(0,1fr) auto}.fr.col{grid-template-columns:minmax(0,1fr);gap:5px}.fr select.wide,.btn.wide{width:100%;margin-top:6px}
+  .pick{display:flex;flex-wrap:wrap;gap:4px}
+  .pick button{all:unset;box-sizing:border-box;flex:1 1 auto;min-width:44px;text-align:center;cursor:pointer;padding:5px 9px;border-radius:8px;font-size:11px;font-weight:650;line-height:1.25;color:#aab3c5;background:rgba(255,255,255,.04);border:1px solid var(--line);transition:background .2s,color .2s,border-color .2s,transform .15s}
+  .pick button:hover{color:#fff;border-color:rgba(139,123,255,.55)}.pick button:active{transform:scale(.97)}.pick button:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+  .pick button.on{color:#fff;background:rgba(139,123,255,.24);border-color:var(--acc)}
   .fr{display:grid;grid-template-columns:minmax(0,1fr) 124px;align-items:center;gap:8px;padding:5px 0;border-top:1px solid var(--line)}.fr:first-child{border-top:0}
   .fr>span{color:#c3cbda;font-size:11.5px;font-weight:600;line-height:1.25}.fr>span small{display:block;color:var(--mut);font-weight:500;font-size:10px}
   .fr select,.fr input:not([type=checkbox]){width:100%}.fr input[type=checkbox]{justify-self:end}
@@ -1570,62 +1589,111 @@
   function settingsHtml() {
     const kind = S.cfg.account, a = S.cfg[kind];
     const fr = (label, ctl, sub) => `<div class="fr"><span>${label}${sub ? `<small>${sub}</small>` : ''}</span>${ctl}</div>`;
-    const sel = (k, opts, v) => `<select data-k="${k}">${opts.map(([val, t]) => `<option value="${val}" ${String(val) === String(v) ? 'selected' : ''}>${t}</option>`).join('')}</select>`;
+    // a choice shown as pills: the box holds the value and sends the same "change" a drop-down would (onClick, 'opt')
+    const pick = (label, attr, opts, v, sub) => `<div class="fr col"><span>${label}${sub ? `<small>${sub}</small>` : ''}</span><div class="pick" role="radiogroup" aria-label="${esc(label)}" ${attr}>${opts.map(([val, t]) => { const on = String(val) === String(v); return `<button type="button" role="radio" aria-checked="${on}" class="${on ? 'on' : ''}" data-a="opt" data-v="${val}">${t}</button>`; }).join('')}</div></div>`;
+    const sel = (label, k, opts, v, sub) => pick(label, `data-k="${k}"`, opts, v, sub);
     const num = (k, v) => `<input data-k="${k}" inputmode="decimal" value="${esc(v)}">`;
     const chk = (k, v) => `<input type="checkbox" data-k="${k}" ${v ? 'checked' : ''}>`;
     const txt = (k, v) => `<input data-k="${k}" value="${esc(v)}">`;
-    const lens = [5, 10, 15, 30, 45, 60, 120, 180, 300]; if (a.expiry === 'fixed' && !lens.includes(a.expirySec)) lens.push(a.expirySec); lens.sort((x, y) => x - y);
-    const lenOpts = `<select data-len><option value="candle" ${a.expiry === 'candle' ? 'selected' : ''}>Candle end</option>${lens.map((s) => `<option value="${s}" ${a.expiry === 'fixed' && a.expirySec === s ? 'selected' : ''}>${s < 60 ? s + ' sec' : s % 60 ? s + ' s' : s / 60 + ' min'}</option>`).join('')}</select>`;
-    let h = `<div class="mut sm" style="margin-bottom:3px">Settings for the <b>${kind.toUpperCase()}</b> account (the other one has its own). Live defaults are strict on purpose.</div><div class="stg" style="--i:0">`;
-    h += fr('Trade on', `<select data-acct><option value="demo" ${kind === 'demo' ? 'selected' : ''}>Quotex demo</option><option value="live" ${kind === 'live' ? 'selected' : ''}>Quotex real money</option></select>`);
-    h += fr('Strategy', stratSelect(a, '').html, 'one at a time');
-    h += fr('Mode', sel('mode', [['confirm', 'Ask me each trade'], ['auto', 'Fully automatic']], a.mode));
-    h += fr('Signals', sel('tiers', [['A', 'Best only (A)'], ['AB', 'A and B: more']], a.tiers));
-    h += fr('Lowest payout (%)', num('minPayout', a.minPayout));
-    h += fr('Close untradeable tabs', chk('closeTabs', a.closeTabs), 'payout under your lowest, or market closed');
-    h += fr('Switch pair if no setup', chk('autoSwitch', a.autoSwitch), 'scans every open tab, waits on the best one');
-    h += fr('Trending charts only', chk('trendOnly', a.trendOnly), 'no trade while sideways; scans for a trend when this one turns');
-    h += fr('Rest after two wins', chk('winRest', a.winRest), 'that chart sits out 2 candles');
-    if (a.autoSwitch || (a.recovery !== 'off' && a.mtgSwitch)) h += fr('Switch after', sel('switchAfter', [[1, '1 candle'], [2, '2 candles'], [3, '3 candles'], [5, '5 candles'], [10, '10 candles']], a.switchAfter), 'without a setup');
-    h += fr('Trade length', lenOpts);
-    h += fr('Time box', sel('timeMode', [['auto', 'As Quotex shows it'], ['clock', 'Clock: ends with the candle'], ['timer', 'Timer: a duration']], a.timeMode), 'under 1 minute is always a timer');
-    h += fr('Enter before the close', chk('earlyEntry', a.earlyEntry), a.earlyEntry ? 'the trade goes in as the signal candle is closing (zone strategies)' : 'off: waits for the candle to close');
-    if (a.earlyEntry) h += fr('How early', sel('earlySec', [[1, '1 second'], [2, '2 seconds'], [3, '3 seconds']], a.earlySec), 'the candle can still turn in that moment');
-    h += fr('Marginal entry', chk('waitPrice', a.waitPrice), a.waitPrice ? 'waits for a better price, then takes it anyway' : 'off: enters as the candle opens');
-    if (a.waitPrice) h += fr('Wait at most', sel('waitSec', [[2, '2 seconds'], [3, '3 seconds'], [5, '5 seconds'], [8, '8 seconds']], a.waitSec), 'for a price better than the open');
-    h += fr('Stake type', sel('stakeKind', [['fixed', 'Fixed amount'], ['percent', '% of balance'], ['advice', 'Money mgmt advice']], a.stakeKind));
-    if (a.stakeKind === 'fixed') h += fr('Stake', num('stake', a.stake)); else if (a.stakeKind === 'percent') h += fr('Stake (% of balance)', num('stakePct', a.stakePct));
-    h += fr('After a loss', sel('recovery', [['off', 'Same stake'], ['mtg', 'MTG: win it back'], ['fib', 'Fibonacci']], a.recovery));
+    const sub = (title) => `<h5>${title}</h5>`;
+    /** one group of settings: an icon, its name, and what it is set to now, readable while it is closed */
+    const group = (key, icon, title, now, inner, dflt) => `<details class="grp" data-d="${key}" ${isOpen(key, dflt) ? 'open' : ''}><summary><i>${icon}</i><span><b>${title}</b><small>${now}</small></span></summary><div>${inner}</div></details>`;
+    const times = [[1, '1'], [2, '2'], [3, '3']];
+    const name = a.recovery === 'off' ? '' : C.recoveryName(a);
+
+    // ---- trading
+    let trade = pick('Trade on', 'data-acct', [['demo', 'Quotex demo'], ['live', 'Quotex real money']], kind)
+      + `<div class="fr col"><span>Strategy<small>one at a time</small></span>${stratSelect(a, '').html}</div>`
+      + sel('Mode', 'mode', [['confirm', 'Ask me each trade'], ['auto', 'Fully automatic']], a.mode)
+      + `<button class="btn stop wide" data-a="strategies">Refresh the strategy list</button>`;
+
+    // ---- stake and recovery
+    let stake = sel('Stake type', 'stakeKind', [['fixed', 'Fixed amount'], ['percent', '% of balance'], ['advice', 'Money mgmt advice']], a.stakeKind);
+    if (a.stakeKind === 'fixed') stake += fr('Stake', num('stake', a.stake)); else if (a.stakeKind === 'percent') stake += fr('Stake (% of balance)', num('stakePct', a.stakePct));
+    stake += fr('Hard cap per trade', num('maxStake', a.maxStake)) + fr('Cap % of balance', num('maxStakePct', a.maxStakePct));
+    stake += sub('After a loss') + sel('Recovery', 'recovery', [['off', 'Same stake'], ['mtg', 'MTG: win it back'], ['fib', 'Fibonacci']], a.recovery);
     if (a.recovery !== 'off') {
-      h += fr('Recovery steps', sel('mtgSteps', [[1, '1 step'], [2, '2 steps'], [3, '3 steps'], ...(a.recovery === 'mtg' ? [[0, 'No limit']] : [])], a.mtgSteps), a.mtgSteps === 0 ? 'until the loss is won back' : '');
+      stake += sel('Recovery steps', 'mtgSteps', [...times, ...(a.recovery === 'mtg' ? [[0, 'No limit']] : [])], a.mtgSteps, a.mtgSteps === 0 ? 'until the loss is won back' : '');
       const once = C.noLimit(a);
-      h += fr('Recovery trade', sel('mtgWhen', [['next', once ? 'Once at once, then signal' : 'Next candle'], ['signal', 'Next signal']], a.mtgWhen),
+      stake += sel('Recovery trade', 'mtgWhen', [['next', once ? 'Once at once, then signal' : 'Next candle'], ['signal', 'Next signal']], a.mtgWhen,
         a.mtgWhen !== 'next' ? 'waits for a signal' : once ? 'one more at once; if that loses, waits for a new signal' : 'same pair and side, at once');
-      if (a.mtgWhen === 'next') h += fr('Recovery at the open', chk('mtgAtOpen', a.mtgAtOpen), a.mode !== 'auto' ? 'needs the Fully automatic mode' : a.mtgAtOpen ? 'made ready as a losing trade ends, pressed as the next candle opens' : 'off: waits for Quotex\'s result first');
-      h += fr('Change pair on a loss', chk('mtgSwitch', a.mtgSwitch), a.mtgSwitch ? 'the chart moves at once; the next step waits for a signal on another pair' : 'off: the run stays on its pair');
-      if (a.mtgSwitch) h += fr('Change after', sel('mtgSwitchAt', [[1, 'the first loss'], [2, `${C.recoveryName(a)} step 1 is lost`]], a.mtgSwitchAt));
-      if (a.mtgSwitch && a.mtgSwitchAt > 1) h += fr('Count on each chart', chk('mtgSwitchEach', a.mtgSwitchEach), a.mtgSwitchEach ? `every chart gets its trade and one ${C.recoveryName(a)} step, then the next chart` : 'off: after the first change, each loss moves on');
-      if (a.recovery === 'mtg') h += fr('A win gives back', sel('mtgAim', [['loss', 'Only the loss'], ['profit', 'Loss + profit']], a.mtgAim));
-      h += recoveryHtml(a);
+      if (a.mtgWhen === 'next') stake += fr('Recovery at the open', chk('mtgAtOpen', a.mtgAtOpen), a.mode !== 'auto' ? 'needs the Fully automatic mode' : a.mtgAtOpen ? 'made ready as a losing trade ends, pressed as the next candle opens' : 'off: waits for Quotex\'s result first');
+      if (a.recovery === 'mtg') stake += sel('A win gives back', 'mtgAim', [['loss', 'Only the loss'], ['profit', 'Loss + profit']], a.mtgAim);
+      stake += recoveryHtml(a);
     }
-    h += fr('Pause after losses', num('maxLosses', a.maxLosses), 'in a row, 0 = off');
-    h += fr('Daily loss limit', num('dailyLoss', a.dailyLoss), '0 = off');
-    h += fr('Profit target type', sel('targetKind', [['amount', 'Fixed amount'], ['percent', '% of balance']], a.targetKind));
-    h += fr(a.targetKind === 'percent' ? 'Daily profit target (%)' : 'Daily profit target', a.targetKind === 'percent' ? num('dailyTargetPct', a.dailyTargetPct) : num('dailyTarget', a.dailyTarget), targetHint(a));
-    if (kind === 'demo') h += fr('Keep trading past limits', chk('testing', a.testing), a.testing ? 'on: losses, daily limits, trade count and Trading guard do not pause the bot' : 'for testing on demo');
-    h += '</div>';
-    h += det('s:more', 'More limits and timing', fr('Max trades a day', num('maxTrades', a.maxTrades), '0 = off') + fr('Seconds between trades', num('cooldown', a.cooldown)) + fr('Latest entry (s)', num('maxLate', a.maxLate), 'after the signal') + fr('Hard cap per trade', num('maxStake', a.maxStake)) + fr('Cap % of balance', num('maxStakePct', a.maxStakePct)) + fr('Obey the Trading guard', chk('followGuard', a.followGuard)), false, 'sec');
-    h += det('s:pairs', 'Proof and pairs', fr('Proof needed', sel('proof', [['off', 'None (testing)'], ['breakeven', 'Above break-even'], ['proven', 'Proven']], a.proof)) + fr('Min settled trades', num('minSample', a.minSample)) + fr('OTC pairs', chk('otc', a.otc)) + fr('Real-market pairs', chk('live', a.live)) + fr('Only these pairs', txt('allow', a.allow), 'comma list') + fr('Never these pairs', txt('block', a.block)), false, 'sec');
-    h += det('s:tap', 'Test the Buy / Sell buttons', `<div class="mut sm">Taps the button once so you can watch the bot press it and Quotex take the trade. <b>DEMO account only</b>: stake ${C.money(Math.max(1, Math.min(S.cfg.demo.stake, S.cfg.demo.maxStake)))} (your demo stake), 15 seconds, on the pair open on this page. You are asked to confirm first.</div><div class="row" style="gap:6px;margin-top:6px"><button class="btn go" data-a="tap" data-v="CALL">Tap Buy</button><button class="btn dang" data-a="tap" data-v="PUT">Tap Sell</button></div>`, true, 'sec');
-    h += det('s:chart', 'Chart and strategy list', fr(`Follow my chart's timeframe`, chk('followChart', a.followChart), `now: ${chartNow() ? tfLabel(chartNow()) : 'unknown'}`) + `<div class="mut sm">Only signals for the timeframe your own Quotex chart is on are traded (15 s, 30 s, 1, 5 and 15 minute signals exist; a 15 s or 30 s chart gets its own fast signals for the pair that is open).</div><button class="btn stop" style="margin-top:6px" data-a="strategies">Refresh the strategy list</button>`, false, 'sec');
-    h += det('s:feed', 'Chart data (own feed)', `<div class="mut sm">The bot reads the prices and the candle history your Quotex tab already receives and offers them to your Tradzen server, so it needs no other extension. No login or password is sent. Your own orders and balance go separately, for your Trades page (switch: the extension popup).</div><div style="margin-top:6px"><button class="btn ${S.feed && S.feed.on === false ? '' : 'stop'}" data-a="ownfeed" data-v="${S.feed && S.feed.on === false ? 'on' : 'off'}">${S.feed && S.feed.on === false ? 'Switch the own feed on' : 'Switch the own feed off'}</button></div>`, false, 'sec');
-    h += det('s:look', 'Look and motion', fr('Animations', `<select data-ui="motion"><option value="full" ${S.ui.motion === 'system' ? '' : 'selected'}>Always on</option><option value="system" ${S.ui.motion === 'system' ? 'selected' : ''}>Follow my system setting</option></select>`, 'progress, scan line, pills') + `<div class="mut sm">If Windows has "Show animations" switched off, Chrome tells pages to hold still: with "Follow my system setting" the panel then stops its decorative motion (the progress bars keep moving).</div>`, false, 'sec');
-    h += det('s:voice', 'Voice', fr('Voice explanation', `<select data-g="voice"><option value="trades" ${S.cfg.voice === 'trades' ? 'selected' : ''}>Trades, results, stops</option><option value="all" ${S.cfg.voice === 'all' ? 'selected' : ''}>Also skipped signals</option><option value="off" ${S.cfg.voice === 'off' ? 'selected' : ''}>Off</option></select>`) + fr('Language', `<select data-g="voiceLang"><option value="en" ${S.cfg.voiceLang === 'en' ? 'selected' : ''}>English</option><option value="hi" ${S.cfg.voiceLang === 'hi' ? 'selected' : ''}>हिन्दी (Hindi)</option></select>`) + fr('How much it says', `<select data-g="voiceLength"><option value="short" ${S.cfg.voiceLength === 'short' ? 'selected' : ''}>Short: key points</option><option value="full" ${S.cfg.voiceLength === 'full' ? 'selected' : ''}>Full explanation</option></select>`) + fr('Voice', voiceSelect()) + `<div class="mut sm" data-voiceline>${voiceLine()}</div><button class="btn stop" style="margin-top:6px" data-a="voice">Test the voice</button>`, false, 'sec');
-    h += det('s:arm', 'Live arming', fr('Stay armed (minutes)', `<input data-g="armMinutes" value="${S.cfg.armMinutes}">`), false, 'sec');
-    h += det('s:check', 'Page check', `<button class="btn stop" data-a="check">Check this page now</button>${S.check ? `<div style="margin-top:6px">${S.check.map((r) => `<div class="${r.ok ? 'ok' : 'no'}">${r.ok ? '✓' : '✗'} ${esc(r.label)} <span class="mut">${esc(r.detail || '')}</span></div>`).join('')}</div>` : ''}`, false, 'sec');
-    h += det('s:sel', 'Page selectors', `<div class="mut sm">Only if a control is not found: a CSS selector per control; leave empty to find it by its text.</div>${['buy', 'sell', 'stake', 'time', 'pair'].map((k) => fr(k, `<input data-s="${k}" value="${esc(S.cfg.selectors[k] || '')}">`)).join('')}`, false, 'sec');
-    h += det('s:reset', 'Reset', `<button class="btn stop" data-a="reset">Reset this account's settings to defaults</button>`, false, 'sec');
-    return h;
+
+    // ---- pair switching
+    let pairs = sub('When to move') + fr('Change pair on a win', chk('winSwitch', a.winSwitch), a.winSwitch ? 'the chart moves to another pair' : 'off: stays on the winning pair');
+    if (a.winSwitch) pairs += sel('Wins in a row', 'winSwitchAt', [[1, '1 win'], [2, '2 wins'], [3, '3 wins']], a.winSwitchAt, 'on the same pair');
+    if (a.recovery !== 'off') {
+      pairs += fr('Change pair on a loss', chk('mtgSwitch', a.mtgSwitch), a.mtgSwitch ? 'the chart moves at once; the next step waits for a signal on another pair' : 'off: the run stays on its pair');
+      if (a.mtgSwitch) {
+        const last = C.noLimit(a) ? 4 : a.mtgSteps + 1;                // lost trades a run can have on one chart
+        pairs += sel('Change after', 'mtgSwitchAt', [[1, 'First loss'], ...[2, 3, 4].filter((n) => n <= last).map((n) => [n, `${name} step ${n - 1} lost`])], Math.min(a.mtgSwitchAt, last));
+        if (a.mtgSwitchAt > 1) pairs += fr('Count on each chart', chk('mtgSwitchEach', a.mtgSwitchEach), a.mtgSwitchEach ? 'every chart is counted on its own' : 'off: after the first change, each loss moves on');
+      }
+    } else pairs += '<div class="mut sm">Switching after a loss appears here once a recovery is chosen under Stake &amp; recovery.</div>';
+    pairs += fr('Switch pair if no setup', chk('autoSwitch', a.autoSwitch), 'scans every open tab, waits on the best one');
+    if (a.autoSwitch || (a.recovery !== 'off' && a.mtgSwitch)) pairs += sel('Switch after', 'switchAfter', [[1, '1'], [2, '2'], [3, '3'], [5, '5'], [10, '10']], a.switchAfter, 'candles without a setup');
+    pairs += sub('Which charts') + fr('Trending charts only', chk('trendOnly', a.trendOnly), 'no trade while sideways; scans for a trend when this one turns')
+      + fr('Rest after two wins', chk('winRest', a.winRest), 'that chart sits out 2 candles')
+      + fr('Close untradeable tabs', chk('closeTabs', a.closeTabs), 'payout under your lowest, or market closed');
+
+    // ---- signals and filters
+    const signals = sel('Signals', 'tiers', [['A', 'Best only (A)'], ['AB', 'A and B: more']], a.tiers)
+      + fr('Lowest payout (%)', num('minPayout', a.minPayout))
+      + fr(`Follow my chart's timeframe`, chk('followChart', a.followChart), `now: ${chartNow() ? tfLabel(chartNow()) : 'unknown'}`)
+      + '<div class="mut sm">Only signals for the timeframe your own Quotex chart is on are traded (15 s, 30 s, 1, 5 and 15 minute signals exist; a 15 s or 30 s chart gets its own fast signals for the pair that is open).</div>'
+      + sub('Proof') + sel('Proof needed', 'proof', [['off', 'None (testing)'], ['breakeven', 'Above break-even'], ['proven', 'Proven']], a.proof) + fr('Min settled trades', num('minSample', a.minSample))
+      + sub('Pairs') + fr('OTC pairs', chk('otc', a.otc)) + fr('Real-market pairs', chk('live', a.live)) + fr('Only these pairs', txt('allow', a.allow), 'comma list') + fr('Never these pairs', txt('block', a.block));
+
+    // ---- entry and timing
+    const lens = [5, 10, 15, 30, 45, 60, 120, 180, 300]; if (a.expiry === 'fixed' && !lens.includes(a.expirySec)) lens.push(a.expirySec); lens.sort((x, y) => x - y);
+    let entry = pick('Trade length', 'data-len', [['candle', 'Candle end'], ...lens.map((s) => [s, s < 60 ? s + ' sec' : s % 60 ? s + ' s' : s / 60 + ' min'])], a.expiry === 'candle' ? 'candle' : a.expirySec)
+      + sel('Time box', 'timeMode', [['auto', 'As Quotex shows it'], ['clock', 'Clock'], ['timer', 'Timer']], a.timeMode, 'clock ends with the candle; under 1 minute is always a timer')
+      + fr('Enter before the close', chk('earlyEntry', a.earlyEntry), a.earlyEntry ? 'the trade goes in as the signal candle is closing (zone strategies)' : 'off: waits for the candle to close');
+    if (a.earlyEntry) entry += sel('How early', 'earlySec', [[1, '1 second'], [2, '2 seconds'], [3, '3 seconds']], a.earlySec, 'the candle can still turn in that moment');
+    entry += fr('Marginal entry', chk('waitPrice', a.waitPrice), a.waitPrice ? 'waits for a better price, then takes it anyway' : 'off: enters as the candle opens');
+    if (a.waitPrice) entry += sel('Wait at most', 'waitSec', [[2, '2 s'], [3, '3 s'], [5, '5 s'], [8, '8 s']], a.waitSec, 'for a price better than the open');
+    entry += fr('Latest entry (s)', num('maxLate', a.maxLate), 'after the signal') + fr('Seconds between trades', num('cooldown', a.cooldown));
+
+    // ---- daily limits
+    let limits = fr('Max trades a day', num('maxTrades', a.maxTrades), '0 = off') + fr('Pause after losses', num('maxLosses', a.maxLosses), 'in a row, 0 = off') + fr('Daily loss limit', num('dailyLoss', a.dailyLoss), '0 = off')
+      + sel('Profit target type', 'targetKind', [['amount', 'Fixed amount'], ['percent', '% of balance']], a.targetKind)
+      + fr(a.targetKind === 'percent' ? 'Daily profit target (%)' : 'Daily profit target', a.targetKind === 'percent' ? num('dailyTargetPct', a.dailyTargetPct) : num('dailyTarget', a.dailyTarget), targetHint(a))
+      + fr('Obey the Trading guard', chk('followGuard', a.followGuard));
+    if (kind === 'demo') limits += fr('Keep trading past limits', chk('testing', a.testing), a.testing ? 'on: losses, daily limits, trade count and Trading guard do not pause the bot' : 'for testing on demo');
+    limits += sub('Real money') + fr('Stay armed (minutes)', `<input data-g="armMinutes" value="${S.cfg.armMinutes}">`);
+
+    // ---- voice and look
+    const look = pick('Voice explanation', 'data-g="voice"', [['trades', 'Trades and stops'], ['all', 'Also skips'], ['off', 'Off']], S.cfg.voice)
+      + pick('Language', 'data-g="voiceLang"', [['en', 'English'], ['hi', 'हिन्दी (Hindi)']], S.cfg.voiceLang)
+      + pick('How much it says', 'data-g="voiceLength"', [['short', 'Short'], ['full', 'Full explanation']], S.cfg.voiceLength)
+      + `<div class="fr col"><span>Voice</span>${voiceSelect()}</div><div class="mut sm" data-voiceline>${voiceLine()}</div><button class="btn stop wide" data-a="voice">Test the voice</button>`
+      + sub('Motion') + pick('Animations', 'data-ui="motion"', [['full', 'Always on'], ['system', 'Follow system']], S.ui.motion === 'system' ? 'system' : 'full', 'progress, scan line, pills')
+      + '<div class="mut sm">If Windows has "Show animations" switched off, Chrome tells pages to hold still: with "Follow system" the panel then stops its decorative motion (the progress bars keep moving).</div>';
+
+    // ---- tools
+    const own = !(S.feed && S.feed.on === false);
+    const tools = sub('Test the Buy / Sell buttons') + `<div class="mut sm">Taps the button once so you can watch the bot press it and Quotex take the trade. <b>DEMO account only</b>: stake ${C.money(Math.max(1, Math.min(S.cfg.demo.stake, S.cfg.demo.maxStake)))} (your demo stake), 15 seconds, on the pair open on this page. You are asked to confirm first.</div><div class="row" style="gap:6px;margin-top:6px"><button class="btn go" data-a="tap" data-v="CALL">Tap Buy</button><button class="btn dang" data-a="tap" data-v="PUT">Tap Sell</button></div>`
+      + sub('Page check') + `<button class="btn stop wide" data-a="check">Check this page now</button>${S.check ? `<div style="margin-top:6px">${S.check.map((r) => `<div class="${r.ok ? 'ok' : 'no'}">${r.ok ? '✓' : '✗'} ${esc(r.label)} <span class="mut">${esc(r.detail || '')}</span></div>`).join('')}</div>` : ''}`
+      + sub('Chart data (own feed)') + `<div class="mut sm">The bot reads the prices and the candle history your Quotex tab already receives and offers them to your Tradzen server, so it needs no other extension. No login or password is sent. Your own orders and balance go separately, for your Trades page (switch: the extension popup).</div><button class="btn stop wide" data-a="ownfeed" data-v="${own ? 'off' : 'on'}">${own ? 'Switch the own feed off' : 'Switch the own feed on'}</button>`
+      + sub('Page selectors') + `<div class="mut sm">Only if a control is not found: a CSS selector per control; leave empty to find it by its text.</div>${['buy', 'sell', 'stake', 'time', 'pair'].map((k) => fr(k, `<input data-s="${k}" value="${esc(S.cfg.selectors[k] || '')}">`)).join('')}`
+      + sub('Reset') + `<button class="btn stop wide" data-a="reset">Reset this account's settings to defaults</button>`;
+
+    const stakeNow = a.stakeKind === 'fixed' ? C.money(a.stake) : a.stakeKind === 'percent' ? a.stakePct + '% of balance' : 'advice';
+    const moves = [a.winSwitch && 'after a win', a.recovery !== 'off' && a.mtgSwitch && 'after a loss', a.autoSwitch && 'no setup'].filter(Boolean);
+    const strategy = a.strategies.length ? ((S.known[a.strategies[0]] || {}).name || a.strategies[0]) : 'no strategy';
+    return `<div class="mut sm" style="margin-bottom:6px">Settings for the <b>${kind.toUpperCase()}</b> account (the other one has its own). Live defaults are strict on purpose.</div><div class="stg" style="--i:0">`
+      + group('s:trade', '▶', 'Trading', `${a.mode === 'auto' ? 'Automatic' : 'Asks first'} · ${esc(strategy)}`, trade, true)
+      + group('s:stake', '₹', 'Stake &amp; recovery', `${stakeNow} · ${a.recovery === 'off' ? 'no recovery' : name}`, stake, false)
+      + group('s:pairs', '⇄', 'Pair switching', moves.length ? moves.join(', ') : 'stays on the pair', pairs, false)
+      + group('s:signals', '◎', 'Signals &amp; filters', `payout ${a.minPayout}%+ · tiers ${a.tiers}`, signals, false)
+      + group('s:entry', '◷', 'Entry &amp; timing', a.expiry === 'candle' ? 'ends with the candle' : a.expirySec + ' s trades', entry, false)
+      + group('s:limits', '⛨', 'Daily limits', a.testing && kind === 'demo' ? 'off for testing' : `loss ${a.dailyLoss ? C.money(a.dailyLoss) : 'off'} · pause ${a.maxLosses || 'off'}`, limits, false)
+      + group('s:look', '♪', 'Voice &amp; look', S.cfg.voice === 'off' ? 'voice off' : 'voice on', look, false)
+      + group('s:tools', '⚒', 'Tools', 'test, check, feed, reset', tools, false)
+      + '</div>';
   }
 
   // ------------------------------------------------------------------ the setup meter: the running candle against the rule
@@ -1865,7 +1933,8 @@
   async function onClick(e) {
     const el = e.target.closest('[data-a]'); if (!el || el.disabled || S.locked) return;
     const a = el.dataset.a, v = el.dataset.v;
-    if (a === 'tab') { S.ui.tab = v; store.set({ ui: S.ui }); render(true); if (v === 'set') loadStrategies(false); }
+    if (a === 'opt') { const box = el.parentElement; box.value = v; box.dispatchEvent(new Event('change', { bubbles: true })); }
+    else if (a === 'tab') { S.ui.tab = v; store.set({ ui: S.ui }); render(true); if (v === 'set') loadStrategies(false); }
     else if (a === 'ind') { const I = window.TZB_IND; if (I) I.setOn(v, !I.isOn(v)); render(true); }
     else if (a === 'acct') { await chooseAccount(v); render(true); }
     else if (a === 'scan') { scanNow(); render(true); }

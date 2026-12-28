@@ -132,7 +132,8 @@ Settings → **After a loss**, per account, off by default. Choose 1, 2 or 3 ste
 * With 1 to 3 steps, a step that needs more than your cap per trade or your balance is **not** cut down: the run is dropped and the first stake is used. The settings show what each step needs and offer to raise the cap.
 * A win ends the run, a draw repeats the step, an unknown result ends it. **Start over** forgets the run; a new day does too.
 * It changes the size of the bets, not the odds. One run that loses every step costs all its stakes: 100 / 113 / 240 / 509 is 962 at 89%, and 1,217 at 77%. Try it on demo first.
-- **Change pair on a loss** (off by default): once the run has lost as much as you pick (the first trade, or recovery step 1 too), the chart moves at once to the next chart on the Pairs list (with no list yet: to your next open pair tab and, with Switch pair on, it goes on to scan the others and settle on the best). Nothing is repeated on the pair that lost; the next step waits for a signal, and the bot goes through your other tabs until one gives it. With no other tab to move to, it waits for a new signal where it is.
+- **Change pair on a win** (off by default; Settings → Pair switching → After a win): after 1, 2 or 3 wins in a row on one pair, the chart moves to another, as it does after a loss.
+- **Change pair on a loss** (off by default): once the run has lost as much as you pick (the first trade, or up to recovery step 3), the chart moves at once to the next chart on the Pairs list (with no list yet: to your next open pair tab and, with Switch pair on, it goes on to scan the others and settle on the best). Nothing is repeated on the pair that lost; the next step waits for a signal, and the bot goes through your other tabs until one gives it. With no other tab to move to, it waits for a new signal where it is.
   - **Count on each chart** (on by default, with **Change after** set to the recovery step): every chart the run goes to gets its own trade and one recovery step, then the bot moves on. So it goes: chart A first trade and step 1, chart B step 2 and step 3, chart C step 4 and step 5. Off: after the first change, each further loss moves on at once. With **Trending charts only** on, the chart it moves to is the clearest trend among your open tabs.
 
 ## Honest limits
@@ -220,7 +221,7 @@ Every few seconds the bot reports to your Tradzen server (the same address and t
 
 The **Indicators** tab, and the "Tradzen indicators" block in Quotex's own Indicators panel, switch these drawings on Quotex's chart. All start off. They place no trades and feed nothing to the bot.
 
-- **Major Levels**: prices the chart turned at two times or more (swings of 4 candles each side); red `R` above the price, green `S` below.
+- **Major Levels**: prices the chart turned at two times or more (swings of 4 candles each side); each drawn as a soft band around its line; red `R` above the price, green `S` below.
 - **Supply & Demand Zones**: a swing candle price left by 2 average candle ranges within 6 candles. A close through it flips it to the other side once; a close back removes it. Up to 3 of each side, the nearest; "with trend" from the last two swing highs and lows.
 - **Wick Ratio**: the longer wick in bodies, shaded one body per band, from 2x. From 3x, once the candle closes: upper wick **CALL**, lower wick **PUT**. This is the opposite of the usual "rejection" reading and is not tested as an edge.
 

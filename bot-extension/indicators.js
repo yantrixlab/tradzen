@@ -106,9 +106,14 @@
       if (!(at > 14 && at < bottom)) continue;
       const x0 = Math.max(0, Math.min(right - 120, x(level.from) || 0)), side = level.price > price ? 'R' : 'S';
       ctx.strokeStyle = ctx.fillStyle = side === 'R' ? RED : GREEN;
+      // a level is an area, not one price: a see-through band a quarter of a usual candle each way, 4 to 10 px
+      const half = Math.max(4, Math.min(10, Math.abs(y(level.price - found.usual / 4) - at)));
+      ctx.globalAlpha = 0.14; ctx.fillRect(x0, at - half, right - x0, half * 2);
+      ctx.globalAlpha = 0.35; ctx.fillRect(x0, at - half, right - x0, 1); ctx.fillRect(x0, at + half - 1, right - x0, 1);
+      ctx.globalAlpha = 1;
       ctx.lineWidth = Math.min(3, level.touches - 1);
       ctx.beginPath(); ctx.moveTo(x0, at); ctx.lineTo(right, at); ctx.stroke();
-      label(ctx, `${side} ${level.price.toFixed(digits)} ×${level.touches}`, right - 4, at - 2);
+      label(ctx, `${side} ${level.price.toFixed(digits)} ×${level.touches}`, right - 4, at - half - 1);
       shown++;
     }
     const off = found.levels.length - shown;

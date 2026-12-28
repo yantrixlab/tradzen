@@ -78,6 +78,12 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     c().querySelector('[data-v="wicks"]').click(); await sleep(20); assert.strictEqual(p.w.TZB_IND.isOn('wicks'), false);
     p.bot.S.ui.tab = 'log'; p.bot.render(true); assert.strictEqual(p.bot.S.ui.tab, 'bot', 'a saved Log tab opens the Bot tab');
     p.bot.S.ui.tab = 'set'; p.bot.render(true); assert(/Activity log/.test(c().textContent));
+    assert.deepStrictEqual([...c().querySelectorAll('.grp > summary b')].map((b) => b.textContent), ['Trading', 'Stake & recovery', 'Pair switching', 'Signals & filters', 'Entry & timing', 'Daily limits', 'Voice & look', 'Tools']);
+    // a pill sets the value the way a drop-down did, and is saved
+    c().querySelector('[data-k="mode"] [data-v="confirm"]').click(); await sleep(30);
+    assert.strictEqual(p.mem.cfg.demo.mode, 'confirm'); assert.strictEqual(c().querySelector('[data-k="mode"] .on').dataset.v, 'confirm');
+    const won = c().querySelector('[data-k="winSwitch"]'); won.checked = true; won.dispatchEvent(new p.w.Event('change', { bubbles: true })); await sleep(30);
+    assert.strictEqual(p.mem.cfg.demo.winSwitch, true); assert(c().querySelector('[data-k="winSwitchAt"]'), 'how many wins is asked once it is on');
   }
 
   // ---- 1. demo, automatic: signal -> pair switched, stake and time set, Buy pressed, broker confirms, result recorded
