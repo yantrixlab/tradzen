@@ -1178,7 +1178,7 @@ async def bot_chart(body: BotChart, request: Request) -> dict:
         return {**out, **engine.shift_marks(body.candles, body.tf)}
     judged = engine.judge_chart(d, body.symbol, body.tf, body.candles)
     if judged["signal"] and not routes_auth.event_visible(u, judged["signal"], features.can, access):
-        judged.update(signal=None, dir="SKIP", reason="your account does not receive signals")
+        judged.update(signal=None, wicks=None, dir="SKIP", reason="your account does not receive signals")
     return {**out, "judged": judged}
 
 

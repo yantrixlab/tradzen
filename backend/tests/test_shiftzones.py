@@ -812,8 +812,9 @@ def wicks(cs, **params):
     return [(x["i"], x["dir"]) for x in shiftzones.analyse(frame(cs), **params)["extra"] if x["why"] == "wick" and x["i"] == len(cs) - 1]
 
 
-@pytest.mark.parametrize("last,way", [(GREEN_UPPER, 1), (GREEN_LOWER, 1), (RED_LOWER, -1), (RED_UPPER, 0)], ids=["green-upper", "green-lower", "red-lower", "red-upper"])
-def test_the_colour_and_the_side_of_a_long_wick_say_which_way(last, way):
+# upper = CALL, lower = PUT; against the trend (here: a lower wick in an up-trend) only a red, pullback candle counts
+@pytest.mark.parametrize("last,way", [(GREEN_UPPER, 1), (RED_UPPER, 1), (RED_LOWER, -1), (GREEN_LOWER, 0)], ids=["green-upper", "red-upper", "red-lower", "green-lower"])
+def test_the_side_of_a_long_wick_says_which_way(last, way):
     cs, at = UP + [last], len(UP)
     assert shiftzones.trend(frame(UP)) == 1
     assert wicks(cs) == ([(at, way)] if way else [])
@@ -853,8 +854,10 @@ def test_the_wick_details_for_the_running_candle_agree_with_what_the_closed_cand
         up, dn = h - max(o, c), min(o, c) - l
         long, short, side = (up, dn, 1) if up >= dn else (dn, up, -1)
         way, colour = w["trend"], (c > o) - (c < o)
-        d = way if colour != -way else colour if side == colour else 0
+        d = side if side == way or colour == -way else 0
         if long <= 0 or long < w["x"] * abs(c - o) or short > w["other"] * long or h - l < w["size"] or not d:
+            return 0
+        if w["held"] and d == way:
             return 0
         if w["turn"] is not None and (c < w["turn"] if way > 0 else c > w["turn"]):
             return 0

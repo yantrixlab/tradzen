@@ -723,8 +723,9 @@
     const { o, h, l, c } = candle, way = w.trend;
     if (h - l < w.size - 1e-12) return no('the candle is too small');
     if (typeof w.turn === 'number' && (way > 0 ? c < w.turn : c > w.turn)) return no('closing here turns the trend');
-    const colour = Math.sign(c - o), d = colour !== -way ? way : shape.side === colour ? colour : 0;
-    if (!d) return no(`a ${colour > 0 ? 'green' : 'red'} candle with this wick is no set-up in ${way > 0 ? 'an up' : 'a down'}-trend`);
+    const d = shape.side === way || Math.sign(c - o) === -way ? shape.side : 0;          // the wick's side is the direction; against the trend only a pullback candle
+    if (!d) return no(`in ${way > 0 ? 'an up' : 'a down'}-trend ${way > 0 ? 'a lower' : 'an upper'} wick counts on a ${way > 0 ? 'red' : 'green'} candle only`);
+    if (w.held && d === way) return no(`the ${way > 0 ? 'sellers' : 'buyers'} have taken over: no ${way > 0 ? 'CALL' : 'PUT'} for now`);
     const walls = (d > 0 ? w.supply : w.demand) || [];
     const walled = walls.some(([lo, hi]) => (d > 0 ? h >= lo && c <= hi : l <= hi && c >= lo));
     const ahead = d > 0 ? walls.filter(([, hi]) => hi >= c).map(([lo]) => lo - c) : walls.filter(([lo]) => lo <= c).map(([, hi]) => c - hi);

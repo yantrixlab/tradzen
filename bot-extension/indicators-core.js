@@ -6,7 +6,7 @@
   const LIST = [
     { id: 'levels', name: 'Major Levels', about: 'Support and resistance: prices the chart has turned at two times or more.' },
     { id: 'zones', name: 'Supply & Demand Zones', about: 'Areas price left in a strong move, and broken zones that changed sides, with the trend.' },
-    { id: 'wicks', name: 'Wick Ratio', about: 'How many bodies long each long wick is. From 3×: upper wick CALL, lower wick PUT.' },
+    { id: 'wicks', name: 'Wick Ratio', about: 'How many bodies long each long wick is. CALL / PUT where the bot’s wick rule trades it.' },
   ];
   const KEY = 'tzb.ind.';
   const read = (k) => { try { return root.localStorage.getItem(KEY + k) === '1'; } catch (_) { return false; } };
@@ -99,18 +99,34 @@
 
   // ---------------------------------------------------------------- Wick Ratio
   const WICK_SHOW = 2, WICK_SIGNAL = 3;
-  /** The longer wick of one candle in bodies, or null under WICK_SHOW. `signal` from WICK_SIGNAL bodies: upper wick CALL, lower wick PUT. A candle with almost no body counts as 20+. */
+  /** The longer wick of one candle in bodies, or null under WICK_SHOW. A candle with almost no body counts as 20+. Whether it is traded is not decided here: see callOf. */
   function wickOf(k, usual = 0) {
     const top = Math.max(k.enterValue, k.exitValue), bot = Math.min(k.enterValue, k.exitValue), up = k.maxValue - top, down = bot - k.minValue;
     const long = Math.max(up, down);
     if (!(long > 0) || k.maxValue - k.minValue < usual / 2) return null;           // a tiny candle says nothing
     const body = top - bot, times = body > long / 20 ? long / body : 20, upper = up >= down;
     if (times < WICK_SHOW - 1e-9) return null;
-    const signal = times >= WICK_SIGNAL - 1e-9 ? (upper ? 'CALL' : 'PUT') : null;
-    return { upper, times, signal, top, bot, body, text: times >= 20 ? '20×+' : `${(Math.floor(times * 10 + 1e-6) / 10).toFixed(1)}×` };
+    return { upper, times, top, bot, body, text: times >= 20 ? '20×+' : `${(Math.floor(times * 10 + 1e-6) / 10).toFixed(1)}×` };
   }
 
-  const api = { LIST, isOn, setOn, levels, zones, trendOf, wickOf, average, WICK_SIGNAL };
+  // CALL / PUT on the chart are the bot's own: the server says which candles the strategy's wick rule traded (the trend, the zones and the room are all its to judge),
+  // content.js keeps the answer here and the drawing reads it. `calls` = [[candle time, its open, 'CALL' | 'PUT']], `tf` = their candle length in seconds.
+  const CALLS = KEY + 'calls';
+  const setCalls = (tf, calls) => { try { root.localStorage.setItem(CALLS, JSON.stringify({ tf, calls })); } catch (_) { /* storage blocked: ratios only */ } };
+  function callsFor(tf) {
+    try { const x = JSON.parse(root.localStorage.getItem(CALLS)); return x && x.tf === tf && Array.isArray(x.calls) ? x.calls : null; } catch (_) { return null; }
+  }
+  /** 'CALL' | 'PUT' | null for one candle of the chart. The open has to match too, so another pair's list marks nothing. */
+  function callOf(calls, k, tf) {
+    let best = null;
+    for (const [t, o, dir] of calls || []) {
+      const off = Math.abs(k.time - t);
+      if (off <= tf && Math.abs(k.enterValue - o) <= Math.abs(o) * 1e-6 && (!best || off < best.off)) best = { off, dir };
+    }
+    return best ? best.dir : null;
+  }
+
+  const api = { LIST, isOn, setOn, levels, zones, trendOf, wickOf, average, WICK_SIGNAL, setCalls, callsFor, callOf };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.TZB_IND = api;
 })(typeof window !== 'undefined' ? window : globalThis);

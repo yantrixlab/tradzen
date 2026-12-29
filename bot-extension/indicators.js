@@ -120,11 +120,12 @@
     return found.levels.length ? `Levels: ${shown} shown${off ? `, ${off} off screen` : ''}` : 'Levels: none touched twice yet';
   }
 
-  /** Bands of one body each, from the body out to the wick's tip, fading; the ratio at the tip, and CALL / PUT under or over it once the candle has closed. */
+  /** Bands of one body each, from the body out to the wick's tip, fading; the ratio at the tip, and CALL / PUT under or over it where the bot's wick rule traded the candle. */
   function drawWicks({ ctx, candles, right, y, x }) {
     const last = candles.length - 1, step = Math.abs(x(candles[last].time) - x(candles[last - 1].time)), wide = Math.max(3, step * 0.8);
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'center';
+    const tf = candles[last].time - candles[last - 1].time, calls = I.callsFor(tf);
     let signals = 0;
     for (let i = 0; i <= last; i++) {
       const cx = x(candles[i].time);
@@ -145,14 +146,15 @@
       ctx.font = '700 10px Roboto, system-ui, sans-serif';
       ctx.fillStyle = tone;
       ctx.fillText(m.text, cx, y(tip) + out * 9);
-      if (m.signal && i < last) {
-        ctx.fillStyle = m.signal === 'CALL' ? GREEN : RED;
-        ctx.fillText(m.signal === 'CALL' ? '▲ CALL' : '▼ PUT', cx, y(tip) + out * 21);
+      const call = i < last ? I.callOf(calls, candles[i], tf) : null;
+      if (call) {
+        ctx.fillStyle = call === 'CALL' ? GREEN : RED;
+        ctx.fillText(call === 'CALL' ? '▲ CALL' : '▼ PUT', cx, y(tip) + out * 21);
         signals++;
       }
     }
     ctx.textAlign = 'start';
-    return `Wicks: ${signals} signal${signals === 1 ? '' : 's'} on screen`;
+    return calls ? `Wicks: ${signals} signal${signals === 1 ? '' : 's'} on screen` : 'Wicks: CALL / PUT show once the bot has read this chart';
   }
 
   // ---------------------------------------------------------------- the entries in Quotex's Indicators panel

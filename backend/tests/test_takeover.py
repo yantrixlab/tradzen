@@ -61,7 +61,7 @@ def times(df: pd.DataFrame, side: str, first: str, last: str, **params) -> list[
 
 
 def test_without_the_rule_puts_go_on_while_price_runs_up():
-    assert times(frame(), "PUT", "07:56", "08:03", grip=0) == [at("07:58"), at("07:59"), at("08:00")]
+    assert times(frame(), "PUT", "07:56", "08:03", grip=0) == [at("07:58"), at("07:59"), at("08:00"), at("08:01")]      # 08:01: a long lower wick in the down-trend
 
 
 def test_two_strong_green_candles_at_the_low_stop_the_puts_and_give_calls():

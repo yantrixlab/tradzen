@@ -693,8 +693,8 @@ assert.deepStrictEqual(C.parseOrders('balance/update', { liveBalance: 5 }), []);
   const greenUpper = { o: 10, h: 10.55, l: 9.98, c: 10.1 }, greenLower = { o: 10, h: 10.12, l: 9.55, c: 10.1 };
   const redLower = { o: 10, h: 10.02, l: 9.45, c: 9.9 }, redUpper = { o: 10, h: 10.45, l: 9.88, c: 9.9 };
   const dirs = (info) => [greenUpper, greenLower, redLower, redUpper].map((k) => C.wickRead(k, info).dir);
-  assert.deepStrictEqual(dirs(up), ['CALL', 'CALL', 'PUT', null]);
-  assert.deepStrictEqual(dirs(down), ['CALL', null, 'PUT', 'PUT']);
+  assert.deepStrictEqual(dirs(up), ['CALL', null, 'PUT', 'CALL']);       // upper = CALL; a lower wick in an up-trend only on a red candle
+  assert.deepStrictEqual(dirs(down), ['CALL', 'PUT', 'PUT', null]);      // lower = PUT; an upper wick in a down-trend only on a green candle
   assert.strictEqual(C.wickRead(redLower, up).text, 'lower wick 4.5× the body');
   assert.strictEqual(C.wickRead({ o: 10, h: 10.7, l: 9.98, c: 10.2 }, up).ready, false);                     // 2.5 bodies
   assert.strictEqual(C.wickRead({ o: 10, h: 10.55, l: 9.65, c: 10.1 }, up).why, 'the wick on the other side is too long');
@@ -708,6 +708,8 @@ assert.deepStrictEqual(C.parseOrders('balance/update', { liveBalance: 5 }), []);
   assert.strictEqual(C.wickRead(redLower, { ...up, levels: [9.85] }).ready, false);                         // ... or just over the last swing
   assert.strictEqual(C.wickRead(redLower, { ...up, levels: [9.7] }).dir, 'PUT');                            // a gap to it: taken
   assert.strictEqual(C.wickRead(redLower, { ...up, turn: 9.95 }).why, 'closing here turns the trend');
+  assert.strictEqual(C.wickRead(greenUpper, { ...up, held: true }).why, 'the sellers have taken over: no CALL for now');
+  assert.strictEqual(C.wickRead(redLower, { ...up, held: true }).dir, 'PUT');                              // a pullback trade is not held back
   assert.strictEqual(C.timesText(100), '20×+');
 }
 

@@ -56,15 +56,17 @@ A zone signals when a candle of its colour closes past the last candle of the ot
 
 **Long wick (3× the body or more):** a candle with a long wick on one side and little or none on the other (the other wick at most 45% of the long one), at least half an average candle tall, is traded on the **very next candle**.
 
+The side of the wick gives the direction: upper **CALL**, lower **PUT**.
+
 | Trend | Signal candle | Trade |
 |---|---|---|
-| Up | green, or no colour, long wick on either side | CALL |
-| Up | red with a long **lower** wick (pullback) | PUT |
-| Down | red, or no colour, long wick on either side | PUT |
-| Down | green with a long **upper** wick (pullback) | CALL |
-| Up / Down | the other pullback candle (red upper / green lower) | nothing |
+| Up | long **upper** wick, any colour | CALL |
+| Down | long **lower** wick, any colour | PUT |
+| Up | **red** with a long lower wick (pullback) | PUT |
+| Down | **green** with a long upper wick (pullback) | CALL |
+| Up / Down | green with a lower wick in an up-trend, red with an upper wick in a down-trend | nothing |
 
-No trade into a zone of the other side (reached, or closed within half an average candle of it); a pullback trade also needs that room to the last swing high and low. Nothing inside a sideways market, on the candle that turns the trend, or while a reversal is on trial. Where this rule speaks it has the last word: other signals the opposite way on that candle are dropped. The meter shows the wick's size on the running candle and on the one before, and the preview writes it at the wick's tip (green from 3×, yellow from 2.5×, red from 2×). **A long wick is not an edge:** on 130,000 stored 1-minute OTC candles these signals won 50.7% of 2,872, and you need about 54% to break even at an 85% payout.
+A trade with the trend also waits while the other side has just taken over or is running off a zone. No trade into a zone of the other side (reached, or closed within half an average candle of it); a pullback trade also needs that room to the last swing high and low. Nothing inside a sideways market, on the candle that turns the trend, or while a reversal is on trial. Where this rule speaks it has the last word: other signals the opposite way on that candle are dropped. The meter shows the wick's size on the running candle and on the one before, and the preview writes it at the wick's tip (green from 3×, yellow from 2.5×, red from 2×). **A long wick is not an edge:** on 130,000 stored 1-minute OTC candles these signals won 49.3% of 2,748, and you need about 54% to break even at an 85% payout.
 
 **Pin bar wick filled (now off: the long-wick rule replaces it; it returns if that rule is switched off):** in an up-trend, after a real push up, a **red pin bar / hammer** (tiny body, long lower wick) breaks the low of the green candle before it. The strategy then waits: within 10 candles, the first candle to go just under the pin bar's low has filled the wick, and if that candle is red (and the trend is still up) the next candle is a **CALL**. While the wick is open, and price has not closed above the push's high again, the other CALL set-ups are held back. Down-trend: a green pin bar with a long upper wick breaks the red candle's high; a green candle that fills it gives a **PUT**. The preview draws the wick's tip as a dotted yellow line (PIN WICK OPEN, then FILLED).
 
@@ -224,6 +226,6 @@ The **Indicators** tab, and the "Tradzen indicators" block in Quotex's own Indic
 
 - **Major Levels**: prices the chart turned at two times or more (swings of 4 candles each side); each drawn as a soft band around its line; red `R` above the price, green `S` below.
 - **Supply & Demand Zones**: a swing candle price left by 2 average candle ranges within 6 candles. A close through it flips it to the other side once; a close back removes it. Up to 3 of each side, the nearest; "with trend" from the last two swing highs and lows.
-- **Wick Ratio**: the longer wick in bodies, shaded one body per band, from 2x. From 3x, once the candle closes: upper wick **CALL**, lower wick **PUT**. This is the opposite of the usual "rejection" reading and is not tested as an edge.
+- **Wick Ratio**: the longer wick in bodies, shaded one body per band, from 2x. **CALL** / **PUT** is written only on candles the strategy's long-wick rule traded (the table above, so the drawing and the bot agree); it appears once the running bot has read the chart. This is the opposite of the usual "rejection" reading and is not tested as an edge.
 
 They read Quotex's chart object, which Quotex can change at any time; then the drawings stop showing.

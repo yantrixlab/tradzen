@@ -73,10 +73,11 @@ Inside the box there is no trend side and none of the other setups count, and no
   count. The answering candle must close within `range_room` of its edge: in the middle nothing is traded. A poke is `reject_atr` ATR or more past the edge.
 
 THE LONG WICK  a candle whose wick on ONE side is `wick_x` bodies or more, the wick on the other side no more than `wick_other` of it, `wick_size` ATR or more from end to end.
-It is read at the close and traded on the very next candle:
-  a candle of the trend's colour (or none), the long wick on either side: the trend's way - CALL in an up-trend, PUT in a down-trend
-  a PULLBACK candle whose wick runs ahead of it (up-trend: red with a long LOWER wick; down-trend: green with a long UPPER wick): the candle's way, against the trend
-  anything else (up-trend: red with a long upper wick; down-trend: green with a long lower wick): nothing
+It is read at the close and traded on the very next candle. THE SIDE OF THE WICK GIVES THE DIRECTION: upper = CALL, lower = PUT.
+  the wick the trend's way (up-trend: upper; down-trend: lower), on a candle of any colour: CALL in an up-trend, PUT in a down-trend
+  a PULLBACK candle whose wick runs ahead of it (up-trend: red with a long LOWER wick, PUT; down-trend: green with a long UPPER wick, CALL): against the trend
+  anything else (up-trend: a lower wick on a green candle; down-trend: an upper wick on a red one): nothing
+A trade with the trend also waits while the other side has taken over or runs off a live zone (MOMENTUM, TAKEN OVER below).
 Never into a zone of the other side: a candle that reached one gives nothing, nor one that closed within `wick_room` ATR of it. A trade against the trend also needs that room
 to the last swing high and low. Not in a sideways box, not on the candle that turns the trend, not while a reversal is on trial. Where it speaks it has the last word: the other
 set-ups' signals the opposite way on that candle are dropped. `wick_x` = 0 switches it off and brings back the wait for a pin bar's wick to be filled (below).
@@ -442,10 +443,7 @@ def _long_wick(o: float, h: float, l: float, c: float, atr: float, x: float, oth
 def _wick_way(o, h, l, c, a, i: int, way: int, x: float, other: float, size: float) -> int:
     """The side candle `i`'s long wick speaks for in the trend `way`: +1 CALL, -1 PUT, 0 nothing."""
     side = _long_wick(o[i], h[i], l[i], c[i], a[i - 1], x, other, size)
-    colour = int(np.sign(c[i] - o[i]))
-    if not side or colour != -way:
-        return way if side else 0
-    return colour if side == colour else 0          # a pullback candle: only with the wick running ahead of it
+    return side if side == way or np.sign(c[i] - o[i]) == -way else 0          # against the trend: a pullback candle only
 
 
 def _has_room(h: float, l: float, c: float, d: int, zones: list[dict], levels: list[float], room: float) -> bool:
@@ -989,6 +987,7 @@ def analyse(df: pd.DataFrame, swing: int = 3, max_age: int = 200, brk_atr: float
     within = lambda i: boxed(i) and boxes[i - 1][1] <= c[i] <= boxes[i - 1][0]      # still inside: a run off a zone may speak; a close outside has to prove itself first    # noqa: E731
     extra = [x for x in extra if not (quiet(x["i"]) and x["why"] not in ("rejected", "grip") and not (x["why"] == "momentum" and within(x["i"]))) and (not boxed(x["i"]) or (x["why"] == "momentum" and within(x["i"]))) and (sided(x["i"], x["dir"]) or x["why"] == "grip" or (x["why"] == "momentum" and within(x["i"]))) and (x["why"] == "pin" or (x["i"], x["dir"]) not in held_back)
              and (x["why"] in ("pin", "lower", "turn", "swing", "momentum", "rejected") or (x["i"], x["dir"]) not in pulling) and (x["i"], -x["dir"]) not in surge]
+    wicks = {i: d for i, d in wicks.items() if not (d == ways[i] and (i, -d) in surge)}      # not with the trend while the other side has taken over
     for z in zones:                                                  # a long wick has the last word on its candle
         z["confirms"] = [i for i in z["confirms"] if wicks.get(i, 0) != (-1 if z["kind"] == "demand" else 1)]
     extra = [x for x in extra if wicks.get(x["i"], 0) != -x["dir"]]
@@ -1220,7 +1219,7 @@ def wick_watch(df: pd.DataFrame, an: dict | None = None, **params) -> dict | Non
     """What THE LONG WICK needs from the candle running NOW (the one after the last of `df`), for whoever holds that candle: None when no wick can speak (switched off, no
     clear trend, a sideways box, a reversal on trial). `trend`, the three shape limits (`x`, `other`, `size` as a price), the zones standing (`supply`, `demand` as
     [lo, hi]), the last swing high and low (`levels`: in the way of a trade against the trend), `room` (price) and `turn`: a close beyond it turns the trend.
-    `an` = analyse(df, **params), when the caller has it already."""
+    `held` = the other side has taken over: no trade with the trend. `an` = analyse(df, **params), when the caller has it already."""
     cfg = {**DEFAULTS, **params}
     if len(df) < 2 or cfg["wick_x"] <= 0:
         return None
@@ -1237,6 +1236,7 @@ def wick_watch(df: pd.DataFrame, an: dict | None = None, **params) -> dict | Non
     standing = lambda kind: [[z["lo"], z["hi"]] for z in an["zones"] if z["end"] is None and z["kind"] == kind]        # noqa: E731
     flip = state.get("flip")
     return {"trend": way, "x": float(cfg["wick_x"]), "other": float(cfg["wick_other"]), "size": float(cfg["wick_size"] * atr), "room": float(cfg["wick_room"] * atr),
+            "held": (len(df) - 1, -way) in an["surge"],                                             # the other side has taken over: nothing with the trend
             "supply": standing("supply"), "demand": standing("demand"), "levels": list(last.values()), "turn": None if flip is None else float(flip)}
 
 

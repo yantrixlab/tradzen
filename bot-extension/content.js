@@ -567,6 +567,7 @@
       S.judgedStamp = stamp;
       if (!j.supported) { S.judge = { ok: false, why: 'this strategy or timeframe cannot be checked on the chart: only the server\'s own signals are used' }; return; }
       S.judge = { ok: true, key: `${symbol}|${tf}|${key}`, at: Date.now(), t: last.t + tf, tf, symbol, dir: j.dir, near: !!j.near, trend: j.trend, pullback: j.pullback, momentum: j.momentum, range: j.range || null, watch: Array.isArray(j.watch) ? j.watch : null, wick: j.wick };
+      if (Array.isArray(j.wicks) && window.TZB_IND) window.TZB_IND.setCalls(tf, j.wicks);       // the CALL / PUT words of the Wick Ratio drawing
       if (onScreen && page.pair().name === onScreen && pageSymbol() === symbol) {          // (still the chart that was asked about)
         const tab = page.tabs().find((t) => page.sameName(t.name, onScreen));
         noteRead(onScreen, S.judge, rows.slice(-40), tf, tab && tab.payout);

@@ -33,10 +33,9 @@ assert.strictEqual(I.trendOf(flat(rise)), 1);
 assert.strictEqual(I.trendOf(flat(rise.map((p) => 40 - p))), -1);
 assert.strictEqual(I.trendOf(swinging), 0);
 
-// ---- wicks: upper 3x or more is CALL, lower is PUT
-assert.strictEqual(I.wickOf(K(0, 10, 11, 14, 10)).signal, 'CALL');
-assert.strictEqual(I.wickOf(K(0, 11, 10, 11, 7)).signal, 'PUT');
-assert.strictEqual(I.wickOf(K(0, 10, 11, 13.5, 10)).signal, null, '2.5x is shown, without a signal');
+// ---- wicks: the ratio and its side; CALL / PUT are not decided here
+assert.strictEqual(I.wickOf(K(0, 10, 11, 14, 10)).upper, true);
+assert.strictEqual(I.wickOf(K(0, 11, 10, 11, 7)).upper, false);
 assert.strictEqual(I.wickOf(K(0, 10, 11, 13.5, 10)).text, '2.5×');
 assert.strictEqual(I.wickOf(K(0, 10, 11, 12.5, 10)), null, 'under 2x is not marked');
 assert.strictEqual(I.wickOf(K(0, 10, 10, 13, 10)).text, '20×+', 'no body');
@@ -45,6 +44,15 @@ assert.strictEqual(I.wickOf(K(0, 10, 11, 14, 10), 20), null, 'a tiny candle is l
 // ---- on / off
 const mem = {};
 globalThis.localStorage = { getItem: (k) => mem[k] || null, setItem: (k, v) => { mem[k] = v; } };
+// ---- CALL / PUT are the server's: a candle is marked when its time and open are in the list for this candle length
+assert.strictEqual(I.callsFor(60), null, 'nothing read yet');
+I.setCalls(60, [[120, 64.545, 'PUT'], [180, 64.6, 'CALL']]);
+assert.strictEqual(I.callsFor(300), null, 'another candle length');
+const calls = I.callsFor(60);
+assert.strictEqual(I.callOf(calls, K(2, 64.545, 64.55, 64.56, 64.5), 60), 'PUT');
+assert.strictEqual(I.callOf(calls, K(3, 64.6, 64.55, 64.66, 64.5), 60), 'CALL');
+assert.strictEqual(I.callOf(calls, K(2, 1.2345, 1.2, 1.3, 1.1), 60), null, 'another pair: the open does not match');
+assert.strictEqual(I.callOf(calls, K(9, 64.545, 64.55, 64.56, 64.5), 60), null, 'another time');
 assert.strictEqual(I.isOn('levels'), false);
 I.setOn('levels', true);
 assert.strictEqual(I.isOn('levels'), true);
