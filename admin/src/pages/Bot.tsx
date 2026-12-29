@@ -1,4 +1,4 @@
-import { CSSProperties, ReactNode, useState } from 'react';
+import { CSSProperties, ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
 import { ago, dateTime } from '../format';
@@ -7,23 +7,27 @@ import { useMe, useMoney } from '../hooks';
 import { LiveCards, useUsersLive } from '../components/UsersLive';
 import { Badge, Card, DirBadge, Empty, ErrorBox, PageTitle, Spinner, Stat, Tabs } from '../components/ui';
 import BotReport, { ReportTab } from '../components/BotReport';
+import BotCompare from '../components/BotCompare';
+import BotTradeChart from '../components/BotTradeChart';
+import UserReport from '../components/UserReport';
+import { BOT_TABS, useBotFilters } from '../components/botFilters';
+import { usePref } from '../prefs';
 import { Report } from '../lib/botStats';
-import { Seg } from '../components/settingsControls';
 import { botState, BotDecision, BotOverview, BotTrade, codeLabel, codeTone } from '../lib/bot';
-import { usePeriod } from '../components/PeriodFilter';
 
 /** A section that rises into place, one after another (i = its position); the styles are in index.css. */
 const Rise = ({ i, className = '', children }: { i: number; className?: string; children: ReactNode }) => <div className={`bot-rise ${className}`} style={{ '--i': i } as CSSProperties}>{children}</div>;
 const resultTone = (s: string) => (s === 'win' ? 'up' : s === 'loss' ? 'down' : s === 'open' ? 'acc' : s === 'refund' ? 'mut' : 'warn');
 const acctBadge = (a: string) => <Badge tone={a === 'live' ? 'down' : 'warn'}>{a.toUpperCase()}</Badge>;
 
-export function TradeRow({ t, money, now }: { t: BotTrade; money: (x: number | null | undefined, sign?: boolean) => string; now: number }) {
+/** uid: the account the trade belongs to when it is not yours (admins); who: its name, shown when the list mixes accounts. */
+export function TradeRow({ t, money, now, uid, who }: { t: BotTrade; money: (x: number | null | undefined, sign?: boolean) => string; now: number; uid?: number; who?: string }) {
   return (
     <details className="group border-t border-line first:border-t-0">
       <summary className="bot-row flex cursor-pointer list-none flex-wrap items-center gap-x-3 gap-y-1 rounded-lg px-1 py-2.5 text-sm hover:bg-panel2/60">
         <span className="w-24 shrink-0 text-xs text-mut" title={dateTime(t.ts)}>{ago(t.ts, now)}</span>
         {acctBadge(t.account)}
-        <span className="min-w-0 flex-1 truncate font-medium">{t.name}{t.strategy ? <span className="note font-normal"> · {t.strategy}</span> : null}</span>
+        <span className="min-w-0 flex-1 truncate font-medium">{who ? <span className="text-mut">{who} · </span> : null}{t.name}{t.strategy ? <span className="note font-normal"> · {t.strategy}</span> : null}</span>
         <DirBadge dir={t.side} />
         <span className="tabular-nums text-mut">{money(t.stake)}</span>
         <Badge tone={resultTone(t.status)}>{t.status.toUpperCase()}</Badge>
@@ -33,12 +37,13 @@ export function TradeRow({ t, money, now }: { t: BotTrade; money: (x: number | n
       <div className="bot-detail space-y-1 px-2 pb-3 pl-6 text-sm text-fg/90">
         <div><span className="text-mut">Why it was taken: </span>{t.why || '–'}</div>
         <div className="note">{t.strategy ? `Strategy ${t.strategy} · ` : ''}payout {t.payout ? `${t.payout}%` : '–'} · opened {dateTime(t.ts)}{t.closed ? ` · settled ${dateTime(t.closed)}` : ''}{t.confirmed ? '' : ' · the broker did not confirm this order'}</div>
+        <div className="pt-1"><BotTradeChart sig={t.sig} uid={uid} title={t.name} /></div>
       </div>
     </details>
   );
 }
 
-export function DecisionRow({ d, now }: { d: BotDecision; now: number }) {
+export function DecisionRow({ d, now, uid }: { d: BotDecision; now: number; uid?: number }) {
   return (
     <details className="group border-t border-line first:border-t-0">
       <summary className="bot-row flex cursor-pointer list-none flex-wrap items-center gap-x-3 gap-y-1 rounded-lg px-1 py-2.5 text-sm hover:bg-panel2/60">
@@ -52,6 +57,7 @@ export function DecisionRow({ d, now }: { d: BotDecision; now: number }) {
       <div className="bot-detail space-y-2 px-2 pb-3 pl-6 text-sm">
         <div><span className="text-mut">{d.action === 'trade' ? 'Decision: ' : 'Why not: '}</span>{d.why || '–'}{d.note ? <span className="note"> · {d.note}</span> : null}</div>
         {d.explain && <pre className="whitespace-pre-wrap rounded-lg border border-line bg-panel2/60 p-2.5 font-sans text-[13px] leading-snug text-fg/90">{d.explain}</pre>}
+        {d.action === 'trade' && <BotTradeChart sig={d.sig} uid={uid} title={d.name || d.sig} />}
       </div>
     </details>
   );
@@ -73,17 +79,42 @@ function EveryoneNow() {
   );
 }
 
-const TABS: [string, string][] = [['full', 'Full report'], ['overview', 'Overview'], ['streaks', 'Streaks'], ['stakes', 'Stakes & recovery'], ['pairs', 'Pairs'], ['time', 'Days & hours'], ['setups', 'Direction & setups'], ['activity', 'Trades & decisions']];
 const trendName = (t: number) => (t > 0 ? '▲ Up' : t < 0 ? '▼ Down' : '↔ Not clear');
 
+/** For the admin: whose record the page shows - their own bot, one account, or all accounts side by side. The choice is kept like the other filters. */
 export default function Bot() {
+  const me = useMe().data?.user;
+  return me?.role === 'admin' ? <AdminBot myId={me.id} /> : <MyBot />;
+}
+
+function AdminBot({ myId }: { myId: number }) {
+  const [who, setWho] = usePref<'me' | 'all' | number>('botpage.who', 'me');
+  const users = useUsersLive().data?.users;
+  const others = (users ?? []).filter((u) => u.id !== myId);
+  const picked = typeof who === 'number' && users && !others.some((u) => u.id === who) ? 'me' : who;       // an account that was removed since
+  return (
+    <>
+      <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
+        <label className="flex items-center gap-2 font-semibold">Whose bot
+          <select className="input !w-auto !py-1.5" value={String(picked)} onChange={(e) => setWho(e.target.value === 'me' || e.target.value === 'all' ? e.target.value : Number(e.target.value))}>
+            <option value="me">My bot</option>
+            <option value="all">All accounts (compare)</option>
+            {others.map((u) => <option key={u.id} value={u.id}>{u.username}</option>)}
+            {typeof picked === 'number' && !others.some((u) => u.id === picked) && <option value={picked}>Account {picked}</option>}
+          </select>
+        </label>
+      </div>
+      {picked === 'me' ? <MyBot /> : picked === 'all' ? <BotCompare onOpen={(id) => setWho(id === myId ? 'me' : id)} />
+        : <UserReport key={picked} id={picked} keep="botpage" onBack={() => setWho('all')} />}
+    </>
+  );
+}
+
+function MyBot() {
   const qc = useQueryClient();
   const money = useMoney();
   const admin = useMe().data?.user.role === 'admin';
-  const [acct, setAcct] = useState<'all' | 'demo' | 'live'>('all');
-  const period = usePeriod('week');
-  const [source, setSource] = useState<'bot' | 'quotex'>('bot');
-  const [tab, setTab] = useState('full');
+  const { source, acct, tab, setTab, period, controls } = useBotFilters('botpage');
   const tz = -new Date().getTimezoneOffset();
   const q = useQuery({ queryKey: ['bot', acct, period.key], queryFn: () => api<BotOverview>(`/api/bot?account=${acct}${period.query}&tz=${tz}&limit=100`), refetchInterval: 4000, placeholderData: (p) => p });
   const report = useQuery({
@@ -100,11 +131,7 @@ export default function Bot() {
   return (
     <>
       <PageTitle title="Bot" sub="How the bot and your trades are doing: results, streaks, stakes, pairs, hours, and every decision with its reason. This page only reads - the bot runs in your browser on the Quotex page."
-        right={<>
-          <Seg label="Trades counted" value={source} onChange={setSource} options={[['bot', 'Bot trades'], ['quotex', 'All Quotex trades']]} />
-          <Seg label="Account" value={acct} onChange={setAcct} options={[['all', 'All'], ['demo', 'Demo'], ['live', 'Live']]} />
-          {period.controls}
-        </>} />
+        right={controls} />
 
       {admin && <EveryoneNow />}
 
@@ -142,7 +169,7 @@ export default function Bot() {
       </section>
 
       <Rise i={1} className="mt-5">
-        <Tabs tabs={TABS.map(([key, label]) => ({ key, label }))} value={tab} onChange={setTab} />
+        <Tabs tabs={BOT_TABS.map(([key, label]) => ({ key, label }))} value={tab} onChange={setTab} />
         {tab !== 'activity' && (report.isError && !report.data ? <ErrorBox error={report.error} /> : !report.data ? <Spinner />
           : <BotReport r={report.data} tab={tab as ReportTab} money={money} />)}
       </Rise>

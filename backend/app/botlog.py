@@ -59,7 +59,8 @@ def clean_trade(t: dict, now: float) -> dict | None:
     return {"sig": sig, "ts": ts, "account": _acct(t.get("account")), "symbol": symbol, "name": _s(t.get("name") or symbol, 60), "side": side, "stake": stake,
             "payout": _f(t.get("payout"), 0, 1000), "status": status, "net": _f(t.get("net"), -1e7, 1e7), "strategy": _s(t.get("strategy"), 80),
             "why": _s(t.get("why"), 400), "closed": _f(t.get("closedAt"), 0, now + 600), "confirmed": bool(t.get("confirmed")),
-            "step": _int(t.get("step"), 0, 99), "sec": _f(t.get("sec"), 1, 86400), "trend": _int(t.get("trend"), -1, 1), "setup": _s(t.get("setup"), 24) or None}
+            "step": _int(t.get("step"), 0, 99), "sec": _f(t.get("sec"), 1, 86400), "trend": _int(t.get("trend"), -1, 1), "setup": _s(t.get("setup"), 24) or None,
+            "price": _f(t.get("price"), 0, 1e9) or None}                                     # the entry price the bot saw, for the trade's chart
 
 
 def clean_decision(d: dict, now: float) -> dict | None:

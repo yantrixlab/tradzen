@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
+from . import botstats
 from .botlog import ACCOUNTS, ONLINE_WITHIN, BotLog
 
 
@@ -43,6 +44,28 @@ def live_row(user: dict, ctx, seen: dict | None, bot_allowed: bool, tz_min: int,
             "online": on_web or on_ext or bot_open, "on_web": on_web, "on_extension": on_ext or bot_open,
             "last_seen": max((t for t in (web, ext, status.get("seen"), user.get("last_login")) if t), default=None),
             "bot_open": bot_open, "trading": trading, "bot": status, "balances": balances(ctx, status) if ctx else None, "today": today}
+
+
+PARTS = ("counts", "kpi", "pairs", "setups", "sides", "hours", "days", "trend", "steps", "strategies", "delay")          # of one account's report, what the comparison shows
+TRADES_EACH = 40                             # newest trades of each account in the merged list
+
+
+def compare_row(user: dict, ctx, source: str, account: str, since: float | None, until: float | None, tz_min: int, names: dict, now: float) -> dict:
+    """One account beside the others: the same analysis its own Bot page shows, without the long series. source: bot | quotex."""
+    log = BotLog(ctx.db)
+    status = log.status(now)
+    if source == "bot":
+        rows, other = botstats.bot_rows(ctx.db, account, since, until)
+    else:
+        rows, other = botstats.quotex_rows(ctx.db, account, since, names, until)
+    report = botstats.build(rows, other, tz_min)
+    streaks = report.get("streaks")
+    view = log.overview(account, tz_min, 0, TRADES_EACH, now, since=since, until=until)
+    return {"id": user["id"], "username": user["username"], "role": user["role"], "status": status, "balances": balances(ctx, status),
+            **{k: report.get(k) for k in PARTS},
+            "streaks": None if not streaks else {"win": streaks["win"]["max"], "loss": streaks["loss"]["max"]},
+            "usual_stake": report["stakes"]["base"] if report.get("stakes") else None,
+            "looked_at": view["looked_at"], "taken": view["taken"], "trades": view["trades"]}
 
 
 def counts(rows: list[dict]) -> dict:

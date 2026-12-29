@@ -8,7 +8,7 @@ export interface BotTotals {
 }
 export interface BotTrade {
   sig: string; ts: number; account: BotAccount; symbol: string; name: string; side: 'CALL' | 'PUT'; stake: number; payout: number | null; status: string; net: number | null;
-  strategy: string; why: string; closed: number | null; confirmed: boolean;
+  strategy: string; why: string; closed: number | null; confirmed: boolean; setup?: string | null; step?: number | null;
 }
 export interface BotDecision { sig: string; strategy?: string; ts: number; account: BotAccount; name: string; side: string; action: 'trade' | 'skip'; code: string; why: string; explain: string; note: string }
 export interface BotStatus {

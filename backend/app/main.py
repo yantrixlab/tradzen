@@ -22,7 +22,7 @@ from .auth import COOKIE as COOKIE_NAME, from_env
 from .strategy_access import Access, is_staff
 from .feature_flags import Features
 from .backtest import BacktestError
-from . import botstats, userwatch
+from . import botchart, botstats, userwatch
 from .botlog import BotLog
 from .cryptofeed import CryptoFeed
 from .engine import Engine
@@ -1215,8 +1215,53 @@ async def bot_clear(request: Request) -> dict:
     return {"ok": True, "removed": _bot(request).clear()}
 
 
+@app.get("/api/bot/trade")
+async def bot_trade(sig: str, request: Request) -> dict:
+    """One of your bot trades on its chart: the candles around it, entry and end, and what the strategy sees on the signal candle (app/botchart.py)."""
+    r = botchart.build(engine, _ctx(request).db, sig[:40])
+    if r is None:
+        raise HTTPException(404, "trade not found")
+    return r
+
+
 # ---- the admin's view of everyone (admin-only: no rule in auth.py opens these)
 _report_viewed: dict[tuple[str, int], float] = {}
+
+
+def _note_viewed(request: Request, uid: int, what: str) -> None:
+    """Looking at another account's record is written to the admin activity log, once an hour for each."""
+    now, by = time.time(), _user(request)["username"]
+    if now - _report_viewed.get((by, uid), 0) > 3600:
+        _report_viewed[(by, uid)] = now
+        auth.audit(by, "viewed-report", what)
+
+
+@app.get("/api/users/compare")
+async def users_compare(request: Request, source: str = "bot", account: str = "all", tz: int = 0, days: float = 0, since: float = 0, until: float = 0) -> dict:
+    """Every account's trading record side by side. source: bot | quotex; account: all | demo | live. Money is per account and never added up across them."""
+    if account not in ("all", "demo", "live") or source not in ("bot", "quotex"):
+        raise HTTPException(400, "source must be bot or quotex, account all, demo or live")
+    _note_viewed(request, 0, "all accounts")
+    now = time.time()
+    lo = since if since > 0 else (now - days * 86400 if days > 0 else None)
+    hi = until if until > 0 else None
+    names = {s: i.get("name", s) for s, i in engine.instruments.items()}
+    rows = [userwatch.compare_row(u, ctx, source, account, lo, hi, tz, names, now) for u in auth.list_users() if (ctx := engine.peek_user(u["id"])) is not None]
+    return {"now": now, "source": source, "account": account, "users": rows}
+
+
+@app.get("/api/users/{uid}/bot-trade")
+async def user_bot_trade(uid: int, sig: str, request: Request) -> dict:
+    """One bot trade of another account on its chart."""
+    u = auth.get_user(uid)
+    if not u:
+        raise HTTPException(404, "no such user")
+    _note_viewed(request, uid, u["username"])
+    ctx = engine.peek_user(uid)
+    r = botchart.build(engine, ctx.db, sig[:40]) if ctx else None
+    if r is None:
+        raise HTTPException(404, "trade not found")
+    return r
 
 
 @app.get("/api/users/live")
@@ -1236,10 +1281,8 @@ async def user_report(uid: int, request: Request, source: str = "bot", account: 
     u = auth.get_user(uid)
     if not u:
         raise HTTPException(404, "no such user")
-    now, by = time.time(), _user(request)["username"]
-    if now - _report_viewed.get((by, uid), 0) > 3600:
-        _report_viewed[(by, uid)] = now
-        auth.audit(by, "viewed-report", u["username"])
+    now = time.time()
+    _note_viewed(request, uid, u["username"])
     ctx = engine.peek_user(uid, create=True)
     lo = since if since > 0 else (now - days * 86400 if days > 0 else None)
     hi = until if until > 0 else None

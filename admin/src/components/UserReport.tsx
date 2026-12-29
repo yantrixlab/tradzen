@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api';
 import { ago, dateTime } from '../format';
@@ -6,21 +5,16 @@ import { botState, codeLabel } from '../lib/bot';
 import { UserReportData } from '../lib/userWatch';
 import { DecisionRow, TradeRow } from '../pages/Bot';
 import BotReport, { ReportTab } from './BotReport';
-import { usePeriod } from './PeriodFilter';
-import { Seg } from './settingsControls';
+import { BOT_TABS, useBotFilters } from './botFilters';
 import { useMoneyFor } from './UsersLive';
 import { Badge, Card, DirBadge, Empty, ErrorBox, PageTitle, ResultBadge, Spinner, Stat, Tabs } from './ui';
 
-const TABS: [string, string][] = [['full', 'Full report'], ['overview', 'Overview'], ['streaks', 'Streaks'], ['stakes', 'Stakes & recovery'], ['pairs', 'Pairs'], ['time', 'Days & hours'], ['setups', 'Direction & setups'], ['trades', 'Trades']];
 const net = (v: number) => (v > 0 ? 'text-up' : v < 0 ? 'text-down' : 'text-mut');
 
 /** One user's trading record for the admin: balances, what their bot is doing, the same analysis their Bot page shows, and every trade. Read-only. */
-export default function UserReport({ id, onBack }: { id: number; onBack: () => void }) {
+export default function UserReport({ id, onBack, keep = 'userpage' }: { id: number; onBack: () => void; keep?: string }) {
   const moneyFor = useMoneyFor();
-  const [acct, setAcct] = useState<'all' | 'demo' | 'live'>('all');
-  const period = usePeriod('week');
-  const [source, setSource] = useState<'bot' | 'quotex'>('bot');
-  const [tab, setTab] = useState('full');
+  const { source, acct, tab, setTab, period, controls } = useBotFilters(keep, 'Real');
   const q = useQuery({
     queryKey: ['user-report', id, source, acct, period.key], refetchInterval: 10000, placeholderData: (p) => (p?.user.id === id ? p : undefined),
     queryFn: () => api<UserReportData>(`/api/users/${id}/report?source=${source}&account=${acct}${period.query}&tz=${-new Date().getTimezoneOffset()}`),
@@ -36,11 +30,7 @@ export default function UserReport({ id, onBack }: { id: number; onBack: () => v
     <>
       {back}
       <PageTitle title={d.user.username} sub="This user's trading record, as their own extension reported it. You can only look; nothing here changes their account."
-        right={<>
-          <Seg label="Trades counted" value={source} onChange={setSource} options={[['bot', 'Bot trades'], ['quotex', 'All Quotex trades']]} />
-          <Seg label="Account" value={acct} onChange={setAcct} options={[['all', 'All'], ['demo', 'Demo'], ['live', 'Real']]} />
-          {period.controls}
-        </>} />
+        right={controls} />
 
       <div className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-line bg-panel p-3 text-sm" aria-live="polite">
         {!d.bot_allowed && <Badge tone="down">BOT SWITCHED OFF</Badge>}
@@ -59,26 +49,26 @@ export default function UserReport({ id, onBack }: { id: number; onBack: () => v
       </div>
       {acct === 'all' && total && <p className="note mb-3">Demo and real money are added together here; pick an account to see one.</p>}
 
-      <Tabs tabs={TABS.map(([key, label]) => ({ key, label }))} value={tab} onChange={setTab} />
-      {tab !== 'trades' && <BotReport r={d.report} tab={tab as ReportTab} money={money} />}
+      <Tabs tabs={BOT_TABS.map(([key, label]) => ({ key, label: key === 'activity' ? 'Trades' : label }))} value={tab} onChange={setTab} />
+      {tab !== 'activity' && <BotReport r={d.report} tab={tab as ReportTab} money={money} />}
 
-      {tab === 'trades' && source === 'bot' && (
+      {tab === 'activity' && source === 'bot' && (
         <div className="grid gap-4 2xl:grid-cols-2">
           <Card title="Bot trades" right={<span className="note">{o.trades.length ? `latest ${o.trades.length} · open one for the reason` : ''}</span>}>
-            {o.trades.length === 0 ? <Empty>No bot trade in this period.</Empty> : <div>{o.trades.map((t) => <TradeRow key={t.sig} t={t} money={money} now={now} />)}</div>}
+            {o.trades.length === 0 ? <Empty>No bot trade in this period.</Empty> : <div>{o.trades.map((t) => <TradeRow key={t.sig} t={t} money={money} now={now} uid={id} />)}</div>}
           </Card>
           <Card title="Decisions" right={<span className="note">{o.looked_at ? `${o.taken} taken of ${o.looked_at} signals` : ''}</span>}>
             {o.decisions.length === 0 ? <Empty>No signal looked at in this period.</Empty> : (
               <>
                 {o.skips.length > 0 && <p className="note mb-2">Skipped most for: {o.skips.slice(0, 3).map((s) => `${codeLabel(s.code)} (${s.n})`).join(' · ')}</p>}
-                <div>{o.decisions.map((x) => <DecisionRow key={`${x.sig}|${x.code}|${x.ts}`} d={x} now={now} />)}</div>
+                <div>{o.decisions.map((x) => <DecisionRow key={`${x.sig}|${x.code}|${x.ts}`} d={x} now={now} uid={id} />)}</div>
               </>
             )}
           </Card>
         </div>
       )}
 
-      {tab === 'trades' && source === 'quotex' && d.quotex && (
+      {tab === 'activity' && source === 'quotex' && d.quotex && (
         <Card title="Quotex trades" right={<span className="note">{d.quotex.total ? `latest ${d.quotex.rows.length} of ${d.quotex.total}` : ''}</span>}>
           {d.quotex.rows.length === 0 ? <Empty>No Quotex trade seen in this period.</Empty> : (
             <div className="overflow-x-auto max-md:overflow-visible"><table className="w-full stack text-sm">
