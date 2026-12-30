@@ -210,7 +210,7 @@ def test_the_trend_of_the_major_structure_decides_which_zones_are_traded():
     assert shiftzones.trend(frame(up)) == 1 and shiftzones.trend(frame(mirror(up))) == -1
     for seed in (3, 7, 11):                                                        # no trade of any kind against the trend as it stands at the signal candle's close
         cs = walk(1500, seed)
-        an = shiftzones.analyse(frame(cs), range_on=0, grip=0, wick_x=0)                      # (sideways trades both edges, a takeover trades against the trend: each tested on its own)
+        an = shiftzones.analyse(frame(cs), range_on=0, grip=0, wick_x=0, fill_weak=0)         # (sideways trades both edges, a takeover and a weak last candle trade against the trend: each tested on its own)
         ways = an["trend"]
         found = [(i, 1 if z["kind"] == "demand" else -1) for z in an["zones"] for i in z["confirms"]] + [(x["i"], x["dir"]) for x in an["extra"]]
         assert any(d > 0 for _, d in found) and any(d < 0 for _, d in found)
@@ -233,27 +233,27 @@ def test_a_break_of_structure_turns_the_trend_long_before_the_top_of_the_fall():
     assert not [x for x in every(mirror(on)) if x[0] >= len(broke) and x[1] == "CALL"]
 
 
-def test_the_first_close_at_the_last_candles_open_is_a_trade_with_the_trend():
+def test_the_first_close_at_the_end_of_the_last_candles_wick_is_a_trade_with_the_trend():
     run = chart(10, 12, 11, 14, per=8)                                                 # up-trend; the last candle is green
-    opened, closed = run[-1][0], run[-1][3]
-    red = lambda o, c, low=None: (o, o + 0.01, c - 0.01 if low is None else low, c)
-    at, under, short = red(closed, opened), red(closed, opened - 0.3), red(closed, opened + 0.05, low=opened - 0.3)
+    opened, low, closed = run[-1][0], run[-1][2], run[-1][3]
+    red = lambda o, c, wick=None: (o, o + 0.01, c - 0.01 if wick is None else wick, c)
+    at, under, short = red(closed, low), red(closed, low - 0.3), red(closed, opened - 0.01, wick=low - 0.3)      # (short: under the open, not under the wick)
     only = {"swing_run": 99, "swing_depth": 1e9}
-    for back in (at, under):                                                           # just at the open, or past it
+    for back in (at, under):                                                           # just at the wick's end, or past it
         assert signals(run + [back], **only)[-1] == (len(run), "CALL"), signals(run + [back], **only)[-3:]
         assert signals(mirror(run + [back]), **only)[-1] == (len(run), "PUT")
     assert (len(run), "CALL") not in signals(run + [short], **only)                    # only its wick got there: wait
-    two = run + [short, red(short[3], opened - 0.1)]                                   # the next red candle closes under it
+    two = run + [short, red(short[3], low - 0.1)]                                      # the next red candle closes under it
     assert signals(two, **only)[-1] == (len(run) + 1, "CALL") and (len(run), "CALL") not in signals(two, **only)
     w = [x for x in shiftzones.watch(frame(run + [short]), **only) if x["kind"] == "open"]
-    assert [x["dir"] for x in w] == ["CALL"] and w[0]["ref"][0] == rows_of(run)[-1]["t"] and abs(w[0]["level"] - opened) < 1e-9, w
+    assert [x["dir"] for x in w] == ["CALL"] and w[0]["ref"][0] == rows_of(run)[-1]["t"] and abs(w[0]["level"] - low) < 1e-9, w
     assert not [x for x in shiftzones.watch(frame(run + [at]), **only) if x["kind"] == "open"]          # said once
 
 
 def test_the_candle_of_the_trend_right_after_a_fill_is_one_more_trade():
     run = chart(10, 12, 11, 14, per=8)
     last = run[-1]
-    fill = (last[3], last[3] + 0.01, last[2], last[2] + 0.01)
+    fill = (last[3], last[3] + 0.01, last[2] - 0.01, last[2])
     only = {"swing_run": 99, "swing_depth": 1e9}
     doji = (fill[3], fill[3] + 0.1, fill[3] - 0.1, fill[3] + 0.001)                    # green, hardly any body: still the trend's colour
     cs = run + [fill, doji]
@@ -489,8 +489,33 @@ def test_the_watch_list_says_what_the_running_candle_has_to_do():
                 call = x["dir"] == "CALL"
                 if x.get("flip") is not None and (c < x["flip"] if call else c > x["flip"]):
                     continue
+                way = 1 if call else -1
+
+                def lifted(g, trend):                                 # the candle speaks as the filled last candle, or at the old high: no takeover then
+                    y, z, end = g.get("yields"), g.get("yields_level"), l if trend > 0 else h
+                    if (c - o) * trend >= 0:
+                        return False
+                    weak = y and y["weak"] and (c - y["weak"]["floor"]) * trend >= 0 and (end - y["weak"]["tip"]) * trend > 0
+                    return bool((y and (c - y["line"]) * trend <= 1e-12 and not weak) or (z and (end - z["reach"]) * trend <= 0 and (c - z["floor"]) * trend >= 0))
+
                 hold = x.get("hold")                                  # a takeover of the other side, unless this candle runs into its walls
-                if hold and (c < hold["at"] if call else c > hold["at"]) and not any((l <= hi and c >= lo) if call else (h >= lo and c <= hi) for lo, hi in hold["walls"]):
+                if hold and not lifted(hold, way) and (c < hold["at"] if call else c > hold["at"]) and not any((l <= hi and c >= lo) if call else (h >= lo and c <= hi) for lo, hi in hold["walls"]):
+                    continue
+                a = x.get("after")                                    # on its way to an old high: not before it is there, unless it walks away
+                if a and ((l if call else h) - a["reach"]) * way > 0 and (c - a["past"]) * way <= 0:
+                    continue
+                u = x.get("unless_weak")
+                if u and (c - o) * way < 0 and (c - u["line"]) * way <= 1e-12 and (c - u["floor"]) * way >= 0 and ((l if call else h) - u["tip"]) * way > 0:
+                    continue
+                if lifted(x, -way):                                  # (a takeover's own item: it is against the trend)
+                    continue
+                if x["kind"] == "weak":                              # against the trend: past the weak candle's wick, the old high still ahead
+                    if (c - o) * way > 0 and (c - x["level"]) * way >= -1e-12 and (c - x["floor"]) * way <= 0 and ((h if call else l) - x["tip"]) * way < 0:
+                        got.add(x["dir"])
+                    continue
+                if x["kind"] == "level":                             # the old high reached and held
+                    if (c - o) * way < 0 and ((l if call else h) - x["reach"]) * way <= 0 and (c - x["floor"]) * way >= 0:
+                        got.add(x["dir"])
                     continue
                 if x["kind"] == "edge":
                     tail, back = (min(o, c) - l, h - max(o, c)) if call else (h - max(o, c), min(o, c) - l)
@@ -525,7 +550,8 @@ def test_the_watch_list_says_what_the_running_candle_has_to_do():
                         got.add(x["dir"])
                     continue
                 if x["kind"] == "open":
-                    if (c < o and c <= x["level"] + 1e-12) if call else (c > o and c >= x["level"] - 1e-12):
+                    weak = x["weak"] and (c - x["weak"]["floor"]) * way >= 0 and ((l if call else h) - x["weak"]["tip"]) * way > 0      # a weak candle, room left: the other way
+                    if ((c < o and c <= x["level"] + 1e-12) if call else (c > o and c >= x["level"] - 1e-12)) and not weak:
                         got.add(x["dir"])
                     continue
                 if x["kind"] == "break":
@@ -735,7 +761,7 @@ def test_a_break_is_only_a_new_trend_after_a_second_higher_high():
 
 def test_a_break_that_fails_to_make_the_second_high_gives_the_old_side_again():
     failed = BACKUP + [candle(11.2, 11.55), candle(11.55, 11.25)]                     # a bounce that stops short of 11.83 and turns down
-    again = failed + [candle(11.25, 11.56)]                                           # a green candle closes back over the red one's open: a PUT in a down-trend
+    again = failed + [candle(11.25, 11.6)]                                            # a green candle closes back past the red one's wick: a PUT in a down-trend
     assert shiftzones.trend(frame(failed)) == -1
     side = lambda cs: signals(cs, fill_run=shiftzones.DEFAULTS["fill_run"], mom_atr=1e9)   # (the running bounce counts as momentum, which would rightly hold this back)
     assert [x for x in side(again) if x[0] >= len(TURNING)] == [(len(again) - 1, "PUT")], side(again)
@@ -880,3 +906,86 @@ def test_the_wick_details_for_the_running_candle_agree_with_what_the_closed_cand
             agreed += bool(w) and read(cs[i], w) == x["dir"]
     assert said > 30 and agreed >= 0.9 * said, (agreed, said)                     # (a swing or a trend turn seen only at the close can differ)
     assert shiftzones.wick_watch(frame(UP), wick_x=0) is None and shiftzones.wick_watch(frame(RANGE)) is None
+
+
+# ---- the filled last candle: the trader's three marked charts (candles read off the pictures)
+def flipped(cs):
+    return [(200 - o, 200 - l, 200 - h, 200 - c) for o, h, l, c in cs]
+
+
+def staircase(end, legs=5):
+    """A rising market in front of a picture: eight candles up, five back and one up, ending at `end`."""
+    out, p = [], end - legs * 0.64
+    for _ in range(legs):
+        for body in (0.14,) * 8 + (-0.11,) * 5 + (0.07,):
+            o, c = p, p + body
+            out.append((o, max(o, c) + 0.02, min(o, c) - 0.02, c))
+            p = c
+    return out
+
+
+# chart 1: a strong last green candle (open and low 103.1); the first three red candles stop short of it, the fourth closes under it
+STRONG_PIC = [(101.44, 101.65, 101.3, 101.53), (101.58, 101.62, 101.4, 101.61), (101.59, 101.78, 101.34, 101.6), (101.63, 102.08, 101.62, 101.83),
+          (101.82, 102.01, 101.78, 101.99), (102.0, 103.22, 101.98, 103.09), (103.11, 103.77, 103.1, 103.74), (103.74, 103.75, 103.34, 103.6),
+          (103.58, 103.8, 103.17, 103.33), (103.3, 103.33, 102.84, 103.14), (103.08, 103.19, 102.73, 102.75)]
+# chart 2: the old higher high at 102.23, a rally, a shooting star and a small green candle inside it (buyers weak), then the fall back to the old high
+WEAK_PIC = [(101.53, 101.91, 101.24, 101.88), (101.87, 102.23, 101.39, 101.4), (101.4, 101.79, 101.38, 101.78), (101.77, 101.8, 101.45, 101.58),
+        (101.56, 101.58, 101.19, 101.3), (101.32, 101.97, 101.14, 101.88), (101.89, 102.67, 101.67, 102.64), (102.63, 103.27, 102.62, 103.07),
+        (103.09, 103.53, 103.08, 103.35), (103.37, 103.89, 103.23, 103.48), (103.46, 103.8, 103.23, 103.68), (103.68, 103.71, 103.26, 103.58),
+        (103.56, 103.59, 103.04, 103.07), (103.02, 103.15, 102.35, 102.37), (102.32, 102.43, 102.04, 102.16)]
+CHART1, CHART2 = staircase(STRONG_PIC[0][0]) + STRONG_PIC, staircase(WEAK_PIC[0][0]) + WEAK_PIC
+ONLY = {"wick_x": 0, "swing_run": 99, "swing_depth": 1e9}
+
+
+def said(cs, **params):
+    return [(x["i"], x["dir"], x["why"]) for x in shiftzones.analyse(frame(cs), **{**ONLY, **params})["extra"]]
+
+
+def test_a_strong_last_candle_is_bought_only_once_a_red_one_closes_under_its_wick():
+    n = len(CHART1)
+    for cs, way in ((CHART1, 1), (flipped(CHART1), -1)):
+        assert [x for x in said(cs) if x[0] >= n - 5] == [(n - 1, way, "fill")], said(cs)[-6:]      # three short of it say nothing, the fourth is the trade ...
+        assert signals(cs, **ONLY)[-1] == (n - 1, "CALL" if way > 0 else "PUT")                     # ... even though two firm candles took the push back
+        w = next(x for x in shiftzones.watch(frame(cs[:-1]), **ONLY) if x["kind"] == "open")
+        assert abs(w["level"] - cs[n - 5][2 if way > 0 else 1]) < 1e-9 and w["weak"] is None, w      # the end of the last candle's wick
+
+
+def test_a_weak_last_candle_is_sold_while_the_old_high_is_still_ahead_and_bought_there():
+    n = len(CHART2)
+    big, level = n - 3, n - 1
+    for cs, way in ((CHART2, 1), (flipped(CHART2), -1)):
+        got = [x for x in said(cs) if x[0] >= big]
+        assert got == [(big, -way, "weak"), (level, way, "level")], got
+        assert signals(cs, **ONLY)[-2:] == [(big, "PUT" if way > 0 else "CALL"), (level, "CALL" if way > 0 else "PUT")]
+        w = {x["kind"]: x for x in shiftzones.watch(frame(cs[:big]), **ONLY)}
+        assert w["weak"]["dir"] == ("PUT" if way > 0 else "CALL") and w["open"]["weak"] and abs(w["weak"]["old"] - cs[n - 14][1 if way > 0 else 2]) < 1e-9, w
+        w = next(x for x in shiftzones.watch(frame(cs[:level]), **ONLY) if x["kind"] == "level")
+        assert w["dir"] == ("CALL" if way > 0 else "PUT") and abs(w["level"] - cs[n - 14][1 if way > 0 else 2]) < 1e-9, w
+    assert (big, 1, "fill") in said(CHART2, fill_weak=0)                                             # switched off: an ordinary filled candle
+
+
+def test_a_weak_last_candle_with_no_room_left_to_the_old_high_is_the_usual_trade():
+    n = len(CHART2)
+    near = CHART2[:n - 3] + [(103.56, 103.59, 102.3, 102.33)]                                        # the red candle goes all the way at once
+    assert said(near)[-1] == (len(near) - 1, 1, "fill") and said(flipped(near))[-1] == (len(near) - 1, -1, "fill"), said(near)[-3:]
+
+
+def test_the_old_high_is_no_trade_when_price_falls_well_through_it():
+    through = CHART2[:-1] + [(102.32, 102.43, 101.6, 101.65)]                                        # reaches the level and closes far under it
+    assert not [x for x in said(through) if x[2] == "level"]
+
+
+def test_a_down_trend_green_candle_closing_past_the_last_red_wick_is_a_put():
+    pix = [(204, 98, 316, 315), (310, 309, 418, 404), (403, 403, 531, 515), (519, 517, 658, 646), (646, 597, 658, 642), (643, 477, 663, 494),
+           (494, 466, 581, 466), (452, 403, 467, 431), (443, 398, 477, 447), (446, 441, 595, 555), (560, 541, 641, 636), (636, 560, 676, 567), (567, 517, 689, 534)]
+    pic = [tuple(100 + (800 - y) / 100 for y in row) for row in pix]
+    cs = [(210 - o, 210 - l, 210 - h, 210 - c) for o, h, l, c in staircase(210 - pic[0][0])] + pic
+    assert said(cs)[-1] == (len(cs) - 1, -1, "fill"), said(cs)[-4:]
+    assert not [x for x in said(cs) if x[0] == len(cs) - 2]                                          # the green one before it was still short
+
+
+def test_a_takeover_already_in_charge_keeps_its_say_over_a_filled_candle():
+    from test_takeover import at, frame as brl                   # buyers took over at 07:56; the 07:58 candle also closes past the last red candle's wick
+    df = brl()
+    an = shiftzones.analyse(df)
+    assert (at("07:58"), 1) in an["surge"] and not shiftzones.compute(df).put.iloc[at("07:58")]
