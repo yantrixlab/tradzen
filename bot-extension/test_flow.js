@@ -273,7 +273,10 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
 
   // ---- 6d. the ring shows the direction of the signal (it said "put" for a CALL), and not a signal of another strategy
   t = await start(); await t.bot.setEnabled(true); t.bot.S.ui.tab = 'bot';
+  await t.page.selectPair('USD/DZD (OTC)', { add: false }); await sleep(1100);             // the pair these signals are for (the panel reads the page once a second)
   { const r = t.w.document.getElementById('tzb-host').shadowRoot;
+    t.bot.S.current = { ev: signal({ id: 949, symbol: 'NZDCHF_otc', direction: 'PUT', strength: 100 }), d: { action: 'skip', code: 'busy', why: 'x' }, at: NOW() }; t.bot.render(true);
+    assert(/setup/.test(r.querySelector('.bd .bt').textContent) && !r.querySelector('.bd').classList.contains('dn'), 'another pair\'s signal is not shown beside this one: ' + r.querySelector('.bd .bt').textContent);
     t.bot.S.current = { ev: signal({ id: 950, direction: 'CALL', strength: 62 }), d: { action: 'skip', code: 'payout', why: 'x' }, at: NOW() }; t.bot.render(true);
     assert(r.querySelector('.bd').classList.contains('up') && /call/.test(r.querySelector('.bd .bt').textContent) && /62/.test(r.querySelector('.bd .bt').textContent), 'a CALL signal makes a green ring that says call: ' + r.querySelector('.bd').outerHTML.slice(0, 300));
     t.bot.S.current = { ev: signal({ id: 951, direction: 'PUT', strength: 40 }), d: { action: 'skip', code: 'payout', why: 'x' }, at: NOW() }; t.bot.render(true);
@@ -494,6 +497,27 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     const over = await run(40, 961); over.o.price = 9.9; await sleep(250);
     assert.strictEqual(over.p.log.buy, 0, 'past the first half of the candle: no trade');
     assert.strictEqual(over.p.bot.S.decisions.at(-1).code, 'late');
+  }
+  {                                                              // "Latest entry" longer than the wait window: a running candle is still not bought past its open
+    const run = async (age, id, price, demo = {}) => {
+      const p = await rig({ lateEntry: true, maxLate: 30, expiry: 'fixed', expirySec: 60, ...demo }), at = NOW() - age, o = { price };
+      p.w.TZB_BOOK.candles = () => [{ t: at, o: 10, h: 10.3, l: 9.8, c: o.price, ok: true }];
+      await p.page.selectPair('USD/DZD (OTC)', { add: false });
+      await p.bot.handleSignal(signal({ id, target_t: at, t: at, expire_t: at + 60 }));
+      await sleep(250);
+      return { p, o };
+    };
+    const worse = await run(12, 962, 10.2);
+    assert.strictEqual(worse.p.log.buy, 0, 'not bought above the open although 30 s are allowed: ' + worse.p.bot.S.status.text);
+    assert(/waiting for the price to come back to the open/.test(worse.p.bot.S.status.text), worse.p.bot.S.status.text);
+    worse.o.price = 10; await worse.p.confirm(1);
+    assert(/at the open price or better/.test(worse.p.bot.S.decisions.at(-1).note), worse.p.bot.S.decisions.at(-1).note);
+    assert.strictEqual((await run(12, 963, 9.9)).p.log.buy, 1, 'already better than the open: taken at once');
+    assert.strictEqual((await run(1, 964, 10.2)).p.log.buy, 1, 'as the candle opens it is pressed at once');
+    assert.strictEqual((await run(12, 965, 10.2, { lateEntry: false })).p.log.buy, 1, 'with the switch off, "Latest entry" alone decides');
+    const gone = await run(28.5, 966, 10.2);
+    await until(() => gone.p.bot.S.decisions.at(-1)?.code === 'no-open');
+    assert.strictEqual(gone.p.log.buy, 0, 'it never came back: no trade');
   }
   // ---- 9b. recovery at the open: a losing trade gets its recovery trade made ready in its last seconds, and it is pressed as soon as the candle has closed against it
   const atOpen = async (demo, id) => {

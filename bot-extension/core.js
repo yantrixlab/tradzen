@@ -57,9 +57,13 @@
   const strategyKey = (ev) => (ev && ev.strategy_id !== undefined && ev.strategy_id !== null ? String(ev.strategy_id) : norm((ev && ev.strategy) || ''));
 
   // ------------------------------------------------------------------ late entry at the open price
-  /** "Late entry at the open price": a signal missed at the open may still be taken in the first half of its candle (30 s of a 1 minute one, less a second to press). */
+  /** "Late entry at the open price": a signal missed at the open is only taken at the open price or better, and may wait for it through the first half of its candle (30 s of a
+   *  1 minute one, less a second to press). */
   const lateWindow = (tf) => tf / 2 - 1;
-  /** Seconds after the entry moment in which this signal may still be placed. `ev.late` is set only once the price has come back. */
+  const AT_OPEN = 3;            // seconds into the candle in which a press still counts as "at the open"
+  /** Has this signal missed its open, so that only the open price or better will do? (A recovery trade and an entry before the close are not asked.) */
+  const missedOpen = (a, ev, now) => !!a.lateEntry && !ev.mtg && !ev.early && (ev.tf || 60) >= 60 && !!ev.target_t && now - ev.target_t > AT_OPEN;
+  /** Seconds after the entry moment in which this signal may still be placed. `ev.late` marks one that is waiting for the open price. */
   const lateLimit = (a, ev) => (ev.late && a.lateEntry && (ev.tf || 60) >= 60 ? Math.max(a.maxLate, lateWindow(ev.tf || 60)) : a.maxLate);
   /** Is the running candle at its open or better: at or under it for a CALL, at or over it for a PUT? */
   const atOpen = (side, candle) => !!candle && (side === 'CALL' ? candle.c <= candle.o : candle.c >= candle.o);
@@ -796,6 +800,6 @@
     return null;
   }
 
-  const api = { restUntil, trendBroke, lateWindow, lateLimit, atOpen, lostOn, wonOn, leavesOnWin, rankPairs, PAIR_SORTS, KOKORO_VOICES, kokoroVoice, TARGET_KINDS, dayStart, targetOf, rankVoices, pickVoice, pauseReason, expiryPlan, setupState, wickShape, wickRead, timesText, setupStarted, switchCandidates, pairRead, noLimit, leavesPair, RECOVERY, FIB, ladderState, recoveryStake, ladderPlan, recoveryName, DEFAULT_ACCOUNT, DEFAULT_GLOBAL, PROOF, MODES, STAKE_KINDS, normalizeAccount, normalizeConfig, breakEven, wilson, recordOf, proofOf, explain, dayKey, todayStats, decide, settle, parseOrders, pct, money, norm, reportDelta, decisionKey, strategyKey, speech };
+  const api = { restUntil, trendBroke, lateWindow, lateLimit, missedOpen, atOpen, lostOn, wonOn, leavesOnWin, rankPairs, PAIR_SORTS, KOKORO_VOICES, kokoroVoice, TARGET_KINDS, dayStart, targetOf, rankVoices, pickVoice, pauseReason, expiryPlan, setupState, wickShape, wickRead, timesText, setupStarted, switchCandidates, pairRead, noLimit, leavesPair, RECOVERY, FIB, ladderState, recoveryStake, ladderPlan, recoveryName, DEFAULT_ACCOUNT, DEFAULT_GLOBAL, PROOF, MODES, STAKE_KINDS, normalizeAccount, normalizeConfig, breakEven, wilson, recordOf, proofOf, explain, dayKey, todayStats, decide, settle, parseOrders, pct, money, norm, reportDelta, decisionKey, strategyKey, speech };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.TZB_CORE = api;
 })(typeof window !== 'undefined' ? window : globalThis);

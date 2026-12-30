@@ -187,7 +187,7 @@
         if (!same) plan = await prepare(ev);
       }
       if (!plan.ok) { fail(ev, plan); return; }
-      if (ev.late && !priceBack(ev)) { armLate(ev); return; }                  // it left the open while the page was being set: wait again
+      if (ev.late ? !priceBack(ev) : offTheOpen(ev)) { armLate(ev); return; }   // the page took a while (or had to change pair) and the price is past the open: wait for it
       if (acct().mode === 'confirm') {
         const until = (ev.target_t || nowS()) + C.lateLimit(acct(), ev);
         S.awaiting = { ev, plan, until };
@@ -576,24 +576,26 @@
     } finally { S.judging = false; render(); }
   }
   // ------------------------------------------------------------------ late entry at the open price
-  /** "Late entry at the open price". A signal whose candle is already running (the bot has just come to this chart, or the last result was slow) is not chased: it waits, in
-   *  the first half of the candle, for the price to come back to the candle's open or beyond it on the good side, and is placed then. It never comes back: no trade. */
+  /** "Late entry at the open price". A signal whose candle is already running (the bot has just come to this chart, or the last result was slow) is not chased: unless the price
+   *  is still at the candle's open or on the good side of it, it waits for the price to come back there, and is placed then. It never comes back in time: no trade. */
   const runningCandle = (ev) => (window.TZB_BOOK ? window.TZB_BOOK.candles(ev.symbol, ev.tf || 60, 2).find((r) => r.t === ev.target_t) : null);
   const priceBack = (ev) => C.atOpen(ev.direction, runningCandle(ev));
-  /** Is `d`, the answer for this signal, one that waiting for the open price can put right? Then it waits. */
+  const offTheOpen = (ev) => !!runningCandle(ev) && C.missedOpen(acct(), ev, nowS()) && !priceBack(ev);      // (no price for that candle: nothing to hold it against)
+  const lateUntil = (ev) => ev.target_t + C.lateLimit(acct(), { ...ev, late: true });
+  /** Must this signal wait for the open price? It does when it would be bought past the open at a worse price, or when waiting can put `d`, the answer for it, right. */
   function waitForOpen(ev, d, snap) {
     const a = acct(), tf = ev.tf || 60;
     if (ev.late || ev.mtg || ev.early || !a.lateEntry || tf < 60 || !ev.target_t || ev.symbol !== pageSymbol()) return false;
-    if (nowS() - ev.target_t >= C.lateWindow(tf) || !runningCandle(ev)) return false;
+    if (nowS() >= lateUntil(ev) || !runningCandle(ev)) return false;
     const ending = S.ledger.some((t) => t.account === S.cfg.account && t.status === 'open' && t.expireAt <= nowS() + 5);
-    if (!(d.code === 'late' || (d.code === 'busy' && ending))) return false;
+    if (!((d.action === 'trade' && offTheOpen(ev)) || d.code === 'late' || (d.code === 'busy' && ending))) return false;
     const then = decideNow({ ...ev, late: true }, snap, false);
     if (then.action !== 'trade' && then.code !== 'busy') return false;           // some other rule says no: that is the reason to log
     armLate(ev);
     return true;
   }
   function armLate(ev) {
-    S.lateWait = { ev: { ...ev, late: true }, until: ev.target_t + C.lateWindow(ev.tf || 60) };
+    S.lateWait = { ev: { ...ev, late: true }, until: lateUntil(ev) };
     const c = runningCandle(ev);
     setStatus('work', `${ev.direction} ${ev.name || ev.symbol}: waiting for the price to come back to the open${c ? ' (' + price(c.o) + ')' : ''}…`);
   }
@@ -603,7 +605,7 @@
     const ev = w.ev, drop = (code, why) => { S.lateWait = null; logDecision(ev, { action: 'skip', code, why }); setStatus('skip', `Skipped ${ev.name || ev.symbol}: ${why}`); render(); };
     if (!S.cfg.enabled || S.killed || !acct().lateEntry) { S.lateWait = null; return; }
     if (ev.symbol !== pageSymbol()) return drop('moved', 'The chart moved to another pair while it waited for the open price.');
-    if (nowS() > w.until) return drop('no-open', 'The price did not come back to the candle\'s open in its first half, so no trade.');
+    if (nowS() > w.until) return drop('no-open', `The price did not come back to the candle's open within ${Math.round(w.until - ev.target_t)} s, so no trade.`);
     if (S.busyExec || S.awaiting || S.pending || S.switching || !priceBack(ev)) return;
     const d = decideNow(ev, snapshot(), false);
     if (d.action !== 'trade') return d.code === 'busy' ? undefined : drop(d.code, d.why);
@@ -1514,7 +1516,8 @@
     }
     // the pair on the page, with what a trade would use
     const cur0 = S.current && nowS() - (S.current.at || 0) < 90 ? S.current : null, curUp = cur0 && (cur0.ev.direction || (cur0.d.explain || {}).side) === 'CALL';
-    const cur = cur0 && !(cur0.d.action === 'skip' && ['strategy', 'strategy-not-bot', 'no-strategy'].includes(cur0.d.code)) ? cur0 : null;      // (a signal of a strategy this bot does not follow is not shown in the ring)
+    const other = !!(cur0 && cur0.ev.symbol && snap.pair && cur0.ev.symbol !== symbolFor(snap.pair));      // the ring sits beside the pair named here: another pair's signal does not belong there
+    const cur = cur0 && !other && !(cur0.d.action === 'skip' && ['strategy', 'strategy-not-bot', 'no-strategy'].includes(cur0.d.code)) ? cur0 : null;      // (a signal of a strategy this bot does not follow is not shown in the ring)
     const state = stateOf(), len = a.expiry === 'candle' ? 'to candle end' : a.expirySec + ' s', stake = a.stakeKind === 'fixed' ? C.money(a.stake) : a.stakeKind === 'percent' ? a.stakePct + '%' : 'advice';
     const pay = snap.payout >= 1 && snap.payout <= 100 ? Math.round(snap.payout) : null, lowPay = pay !== null && pay < a.minPayout;
     h += `<div class="card pc stg" style="--i:1"><div class="bd ${cur ? (curUp ? 'up' : 'dn') : state[1] === 'scan' ? 'scan' : ''}"><svg viewBox="0 0 50 50" aria-hidden="true"><circle class="tr" cx="25" cy="25" r="21"/><circle class="pg" cx="25" cy="25" r="21" data-live="ring" data-mode="${cur ? 'sig' : 'candle'}" data-v="${cur ? Math.round(+cur.ev.strength || 0) : 0}"/></svg><div class="bt"><b>${cur ? Math.round(+cur.ev.strength || 0) : '–'}</b><small>${cur ? (curUp ? 'call' : 'put') : 'setup'}</small></div></div>
@@ -1696,7 +1699,7 @@
     if (a.earlyEntry) entry += sel('How early', 'earlySec', [[1, '1 second'], [2, '2 seconds'], [3, '3 seconds']], a.earlySec, 'the candle can still turn in that moment');
     entry += fr('Marginal entry', chk('waitPrice', a.waitPrice), a.waitPrice ? 'waits for a better price, then takes it anyway' : 'off: enters as the candle opens');
     if (a.waitPrice) entry += sel('Wait at most', 'waitSec', [[2, '2 s'], [3, '3 s'], [5, '5 s'], [8, '8 s']], a.waitSec, 'for a price better than the open');
-    entry += fr('Late entry at the open price', chk('lateEntry', a.lateEntry), a.lateEntry ? 'a signal missed at the open waits, for half the candle, until the price is back at the open or better (1 min charts and longer)' : 'off: a missed signal is skipped');
+    entry += fr('Late entry at the open price', chk('lateEntry', a.lateEntry), a.lateEntry ? 'on a running candle it enters only at the open price or better, waiting up to half the candle for it (1 min charts and longer)' : 'off: enters at any price until "Latest entry", later signals are skipped');
     entry += fr('Latest entry (s)', num('maxLate', a.maxLate), 'after the signal') + fr('Seconds between trades', num('cooldown', a.cooldown));
 
     // ---- daily limits
