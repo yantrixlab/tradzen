@@ -201,7 +201,7 @@
       else if (ev.late) how = `late, at the open price or better, ${Math.round(nowS() - ev.target_t)} s into the candle`;
       else if (acct().waitPrice && !ev.mtg) {
         how = await betterPrice(ev, plan);
-        if (how === null) { logDecision(ev, plan.d, { note: 'not placed: the bot was stopped while it waited for a better price' }); return; }
+        if (how === null) { logDecision(ev, plan.d, { note: 'not placed: the bot was stopped or paused while it waited for a better price' }); return; }
       }
       await fire(ev, plan, false, as ? [how, 'without waiting for the last result'].filter(Boolean).join(', ') : how);
       const next = as && S.ledger.find((t) => t.sig === ev.id);
@@ -220,12 +220,12 @@
     const until = Math.min(nowS() + a.waitSec, t0 + a.maxLate - 1, (ev.expire_t || t0 + tf) - 5);
     setStatus('work', `${plan.d.side} ${ev.name || ev.symbol}: waiting up to ${Math.max(0, Math.round(until - nowS()))} s for a better price (${up ? 'at or below' : 'at or above'} ${+want.toFixed(5)})…`);
     while (nowS() < until) {
-      if (!S.cfg.enabled || S.killed) return null;
+      if (!S.cfg.enabled || S.killed || S.cfg.tradesPaused) return null;
       const now = book.candles(ev.symbol, tf, 1)[0];
       if (now && now.t >= t0 && (up ? now.c <= want : now.c >= want)) return 'at a better price';
       await sleep(80);
     }
-    return !S.cfg.enabled || S.killed ? null : 'no better price came, taken as it was';
+    return !S.cfg.enabled || S.killed || S.cfg.tradesPaused ? null : 'no better price came, taken as it was';
   }
 
   /** A trade on a fast chart ends just as the next candle opens, which is exactly when that candle's signal arrives, and Quotex's result comes seconds later. Waiting for it put
@@ -407,6 +407,7 @@
     const side = plan.d.side, btn = page.button(side);
     if (!btn) return fail(ev, { step: 'button', why: `The ${side === 'CALL' ? 'Buy' : 'Sell'} button was not found.` });
     if (S.locked) return;                                                           // switched off while the page was being set
+    if (S.cfg.tradesPaused) return fail(ev, { step: 'decision', why: 'You paused trades while it was being set up.' });
     if (plan.clock) plan.sec = Math.max(1, Math.round(plan.until - nowS()));       // what is left of the candle at the press
     const entry = { id: 'p' + ev.id, ts: nowS(), account: S.cfg.account, symbol: ev.symbol, name: ev.name, side, stake: plan.stake, payout: plan.d.payout, status: 'open', net: null, sig: ev.id, strategy: ev.strategy, bal: snapshot(false).balance,
                     why: plan.d.explain.short + (plan.d.step ? ` · ${C.recoveryName(acct())} step ${plan.d.step}` : ''), expireAt: plan.until || nowS() + plan.sec, confirmed: false, price: priceNow(ev.symbol, ev.tf) };
@@ -547,7 +548,8 @@
    *  one closes: what the preview marks is what the bot acts on. For the pair and timeframe on screen that answer replaces the stream's. */
   async function judgeChart() {
     const key = acct().strategies[0], book = window.TZB_BOOK;
-    if (!S.cfg.enabled || S.killed || !book || !/^\d+$/.test(key || '') || S.judging || Date.now() < (S.judgeRetry || 0)) return;
+    const asked = !!(S.hunt && S.hunt.manual);                              // (a scan you asked for reads the charts with the bot stopped too)
+    if (((!S.cfg.enabled || S.killed) && !asked) || !book || !/^\d+$/.test(key || '') || S.judging || Date.now() < (S.judgeRetry || 0)) return;
     const symbol = pageSymbol(), tf = chartNow();
     if (!symbol || !tf) return;
     const now = book.now(symbol), rows = book.candles(symbol, tf, 700).filter((c) => c.t + tf <= now), last = rows[rows.length - 1];
@@ -572,7 +574,7 @@
         const tab = page.tabs().find((t) => page.sameName(t.name, onScreen));
         noteRead(onScreen, S.judge, rows.slice(-40), tf, tab && tab.payout);
       }
-      if (j.signal && !late) await handleSignal(j.signal);
+      if (j.signal && !late && S.cfg.enabled && !S.killed) await handleSignal(j.signal);
     } finally { S.judging = false; render(); }
   }
   // ------------------------------------------------------------------ late entry at the open price
@@ -603,7 +605,7 @@
     const w = S.lateWait;
     if (!w) return;
     const ev = w.ev, drop = (code, why) => { S.lateWait = null; logDecision(ev, { action: 'skip', code, why }); setStatus('skip', `Skipped ${ev.name || ev.symbol}: ${why}`); render(); };
-    if (!S.cfg.enabled || S.killed || !acct().lateEntry) { S.lateWait = null; return; }
+    if (!S.cfg.enabled || S.killed || S.cfg.tradesPaused || !acct().lateEntry) { S.lateWait = null; return; }
     if (ev.symbol !== pageSymbol()) return drop('moved', 'The chart moved to another pair while it waited for the open price.');
     if (nowS() > w.until) return drop('no-open', `The price did not come back to the candle's open within ${Math.round(w.until - ev.target_t)} s, so no trade.`);
     if (S.busyExec || S.awaiting || S.pending || S.switching || !priceBack(ev)) return;
@@ -620,7 +622,7 @@
   const EARLY_ASK = 2;                      // seconds before the press in which the server is asked: time for its answer
   async function earlyEntry() {
     const a = acct(), j = S.judge, book = window.TZB_BOOK, key = a.strategies[0], e = S.early;
-    if (!a.earlyEntry || !S.cfg.enabled || S.killed || e.busy || !j || !j.ok || !j.watch || !book || j.symbol !== pageSymbol() || j.tf !== chartNow()) return;
+    if (!a.earlyEntry || !S.cfg.enabled || S.killed || S.cfg.tradesPaused || e.busy || !j || !j.ok || !j.watch || !book || j.symbol !== pageSymbol() || j.tf !== chartNow()) return;
     const now = book.clockNow(j.symbol), end = j.t + j.tf, stamp = `${j.symbol}|${j.tf}|${key}|${j.t}`;
     if (!now || end - now <= 0.1 || end - now > a.earlySec + EARLY_ASK || e.done === stamp) return;
     const rows = book.candles(j.symbol, j.tf, 650), live = rows[rows.length - 1];
@@ -760,7 +762,7 @@
   async function scanPairs() {
     if (S.lateWait) return;
     const a = acct(), idle = a.autoSwitch || movedAway();
-    if (!(idle || a.trendOnly || (S.hunt && S.hunt.manual)) || !S.cfg.enabled || S.killed) { S.scan = null; S.hunt = null; return; }      // (a scan you asked for runs whatever is switched off)
+    if (!(S.hunt && S.hunt.manual) && (!(idle || a.trendOnly) || !S.cfg.enabled || S.killed)) { S.scan = null; S.hunt = null; return; }      // (a scan you asked for runs whatever is switched off, the bot too)
     if (S.busyExec || S.awaiting || S.pending || S.ledger.some((t) => t.status === 'open' && t.expireAt > nowS() - 5)) { S.hunt = null; return; }      // a trade: the scan ends where it is
     if (S.judging || S.switching) return;
     if (S.hunt) snapshot();                                    // (the scan must see the pair that is on screen now, not the one read a second ago)
@@ -1008,7 +1010,7 @@
 
   async function recoveryAtOpen() {
     const a = acct(), book = window.TZB_BOOK, from = S.ladderEv;
-    if (!from || !book || !a.mtgAtOpen || a.recovery === 'off' || a.mtgWhen !== 'next' || a.mode !== 'auto' || !S.cfg.enabled || S.killed) return;
+    if (!from || !book || !a.mtgAtOpen || a.recovery === 'off' || a.mtgWhen !== 'next' || a.mode !== 'auto' || !S.cfg.enabled || S.killed || S.cfg.tradesPaused) return;
     const e = S.ledger.find((t) => t.status === 'open' && t.account === S.cfg.account && !t.test && t.confirmed && t.step !== undefined && String(t.sig) === String(from.sig));
     if (!e || (C.noLimit(a) && from.ev.mtg) || e.symbol !== pageSymbol()) return;       // (with no step limit: once at once, then a new signal)
     if (C.leavesPair(a, lostFor(e, asLost(e)))) return;                                 // (if this one loses, the run leaves the pair: nothing to make ready here)
@@ -1048,7 +1050,7 @@
   }
   /** Press the recovery trade that was made ready. True when it was pressed. */
   function fireShot(q, how) {
-    if (q.done || S.busyExec || S.pending || S.awaiting || !S.cfg.enabled || S.killed) return Promise.resolve(false);
+    if (q.done || S.busyExec || S.pending || S.awaiting || !S.cfg.enabled || S.killed || S.cfg.tradesPaused) return Promise.resolve(false);
     q.done = true; S.busyExec = true;
     q.firing = (async () => {
       try {
@@ -1106,7 +1108,7 @@
 
   // ------------------------------------------------------------------ switches
   async function kill(why) {
-    S.cfg.enabled = false; S.killed = why; S.awaiting = null; S.armedUntil = 0; S.busyExec = false;
+    S.cfg.enabled = false; S.killed = why; S.awaiting = null; S.armedUntil = 0; S.busyExec = false; S.hunt = null; S.scan = null;
     await saveCfg(); await send({ t: 'kill', why });
     fx('bad'); setStatus('bad', 'STOPPED: ' + why);
     voice.sayKind('stop', { why });
@@ -1136,8 +1138,18 @@
       const s = snapshot();
       if (s.account !== S.cfg.account) return setStatus('bad', `Cannot start: this page is on the ${(s.account || 'unknown').toUpperCase()} account but the bot is set to ${S.cfg.account.toUpperCase()}.`);
     }
-    S.cfg.enabled = on; if (on) playBeam(); await saveCfg();
-    setStatus(on ? 'idle' : 'idle', on ? `Running on the ${S.cfg.account.toUpperCase()} account. Waiting for a signal…` : 'Stopped.');
+    S.cfg.enabled = on; if (on) { playBeam(); S.judgedStamp = ''; } else { S.hunt = null; S.scan = null; } await saveCfg();
+    setStatus('idle', !on ? 'Stopped.' : S.cfg.tradesPaused ? `Running on the ${S.cfg.account.toUpperCase()} account with trades paused: it watches and scans, and places nothing.` : `Running on the ${S.cfg.account.toUpperCase()} account. Waiting for a signal…`);
+  }
+  /** "Pause trades" / "Resume trades": the bot runs on (it watches, scans and moves between pairs); only the placing of trades is held. What was being made ready is dropped. */
+  async function setTradesPaused(on) {
+    S.cfg.tradesPaused = on;
+    if (on) {
+      if (S.awaiting) logDecision(S.awaiting.ev, { action: 'skip', code: 'trades-paused', why: 'You paused trades.' });
+      S.awaiting = null; S.lateWait = null; S.shot = null;
+    }
+    S.current = null; await saveCfg();
+    setStatus('idle', on ? 'Trades paused: no trade is placed until you press Resume trades.' : S.cfg.enabled ? 'Trades resumed. Waiting for a signal…' : 'Trades resumed. Press Start bot to begin.');
   }
   async function chooseAccount(kind) {
     if (kind === S.cfg.account) return;
@@ -1497,6 +1509,7 @@
     if (S.awaiting) return ['Your move', 'ask']; if (S.busyExec) return ['Placing…', 'work']; if (open) return ['In trade', 'open'];
     if (S.ledger.some((t) => t.status === 'open' && t.account === S.cfg.account)) return ['Awaiting result', 'open'];      // over by the clock, not yet by Quotex: nothing new is taken
     if (paused()) return ['Paused', 'bad'];
+    if (S.cfg.tradesPaused) return ['Watching only', 'ask'];
     return acct().strategies.length ? ['Scanning', 'scan'] : ['No strategy', 'ask'];
   }
 
@@ -1508,6 +1521,7 @@
     const why = !S.killed && paused();
     if (why) h += `<div class="banner bad">NOT TRADING: ${esc(why)}${live ? '' : '<button class="btn warn" style="margin-top:6px" data-a="testing">Keep trading (demo testing)</button>'}</div>`;
     else if (a.testing) h += '<div class="banner warn">Demo testing: day limits are off, the bot does not pause.</div>';
+    if (S.cfg.tradesPaused) h += '<div class="banner warn">TRADES PAUSED: the bot can watch and scan, but places no trade.</div>';
     if (document.hidden) h += '<div class="banner warn">This tab is in the background. The bot may be late; keep Quotex in front.</div>';
     const pa = snap.account;
     if (pa !== kind) {
@@ -1549,6 +1563,7 @@
       if (!armed) h += '<button class="btn warn" data-a="arm" style="margin-bottom:7px">Arm real-money trading…</button>';
     }
     if (PV) h += `<button class="btn stop" data-a="preview" style="margin-bottom:6px" title="Our chart with demand / supply zones and signal candles, laid over the Quotex chart">${previewOn() ? 'Hide zone preview' : 'Show zone preview on chart'}</button>`;
+    h += `<button class="btn ${S.cfg.tradesPaused ? 'warn' : 'stop'}" data-a="trades" style="margin-bottom:6px" aria-pressed="${!!S.cfg.tradesPaused}" title="${S.cfg.tradesPaused ? 'Let the bot place trades again' : 'Keep watching and scanning, place no trade'}">${S.cfg.tradesPaused ? '▶ Resume trades' : '⏸ Pause trades'}</button>`;
     h += `<div class="row stg" style="gap:6px;--i:6"><button class="btn ${S.cfg.enabled ? 'stop' : 'go'}" data-a="toggle" ${live && !armed && !S.cfg.enabled ? 'disabled' : ''}>${S.cfg.enabled ? 'Stop bot' : 'Start bot'}</button><button class="btn dang" style="width:auto;padding:8px 11px" data-a="kill" title="Stops everything immediately">KILL</button></div>`;
     h += `<div class="foot"><button class="lnk" data-a="resetstats" title="Restarts the counter on screen. The daily limits still count the whole day.">Reset win rate</button>${diagHtml(a)}</div>`;
     return h;
@@ -1562,8 +1577,8 @@
       return { ...(r || {}), name: t.name, payout: t.payout || 0, why, read: !!r };
     });
     const ranked = [...C.rankPairs(rows.filter((r) => !r.why), true, sort), ...C.rankPairs(rows.filter((r) => r.why), true, sort)];
-    const status = h0 ? `Scanning ${h0.total - h0.queue.length} of ${h0.total}${h0.name ? ' (' + esc(h0.name) + ')' : ''}…` : !S.cfg.enabled ? 'Press Start on the Bot tab, then scan.' : `${rows.filter((r) => r.read).length} of ${rows.length} read. Tap a pair to open it.`;
-    let h = `<button class="btn stop" data-a="scan" style="margin-bottom:6px" ${!S.cfg.enabled || h0 ? 'disabled' : ''}>${h0 ? 'Scanning…' : 'Scan all pairs now'}</button><div class="mut sm" style="margin-bottom:6px">${status}</div>`;
+    const status = h0 ? `Scanning ${h0.total - h0.queue.length} of ${h0.total}${h0.name ? ' (' + esc(h0.name) + ')' : ''}…` : `${rows.filter((r) => r.read).length} of ${rows.length} read. Tap a pair to open it.`;
+    let h = `<button class="btn stop" data-a="scan" style="margin-bottom:6px" ${h0 ? 'disabled' : ''}>${h0 ? 'Scanning…' : 'Scan all pairs now'}</button><div class="mut sm" style="margin-bottom:6px">${status}</div>`;
     if (!tabs.length) return h + '<div class="card mut">No pair tabs found on this page. Open some pairs on Quotex.</div>';
     h += `<div class="sorts" role="group" aria-label="Sort the list">${C.PAIR_SORTS.map(([k, l]) => `<button data-a="sort" data-v="${k}" class="${sort === k ? 'on' : ''}" aria-pressed="${sort === k}">${l}</button>`).join('')}</div>`
       + `<div class="mut sm" style="margin-bottom:6px">The bot takes its next ${a.trendOnly ? 'trending ' : ''}chart from this list, top first.</div>`;
@@ -1577,8 +1592,9 @@
   }
   /** "Scan all pairs now": the same look at every tab that the bot makes by itself, and it ends on the best one. */
   function scanNow() {
-    if (!S.cfg.enabled || S.killed || (S.hunt && !S.hunt.check)) return;
+    if (S.locked || (S.hunt && !S.hunt.check)) return;
     S.hunt = null;
+    if (!/^\d+$/.test(acct().strategies[0] || '')) return setStatus('idle', 'Choose a strategy under Settings first: the scan reads each chart with it.');
     if (S.busyExec || S.awaiting || S.pending || S.ledger.some((t) => t.status === 'open' && t.expireAt > nowS() - 5)) return setStatus('idle', 'A trade is running: scan when it has finished.');
     const from = snapshot().pair, symbol = pageSymbol(), tf = chartNow(), j = S.judge;
     if (!from || !symbol || !tf) return setStatus('idle', 'No chart is detected on this page yet.');
@@ -1989,6 +2005,7 @@
     else if (a === 'pick') { await pickPair(v); render(true); }
     else if (a === 'goto') { location.href = v; }
     else if (a === 'toggle') await setEnabled(!S.cfg.enabled);
+    else if (a === 'trades') { await setTradesPaused(!S.cfg.tradesPaused); render(true); }
     else if (a === 'kill') await kill('You pressed the kill switch.');
     else if (a === 'resume') { S.killed = null; await send({ t: 'resume' }); setStatus('idle', 'Resumed. Press Start when you are ready.'); }
     else if (a === 'arm') await arm();
@@ -2083,7 +2100,7 @@
     setInterval(() => { tidyTabs().catch(() => {}); }, 1000);
     setInterval(() => { try { paintMeter(); } catch (_) { /* the next one */ } }, 200);
     setInterval(() => { report().catch(() => {}); }, 4000);
-    window.__tzb = { leavePair, checkAccess, earlyEntry, lateEntry, recoveryAtOpen, scanPairs, tidyTabs, paintMeter, betterPrice, judgeChart, playBeam, toast, testTap, paintLive, voice, S, decideNow, handleSignal, onHook, poll, tick, report, render, loadStrategies, kill, setEnabled, chooseAccount, fire, prepare };      // for the tests and for debugging in the console
+    window.__tzb = { leavePair, checkAccess, earlyEntry, lateEntry, recoveryAtOpen, scanPairs, tidyTabs, paintMeter, betterPrice, judgeChart, playBeam, toast, testTap, paintLive, voice, S, decideNow, handleSignal, onHook, poll, tick, report, render, loadStrategies, kill, setEnabled, setTradesPaused, chooseAccount, fire, prepare };      // for the tests and for debugging in the console
     render(true);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();

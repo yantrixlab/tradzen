@@ -56,6 +56,10 @@ assert.strictEqual(run({ ...liveOk, armedUntil: NOW - 1 }).code, 'not-armed', 'a
 assert.strictEqual(run({ ...liveOk, armedUntil: NOW + 60 }).action, 'trade');
 assert.strictEqual(run({ ...liveOk, armedUntil: NOW + 60, killed: 'manual' }).code, 'killed');
 assert.strictEqual(run({ cfg: C.normalizeConfig({ enabled: false }) }).code, 'stopped');
+// trades paused: a signal that would be traded is held back; one that would be skipped anyway still says why
+assert.strictEqual(run().action, 'trade'); assert.strictEqual(run({ cfg: cfgOf('demo', {}, { tradesPaused: true }) }).code, 'trades-paused');
+assert.strictEqual(run({ cfg: cfgOf('demo', { minPayout: 99 }, { tradesPaused: true }) }).code, 'payout');
+assert.strictEqual(C.normalizeConfig(null).tradesPaused, false);
 
 // ---- signal checks
 assert.strictEqual(run({ seen: new Set(['1']) }).code, 'duplicate');

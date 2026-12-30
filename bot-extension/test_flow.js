@@ -876,6 +876,45 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     assert.strictEqual(p.log.buy + p.log.sell, 0, 'looking never trades');
   }
 
+  // ---- 12. "Scan all pairs now" with the bot stopped, and "Pause trades": the bot runs on and places nothing
+  {
+    const p = await start({ cfg: { account: 'demo', demo: { mode: 'auto', proof: 'off', maxLate: 8 } }, pageOpts: { chartLabels: ['15s'], openTabs: ['USD/DZD (OTC)', 'NZD/CHF (OTC)', 'GBP/JPY (OTC)'] } });
+    p.d.getElementById('wide').remove();
+    const now = () => p.page.pair().name;
+    const symbol = () => `${now().slice(0, 7).replace('/', '')}_otc`;
+    const t = NOW() + 1;
+    const judged = (o = {}) => ({ ok: true, key: `${symbol()}|15|7`, symbol: symbol(), tf: 15, at: Date.now(), t, dir: 'SKIP', near: false, trend: 0, ...o });
+    const el = () => p.d.getElementById('tzb-host').shadowRoot;
+    const show = (tab) => { p.bot.S.ui.tab = tab; p.bot.render(true); return el().getElementById('c'); };
+    const reads = { 'GBP/JPY (OTC)': { trend: -1 } };
+    const run = async () => { for (let i = 0; i < 300 && p.bot.S.hunt; i++) { if (p.bot.S.hunt.name) p.bot.S.judge = judged(reads[now()]); await p.bot.scanPairs(); await sleep(10); } };
+    assert.strictEqual(p.bot.S.cfg.enabled, false);
+    assert(!show('pairs').querySelector('[data-a="scan"]').disabled, 'Start is not needed to scan');
+    p.bot.S.judge = judged(); show('pairs').querySelector('[data-a="scan"]').click(); await sleep(20); await run(); await sleep(1100);
+    assert.strictEqual(now(), 'GBP/JPY (OTC)', p.bot.S.status.text);
+    assert(/3 of 3 read/.test(show('pairs').textContent), show('pairs').textContent);
+    assert.strictEqual(p.bot.S.cfg.enabled, false, 'scanning starts nothing');
+    assert.strictEqual(p.log.buy + p.log.sell, 0);
+    // Stop and KILL end a scan under way
+    p.bot.S.judge = judged(); show('pairs').querySelector('[data-a="scan"]').click(); await sleep(20); assert(p.bot.S.hunt);
+    await p.bot.setEnabled(false); assert.strictEqual(p.bot.S.hunt, null);
+    // paused: the bot runs, a signal is logged and not pressed; resumed, the next one is taken
+    show('bot').querySelector('[data-a="trades"]').click(); await sleep(20);
+    assert.strictEqual(p.bot.S.cfg.tradesPaused, true);
+    await p.bot.setEnabled(true);
+    assert(/trades paused/i.test(p.bot.S.status.text), p.bot.S.status.text);
+    assert(/TRADES PAUSED/.test(show('bot').textContent) && /Resume trades/.test(show('bot').textContent));
+    p.bot.S.judge = null;                  // (the scan's reading of this chart would stand in for the signal)
+    await p.bot.handleSignal(signal({ id: 9901, symbol: symbol(), name: now(), tf: 15, target_t: NOW() - 1, expire_t: NOW() + 14 }));
+    assert.strictEqual(p.log.buy + p.log.sell, 0, 'paused: nothing is pressed');
+    assert.strictEqual(p.bot.S.decisions[p.bot.S.decisions.length - 1].code, 'trades-paused', JSON.stringify(p.bot.S.decisions.slice(-1)));
+    show('bot').querySelector('[data-a="trades"]').click(); await sleep(20);
+    assert.strictEqual(p.bot.S.cfg.tradesPaused, false); assert.strictEqual(p.bot.S.cfg.enabled, true, 'pausing never stops the bot');
+    p.bot.S.judge = null;
+    await p.bot.handleSignal(signal({ id: 9902, symbol: symbol(), name: now(), tf: 15, target_t: NOW() - 1.01, expire_t: NOW() + 14 }));
+    assert.strictEqual(p.log.buy + p.log.sell, 1, p.bot.S.status.text);
+  }
+
   // ---- 13. a pair that cannot be traded: its signal is skipped (the bot never stops for it) and its tab is closed
   {
     const three = ['USD/DZD (OTC)', 'NZD/CHF (OTC)', 'GBP/JPY (OTC)'];

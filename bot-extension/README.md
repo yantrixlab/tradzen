@@ -81,7 +81,9 @@ The bot presses as soon as the signal candle has closed; the Log says how many s
 ## Switching pairs when there is no setup
 **Switched off by the admin:** the extension asks the server every 5 seconds whether your account may use the bot (the **Bot** feature). Switched off, the bot stops, its window disappears from Quotex, its signal alerts go quiet and nothing is pressed, switched or closed. Switched on again, it comes back stopped. An access token the server no longer accepts stops it the same way, with a note to sign in again.
 
-**Pairs tab:** every pair tab open on Quotex, the strongest trend first (up or down), then charts with no clear trend, then sideways ones. **Scan all pairs now** reads them all and ends on the best one; a tap on a row opens that chart. The top card of the Bot tab says which way the chart on screen is going.
+**Pairs tab:** every pair tab open on Quotex, the strongest trend first (up or down), then charts with no clear trend, then sideways ones. **Scan all pairs now** reads them all and ends on the best one; it works with the bot stopped too (nothing is traded then), and needs a strategy chosen under Settings. A tap on a row opens that chart. The top card of the Bot tab says which way the chart on screen is going.
+
+**Pause trades** (Bot tab, above Start): the bot runs on, watching, scanning and moving between pairs, but places no trade; the log shows each one it held back. **Resume trades** lets it trade again. The choice is remembered until you change it.
 
 Sort buttons at the top of the list: **Strongest** (that order), **Uptrend** or **Downtrend** (those first, the rest after), **Payout** (highest first). The choice is kept, and the bot takes its charts in the same order.
 
