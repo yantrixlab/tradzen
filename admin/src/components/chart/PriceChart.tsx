@@ -85,19 +85,21 @@ const Seg = ({ children }: { children: React.ReactNode }) => <div className="inl
 
 export function PriceChart(props: PriceChartProps) {
   const { candles, forming = null, lastPrice = null, overlays = [], panes = [], markers = [], bands = [], areas = [], boxes = [], highlights = NONE as ChartHighlight[], zones = NONE as ChartZone[], swings = NONE as ChartSwing[], breaks = NONE as ChartBreak[], trades = [], payout = null, splitT = null, mtg = null,
-    height = 320, initialCount = 150, compact = false, resetKey = '', toolbarLeft, toolbarRight, tooltipExtra, chipsExtra, footer, emptyText = 'No candles to show yet.' } = props;
+    height = 320, initialCount = 150, compact = false, resetKey = '', slots = 0, toolbarLeft, toolbarRight, tooltipExtra, chipsExtra, footer, emptyText = 'No candles to show yet.' } = props;
   const uid = useId().replace(/[^a-zA-Z0-9]/g, '');
   const root = useRef<HTMLDivElement>(null);
   const wrap = useRef<HTMLDivElement>(null);
   const svg = useRef<SVGSVGElement>(null);
   const all: ChartCandle[] = useMemo(() => (forming ? [...candles, forming] : candles), [candles, forming]);
   const n = all.length;
+  const most = Math.max(n, slots);                                        // the widest the view may be
 
   const [w, setW] = useState(900);
   const [fs, setFs] = useState(false);
   const [vh, setVh] = useState(typeof window === 'undefined' ? 900 : window.innerHeight);
   const [view, setView] = useState<View>(() => ({ start: Math.max(0, n - Math.min(n, initialCount)), count: Math.max(1, Math.min(n, initialCount)) }));
-  const [hover, setHover] = useState<{ i: number; y: number } | null>(null);
+  const [hovered, setHover] = useState<{ i: number; y: number } | null>(null);
+  const hover = hovered && hovered.i < n ? hovered : null;                 // (candles can be taken away, as a replay starting over does)
   const [infoOpen, setInfoOpen] = usePref('chart.info', false);          // the details panel (explanations of zones, swings ...); off: only the short chips on hover
   const [drag, setDrag] = useState(false);
   const [yr, setYr] = useState<{ lo: number; hi: number } | null>(null);   // a price range the person set by hand (stretch / move up and down); null = fit the visible candles
@@ -159,14 +161,14 @@ export function PriceChart(props: PriceChartProps) {
   const mainH = fs ? Math.max(260, vh - 230 - paneBlock - (mtg ? 120 : 0) - (footer ? 30 : 0)) : height;
   const H = mainH + paneBlock + AXIS_H;
   const innerW = w - PAD_L - PAD_R;
-  const geom = useRef({ n, innerW });
-  geom.current = { n, innerW };
+  const geom = useRef({ most, innerW });
+  geom.current = { most, innerW };
 
   const clamp = useCallback((v: View): View => {
-    const c = Math.max(Math.min(MIN_VISIBLE, n), Math.min(v.count, n));
+    const c = Math.max(Math.min(MIN_VISIBLE, most), Math.min(v.count, most));
     const maxStart = n - c + Math.max(2, c * 0.06);                    // a little empty room on the right, like a trading terminal
     return { count: Math.max(1, c), start: Math.max(0, Math.min(v.start, maxStart)) };
-  }, [n]);
+  }, [n, most]);
   const reset = useCallback(() => { setYr(null); setView(clamp({ start: n - initialCount, count: initialCount })); }, [clamp, n, initialCount]);
   // vertical scale: `py` = the pointer's y in the svg; the price under it stays where it is (no `py` = about the middle). Limits keep the range between 3 % and 40 times the fitted one.
   const ctl = useRef({ hi: 1, lo: 0, mainH: 300, w: 900, autoSpan: 1 });
@@ -197,11 +199,11 @@ export function PriceChart(props: PriceChartProps) {
   }, [resetKey, n, reset, clamp]);
 
   const zoom = useCallback((factor: number, anchor = 0.5) => setView((v) => {
-    const count = Math.max(Math.min(MIN_VISIBLE, n), Math.min(v.count * factor, n));
+    const count = Math.max(Math.min(MIN_VISIBLE, most), Math.min(v.count * factor, most));
     return clamp({ count, start: v.start + (v.count - count) * anchor });
-  }), [clamp, n]);
+  }), [clamp, most]);
   const pan = useCallback((d: number) => setView((v) => clamp({ ...v, start: v.start + d })), [clamp]);
-  const show = useCallback((count: number) => setView(clamp({ count: Math.min(count, n), start: n - Math.min(count, n) + 2 })), [clamp, n]);
+  const show = useCallback((count: number) => setView(clamp({ count: Math.min(count, most), start: n - Math.min(count, most) + 2 })), [clamp, n, most]);
 
   // the wheel must be a non-passive native listener, otherwise the page scrolls while the chart zooms
   useEffect(() => {
@@ -215,7 +217,7 @@ export function PriceChart(props: PriceChartProps) {
         const step = g.innerW / v.count;
         if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return clamp({ ...v, start: v.start + (e.deltaX || e.deltaY) / Math.max(step, 0.5) });
         const anchor = Math.min(1, Math.max(0, (e.clientX - rect.left - PAD_L) / g.innerW));
-        const count = Math.max(Math.min(MIN_VISIBLE, g.n), Math.min(v.count * Math.exp(e.deltaY * 0.0016), g.n));
+        const count = Math.max(Math.min(MIN_VISIBLE, g.most), Math.min(v.count * Math.exp(e.deltaY * 0.0016), g.most));
         return clamp({ count, start: v.start + (v.count - count) * anchor });
       });
     };
@@ -421,7 +423,7 @@ export function PriceChart(props: PriceChartProps) {
     const pz = pinch.current;
     if (pz && ptrs.current.size === 2) {                                  // two fingers: zoom about their midpoint
       const [a, b] = [...ptrs.current.values()];
-      const count = Math.max(Math.min(MIN_VISIBLE, n), Math.min(pz.count * (pz.d / Math.max(20, Math.abs(a - b))), n));
+      const count = Math.max(Math.min(MIN_VISIBLE, most), Math.min(pz.count * (pz.d / Math.max(20, Math.abs(a - b))), most));
       const anchor = Math.min(1, Math.max(0, (pz.mid - r.left - PAD_L) / innerW));
       setView(clamp({ count, start: pz.start + (pz.count - count) * anchor }));
       return;
@@ -575,7 +577,7 @@ export function PriceChart(props: PriceChartProps) {
               <button className={`btn btn-sm !px-2.5 ${yr ? '' : '!bg-acc/25 text-[#c4b5fd]'}`} title="Fit the price range to the visible candles again (A, or double-click the price axis)" onClick={() => setYr(null)}>Auto</button>
             </Seg>
             {!compact && <Seg>{rangeBtn('50', 50)}{rangeBtn('100', 100)}{rangeBtn('250', 250)}{rangeBtn('500', 500)}{rangeBtn('All', n)}</Seg>}
-            <button className="btn btn-sm" title="Jump to the newest candles" onClick={() => show(Math.min(view.count, n))}>Latest</button>
+            <button className="btn btn-sm" title="Jump to the newest candles" onClick={() => show(Math.min(view.count, most))}>Latest</button>
             {anyTrades && <Seg>
               <button className="btn btn-sm" title="Centre the previous trade" onClick={() => jump(-1)}>⏮ Trade</button>
               <button className="btn btn-sm" title="Centre the next trade" onClick={() => jump(1)}>Trade ⏭</button></Seg>}
@@ -669,7 +671,7 @@ export function PriceChart(props: PriceChartProps) {
                       <line x1={x0} x2={x1} y1={top} y2={top} stroke={ar.color} strokeWidth={1.4} strokeDasharray={ar.dashed ? '6 4' : undefined} />
                       <line x1={x0} x2={x1} y1={bot} y2={bot} stroke={ar.color} strokeWidth={1.4} strokeDasharray={ar.dashed ? '6 4' : undefined} />
                       <line x1={x0} x2={x0} y1={top} y2={bot} stroke={ar.color} strokeWidth={1.4} />
-                      {ar.label && x1 - x0 > 50 && <text x={x0 + 5} y={top - 4} fontSize="10" fontWeight={700} fill={ar.color}>{ar.label}</text>}
+                      {ar.label && !ar.front && x1 - x0 > 50 && <text x={x0 + 5} y={top - 4} fontSize="10" fontWeight={700} fill={ar.color}>{ar.label}</text>}
                     </g>);
                 })}
               </g>
@@ -691,6 +693,14 @@ export function PriceChart(props: PriceChartProps) {
               })}
 
               {candleLayer}
+
+              {/* area labels that must stay readable: written over the candles, with a dark edge */}
+              {areas.map((ar, k) => {
+                const a = ar.front && ar.label ? firstAtOrAfter(ar.t0) : n;
+                if (a >= n || a > i1 + 1) return null;
+                const from = x(a) - step / 2 + 5, past = from + ar.label!.length * 6 > w - PAD_R;       // (too near the right edge to be written rightwards: end it there)
+                return <text key={`al${k}`} x={past ? w - PAD_R - 4 : from} textAnchor={past ? 'end' : 'start'} y={Math.min(y(ar.hi), (y(ar.hi) + y(ar.lo)) / 2 - 3.5) - 4} fontSize="10" fontWeight={700} fill={ar.color} stroke={BG} strokeWidth={3} paintOrder="stroke">{ar.label}</text>;
+              })}
 
               {/* the patterns picked in the Patterns dialog: a box round the candles (green = bullish, red = bearish, violet = neutral), its short name, and the lines of a chart pattern */}
               {showPatterns && highlights.length > 0 && (
@@ -844,7 +854,7 @@ export function PriceChart(props: PriceChartProps) {
         )}
 
         <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-mut">
-          <span>{candles.length.toLocaleString()} candles · showing {Math.round(view.count)}</span>
+          <span>{candles.length.toLocaleString()} candles · showing {Math.min(n, Math.round(view.count))}</span>
           {!compact && <span className="hidden md:inline">wheel = zoom · drag = move · shift+wheel / ← → = scroll · + − = zoom · Alt+wheel / ↑ ↓ / drag the price axis = stretch vertically (A = auto-fit) · F = full screen · double-click = reset</span>}
           {!compact && <span className="md:hidden">drag = move · pinch = zoom · tap = details</span>}
           {anyTrades && <span className="ml-auto">

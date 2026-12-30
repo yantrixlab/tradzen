@@ -1,16 +1,50 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api';
 import { dateTime } from '../format';
 import { SETUP_NAME } from '../lib/botStats';
-import { checks, layers, price, SOURCE_NOTE, TradeChartData } from '../lib/botTrade';
+import { checks, price, REPLAY_FROM, SOURCE_NOTE, TradeChartData, upTo } from '../lib/botTrade';
 import { PriceChart } from './chart/PriceChart';
 import { Badge, DirBadge, ErrorBox, Modal, Spinner } from './ui';
 
 const TONE = { up: 'text-up', warn: 'text-warn', down: 'text-down', mut: 'text-fg/90' };
 
+const BEAT = 700;               // ms a candle stays the newest one in a replay, at 1×
+
+/** Play the candles of the chart one by one. `at` = how many are shown; null = the whole chart. */
+function useReplay(total: number) {
+  const [at, setAt] = useState<number | null>(null);
+  const [playing, setPlaying] = useState(false);
+  const [speed, setSpeed] = useState(1);
+  const stop = () => { setAt(null); setPlaying(false); };
+  useEffect(() => {
+    if (!playing || at === null) return;
+    const id = setTimeout(() => { if (at + 1 >= total) stop(); else setAt(at + 1); }, BEAT / speed);
+    return () => clearTimeout(id);
+  }, [playing, at, speed, total]);                                   // eslint-disable-line react-hooks/exhaustive-deps
+  const from = () => Math.min(REPLAY_FROM, total);
+  return {
+    at, playing, speed, setSpeed, stop,
+    play: () => { if (at === null) setAt(from()); setPlaying(true); },
+    pause: () => setPlaying(false),
+    restart: () => { setAt(from()); setPlaying(true); },
+  };
+}
+
 function Body({ d }: { d: TradeChartData }) {
-  const g = layers(d), t = d.trade, a = d.analysis, rows = checks(d);
+  const total = d.candles.length, r = useReplay(total), places = Math.min(total, 45);
+  const g = upTo(d, r.at ?? total), t = d.trade, a = d.analysis, rows = checks(d);
+  const controls = (
+    <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Replay">
+      <button type="button" className="btn btn-sm !bg-acc/25 text-[#c4b5fd]" onClick={r.playing ? r.pause : r.play}>{r.playing ? '⏸ Pause' : r.at === null ? '▶ Replay' : '▶ Play'}</button>
+      {r.at !== null && <><button type="button" className="btn btn-sm" title="Play again from the start" onClick={r.restart}>↺ Restart</button>
+        <button type="button" className="btn btn-sm" title="Leave the replay and show every candle" onClick={r.stop}>Show all</button></>}
+      <select className="input !w-auto !py-1 text-xs" aria-label="Replay speed" value={r.speed} onChange={(e) => r.setSpeed(Number(e.target.value))}>
+        {[0.5, 1, 2, 4].map((s) => <option key={s} value={s}>{s}×</option>)}
+      </select>
+      {r.at !== null && <span className="note tabular-nums">{r.at} / {total}</span>}
+    </div>
+  );
   const fact = (label: string, value: string, sub: string) => (
     <div className="rounded-lg border border-line bg-panel2 px-3 py-2">
       <div className="text-[10.5px] font-semibold uppercase tracking-wider text-mut">{label}</div>
@@ -27,7 +61,7 @@ function Body({ d }: { d: TradeChartData }) {
         {fact('Setup recorded', t.setup ? SETUP_NAME[t.setup] ?? t.setup : '–', t.setup ? 'as the bot reported it then' : 'not reported for this trade')}
       </div>
       {d.candles.length === 0 ? <p className="note">The server holds no candles for this pair around this time, so there is no chart to draw.</p>
-        : <PriceChart candles={g.candles} tf={d.tf} markers={g.markers} bands={g.bands} areas={g.areas} zones={g.zones} swings={g.swings} breaks={g.breaks} height={380} compact initialCount={Math.min(g.candles.length, 45)} resetKey={t.sig} />}
+        : <PriceChart candles={g.candles} tf={d.tf} markers={g.markers} bands={g.bands} areas={g.areas} zones={g.zones} swings={g.swings} breaks={g.breaks} height={380} compact initialCount={places} slots={places} resetKey={t.sig} toolbarLeft={controls} />}
 
       {a && !a.ok && <p className="note">{a.why}</p>}
       {a && a.ok && (

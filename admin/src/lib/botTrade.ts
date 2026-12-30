@@ -32,7 +32,7 @@ export function layers(d: TradeChartData): { candles: ChartCandle[]; markers: Ch
   const markers: ChartMarker[] = [{ t: at, dir, label: t.side, tip: `The bot pressed ${t.side === 'CALL' ? 'Buy' : 'Sell'} here` }];
   const bands: ChartBand[] = [{ t0: d.signal_t, t1: d.signal_t, color: '#8b5cf6', opacity: 0.24, label: 'SIGNAL' }];
   const areas: ChartArea[] = inPrice === null ? [] : [{
-    t0: at, t1: at, open: true, color: colour, lo: Math.min(inPrice, outPrice ?? inPrice), hi: Math.max(inPrice, outPrice ?? inPrice),
+    t0: at, t1: at, open: true, front: true, color: colour, lo: Math.min(inPrice, outPrice ?? inPrice), hi: Math.max(inPrice, outPrice ?? inPrice),
     label: `\u00a0\u00a0\u00a0\u00a0IN ${price(inPrice)}${outPrice === null ? '' : ` → OUT ${price(outPrice)}`}`,      // short (the trade is near the right edge) and pushed clear of the arrow
   }];
   const a = d.analysis && d.analysis.ok ? d.analysis : null;
@@ -43,6 +43,21 @@ export function layers(d: TradeChartData): { candles: ChartCandle[]; markers: Ch
   const swings: ChartSwing[] = (a?.swings ?? []).map((s, i) => ({ id: `s${i}`, ...s }));
   const breaks: ChartBreak[] = (a?.breaks ?? []).map((b, i, all) => ({ ...b, type: i > 0 && all[i - 1].dir !== b.dir ? 'CHoCH' : 'BOS', strong: true }));
   return { candles, markers, bands, areas, zones, swings, breaks };
+}
+
+export const REPLAY_FROM = 10;                 // candles already there when a replay starts, so the price scale has something to stand on
+
+/** The chart as it stood when only the first `shown` candles existed (replay): nothing that came later is drawn, and how the trade ended only once its last candle is in. */
+export function upTo(d: TradeChartData, shown: number): ReturnType<typeof layers> {
+  if (shown >= d.candles.length) return layers(d);
+  const n = Math.max(1, shown), now = d.candles[n - 1][0], over = now >= Math.floor((d.end_t - 1) / d.tf) * d.tf;
+  const g = layers(over ? d : { ...d, trade: { ...d.trade, status: 'open' }, exit: { ...d.exit, price: null } });
+  const drawn = d.analysis && d.analysis.ok ? d.analysis.zones : [];
+  return {
+    candles: g.candles.slice(0, n), markers: g.markers.filter((m) => m.t <= now), bands: g.bands.filter((b) => b.t0 <= now), areas: g.areas.filter((a) => a.t0 <= now),
+    zones: g.zones.flatMap((z, i) => (drawn[i].born > now ? [] : [now >= d.signal_t ? z : { ...z, tag: drawn[i].from }])),        // (not yet "answered" before the signal candle)
+    swings: g.swings.filter((s) => s.t <= now), breaks: g.breaks.filter((b) => b.t1 <= now),
+  };
 }
 
 export interface Check { label: string; value: string; tone: 'up' | 'warn' | 'down' | 'mut' }

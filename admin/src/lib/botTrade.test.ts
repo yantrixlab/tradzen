@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checks, entryCandle, layers, price, TradeChartData } from './botTrade';
+import { checks, entryCandle, layers, price, TradeChartData, upTo } from './botTrade';
 
 const data = (over: Partial<TradeChartData> = {}): TradeChartData => ({
   trade: { sig: 'c1-60-600', side: 'PUT', status: 'win' } as TradeChartData['trade'], decision: null, strategy: { id: 1, name: 'Zones', description: '' },
@@ -34,6 +34,21 @@ describe('a trade on its chart', () => {
     const g = layers(data({ analysis: null, entry: { price: null, source: 'candle' } }));
     expect([g.areas, g.zones, g.swings]).toEqual([[], [], []]);
     expect(checks(data({ analysis: null }))).toEqual([]);
+  });
+
+  it('replays the chart without showing what had not happened yet', () => {
+    const d = data({ candles: [[540, 64.5, 64.6, 64.4, 64.5], [600, 64.5, 64.6, 64.4, 64.55], [660, 64.55, 64.56, 64.48, 64.5]] });
+    const before = upTo(d, 1);
+    expect(before.candles).toHaveLength(1);
+    expect([before.markers, before.bands, before.areas, before.swings]).toEqual([[], [], [], []]);
+    expect(before.zones).toMatchObject([{ tag: 'origin' }]);                 // born before this candle, not yet answered
+    expect(before.breaks.map((b) => b.t1)).toEqual([300]);
+    const signal = upTo(d, 2);
+    expect(signal.bands).toHaveLength(1);
+    expect(signal.areas).toEqual([]);                                        // not entered yet
+    expect(upTo(d, 3)).toEqual(layers(d));
+    const running = upTo(data({ end_t: 780, candles: [[600, 1, 1, 1, 1], [660, 1, 1, 1, 1], [720, 1, 1, 1, 1]] }), 2);
+    expect(running.areas[0].label).toBe('\u00a0\u00a0\u00a0\u00a0IN 64.55');      // how it ended is not told before its last candle
   });
 
   it('writes the conditions, and says when reading again does not agree', () => {

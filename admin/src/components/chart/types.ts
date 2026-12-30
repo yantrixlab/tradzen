@@ -50,7 +50,7 @@ export interface SeriesGroup {
 export interface ChartMarker { t: number; dir: 1 | -1; tip?: string; label?: string; color?: string }
 
 /** A price area (lo..hi) from candle time t0 to t1, drawn as a labelled box: the area a live-session signal is taken from. `open` = it runs on to the right edge (the trade has not ended yet). */
-export interface ChartArea { t0: number; t1: number; lo: number; hi: number; color: string; label?: string; open?: boolean; dashed?: boolean }
+export interface ChartArea { t0: number; t1: number; lo: number; hi: number; color: string; label?: string; open?: boolean; dashed?: boolean; front?: boolean }       // front: the label is written over the candles
 
 /** Shaded columns through every pane from candle time t0 to t1 (a condition that is true, a signal candle ...). */
 export interface ChartBand { t0: number; t1: number; color: string; opacity?: number; label?: string }
@@ -101,6 +101,7 @@ export interface PriceChartProps {
   initialCount?: number;                  // candles shown at first
   compact?: boolean;                      // small embedded use: shorter toolbar, no overview strip
   resetKey?: string;                      // change it (pair, timeframe ...) to put the view back to the newest candles
+  slots?: number;                         // candle places the view keeps while there are fewer candles than that (a replay filling the chart)
   toolbarLeft?: ReactNode;                // page controls placed in the toolbar (e.g. the strategy picker)
   toolbarRight?: ReactNode;
   tooltipExtra?: (i: number) => ReactNode;
