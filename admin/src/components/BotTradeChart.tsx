@@ -11,23 +11,29 @@ const TONE = { up: 'text-up', warn: 'text-warn', down: 'text-down', mut: 'text-f
 
 const BEAT = 700;               // ms a candle stays the newest one in a replay, at 1×
 
-/** Play the candles of the chart one by one. `at` = how many are shown; null = the whole chart. */
+/** Play the candles of the chart one by one. `at` = how many are shown; null = the whole chart. `from` = the candle picked on the chart to start at. */
 function useReplay(total: number) {
   const [at, setAt] = useState<number | null>(null);
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(1);
-  const stop = () => { setAt(null); setPlaying(false); };
+  const [from, setFrom] = useState<number | null>(null);
+  const finish = () => { setAt(null); setPlaying(false); };
   useEffect(() => {
     if (!playing || at === null) return;
-    const id = setTimeout(() => { if (at + 1 >= total) stop(); else setAt(at + 1); }, BEAT / speed);
+    const id = setTimeout(() => { if (at + 1 >= total) finish(); else setAt(at + 1); }, BEAT / speed);
     return () => clearTimeout(id);
   }, [playing, at, speed, total]);                                   // eslint-disable-line react-hooks/exhaustive-deps
-  const from = () => Math.min(REPLAY_FROM, total);
+  const begin = () => Math.min(from ?? REPLAY_FROM, total);
   return {
-    at, playing, speed, setSpeed, stop,
-    play: () => { if (at === null) setAt(from()); setPlaying(true); },
+    at, playing, speed, setSpeed,
+    play: () => { if (at === null) setAt(begin()); setPlaying(true); },
     pause: () => setPlaying(false),
-    restart: () => { setAt(from()); setPlaying(true); },
+    restart: () => { setAt(begin()); setPlaying(true); },
+    showAll: () => { finish(); setFrom(null); },
+    /** One candle back or forward, paused there. */
+    step: (by: number) => { const next = Math.max(1, (at ?? total) + by); setPlaying(false); setAt(next >= total ? null : next); },
+    /** A candle clicked on the chart: the replay starts there (and goes on from there if it was playing). */
+    pick: (i: number) => { const shown = i + 1; if (shown >= total) { finish(); setFrom(null); } else { setFrom(shown); setAt(shown); } },
   };
 }
 
@@ -36,9 +42,11 @@ function Body({ d }: { d: TradeChartData }) {
   const g = upTo(d, r.at ?? total), t = d.trade, a = d.analysis, rows = checks(d);
   const controls = (
     <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Replay">
+      <button type="button" className="btn btn-sm" title="One candle back" onClick={() => r.step(-1)}>⏮ Back</button>
       <button type="button" className="btn btn-sm !bg-acc/25 text-[#c4b5fd]" onClick={r.playing ? r.pause : r.play}>{r.playing ? '⏸ Pause' : r.at === null ? '▶ Replay' : '▶ Play'}</button>
-      {r.at !== null && <><button type="button" className="btn btn-sm" title="Play again from the start" onClick={r.restart}>↺ Restart</button>
-        <button type="button" className="btn btn-sm" title="Leave the replay and show every candle" onClick={r.stop}>Show all</button></>}
+      <button type="button" className="btn btn-sm" title="One candle forward" disabled={r.at === null} onClick={() => r.step(1)}>Forward ⏭</button>
+      {r.at !== null && <><button type="button" className="btn btn-sm" title="Play again from where the replay started" onClick={r.restart}>↺ Restart</button>
+        <button type="button" className="btn btn-sm" title="Leave the replay and show every candle" onClick={r.showAll}>Show all</button></>}
       <select className="input !w-auto !py-1 text-xs" aria-label="Replay speed" value={r.speed} onChange={(e) => r.setSpeed(Number(e.target.value))}>
         {[0.5, 1, 2, 4].map((s) => <option key={s} value={s}>{s}×</option>)}
       </select>
@@ -61,7 +69,8 @@ function Body({ d }: { d: TradeChartData }) {
         {fact('Setup recorded', t.setup ? SETUP_NAME[t.setup] ?? t.setup : '–', t.setup ? 'as the bot reported it then' : 'not reported for this trade')}
       </div>
       {d.candles.length === 0 ? <p className="note">The server holds no candles for this pair around this time, so there is no chart to draw.</p>
-        : <PriceChart candles={g.candles} tf={d.tf} markers={g.markers} bands={g.bands} areas={g.areas} zones={g.zones} swings={g.swings} breaks={g.breaks} height={380} compact initialCount={places} slots={places} resetKey={t.sig} toolbarLeft={controls} />}
+        : <PriceChart candles={g.candles} tf={d.tf} markers={g.markers} bands={g.bands} areas={g.areas} zones={g.zones} swings={g.swings} breaks={g.breaks} height={380} compact initialCount={places} slots={total} onPick={r.pick} resetKey={t.sig} toolbarLeft={controls}
+            footer={<p className="note mt-1">Click any candle to replay from there.</p>} />}
 
       {a && !a.ok && <p className="note">{a.why}</p>}
       {a && a.ok && (

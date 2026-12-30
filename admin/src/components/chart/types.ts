@@ -101,7 +101,8 @@ export interface PriceChartProps {
   initialCount?: number;                  // candles shown at first
   compact?: boolean;                      // small embedded use: shorter toolbar, no overview strip
   resetKey?: string;                      // change it (pair, timeframe ...) to put the view back to the newest candles
-  slots?: number;                         // candle places the view keeps while there are fewer candles than that (a replay filling the chart)
+  slots?: number;                         // a replay: how many candles there will be in all. The view keeps its width and place while only some of them are given
+  onPick?: (i: number) => void;           // a click or tap (not a drag) on the price chart: the candle place under it, which may be one not given yet
   toolbarLeft?: ReactNode;                // page controls placed in the toolbar (e.g. the strategy picker)
   toolbarRight?: ReactNode;
   tooltipExtra?: (i: number) => ReactNode;

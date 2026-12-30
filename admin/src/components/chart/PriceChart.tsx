@@ -85,7 +85,7 @@ const Seg = ({ children }: { children: React.ReactNode }) => <div className="inl
 
 export function PriceChart(props: PriceChartProps) {
   const { candles, forming = null, lastPrice = null, overlays = [], panes = [], markers = [], bands = [], areas = [], boxes = [], highlights = NONE as ChartHighlight[], zones = NONE as ChartZone[], swings = NONE as ChartSwing[], breaks = NONE as ChartBreak[], trades = [], payout = null, splitT = null, mtg = null,
-    height = 320, initialCount = 150, compact = false, resetKey = '', slots = 0, toolbarLeft, toolbarRight, tooltipExtra, chipsExtra, footer, emptyText = 'No candles to show yet.' } = props;
+    height = 320, initialCount = 150, compact = false, resetKey = '', slots = 0, onPick, toolbarLeft, toolbarRight, tooltipExtra, chipsExtra, footer, emptyText = 'No candles to show yet.' } = props;
   const uid = useId().replace(/[^a-zA-Z0-9]/g, '');
   const root = useRef<HTMLDivElement>(null);
   const wrap = useRef<HTMLDivElement>(null);
@@ -166,9 +166,9 @@ export function PriceChart(props: PriceChartProps) {
 
   const clamp = useCallback((v: View): View => {
     const c = Math.max(Math.min(MIN_VISIBLE, most), Math.min(v.count, most));
-    const maxStart = n - c + Math.max(2, c * 0.06);                    // a little empty room on the right, like a trading terminal
+    const maxStart = Math.min(most - c + Math.max(2, c * 0.06), slots ? n - 2 : Infinity);        // a little empty room on the right, like a trading terminal (a replay may have more, never no candle)
     return { count: Math.max(1, c), start: Math.max(0, Math.min(v.start, maxStart)) };
-  }, [n, most]);
+  }, [n, most, slots]);
   const reset = useCallback(() => { setYr(null); setView(clamp({ start: n - initialCount, count: initialCount })); }, [clamp, n, initialCount]);
   // vertical scale: `py` = the pointer's y in the svg; the price under it stays where it is (no `py` = about the middle). Limits keep the range between 3 % and 40 times the fitted one.
   const ctl = useRef({ hi: 1, lo: 0, mainH: 300, w: 900, autoSpan: 1 });
@@ -194,6 +194,12 @@ export function PriceChart(props: PriceChartProps) {
       const grew = n - prevN.current;
       const was = prevN.current;
       prevN.current = n;
+      if (slots) {                                                     // replay: the view stays put, and moves only when the newest candle would leave it
+        setView((v) => clamp({ ...v, start: n - 1 > v.start + v.count - 2 ? n + 1 - v.count : n - 1 < v.start ? n - v.count * 0.75 : v.start }));
+        const c = all[n - 1];                                          // a hand-set price range is dropped after a jump back, or when the newest candle leaves it
+        setYr((r) => (r && (grew < -1 || (c && (c.h > r.hi || c.l < r.lo))) ? null : r));
+        return;
+      }
       setView((v) => (grew > 0 && v.start + v.count >= was - 1 ? clamp({ ...v, start: v.start + grew }) : clamp(v)));
     }
   }, [resetKey, n, reset, clamp]);
@@ -397,9 +403,11 @@ export function PriceChart(props: PriceChartProps) {
   useEffect(() => () => { if (frame.current) cancelAnimationFrame(frame.current); }, []);
   const ptrs = useRef(new Map<number, number>());                         // active pointers (fingers) -> clientX
   const pinch = useRef<{ d: number; count: number; start: number; mid: number } | null>(null);
+  const tap = useRef<{ x: number; y: number } | null>(null);              // where a press began, while it can still be a click
   const onDown = (e: React.PointerEvent<SVGSVGElement>) => {
     (e.currentTarget as Element).setPointerCapture(e.pointerId);
     ptrs.current.set(e.pointerId, e.clientX);
+    tap.current = ptrs.current.size === 1 && e.button === 0 && !inAxis(e, e.currentTarget.getBoundingClientRect()) ? { x: e.clientX, y: e.clientY } : null;
     if (ptrs.current.size === 2) {
       const [a, b] = [...ptrs.current.values()];
       pinch.current = { d: Math.max(20, Math.abs(a - b)), count: view.count, start: view.start, mid: (a + b) / 2 };
@@ -452,6 +460,12 @@ export function PriceChart(props: PriceChartProps) {
   };
   const onLeave = () => { moveRef.current = null; if (!dragRef.current) setHover(null); };
   const onUp = (e: React.PointerEvent<SVGSVGElement>) => {
+    const t = tap.current;
+    tap.current = null;
+    if (onPick && t && e.type === 'pointerup' && Math.hypot(e.clientX - t.x, e.clientY - t.y) < 6) {
+      const r = e.currentTarget.getBoundingClientRect(), px = e.clientX - r.left - PAD_L, i = Math.floor(px / step + view.start);
+      if (px >= 0 && px <= innerW && e.clientY - r.top <= mainH && i >= 0 && i < most) onPick(i);
+    }
     ptrs.current.delete(e.pointerId);
     if (ptrs.current.size < 2) pinch.current = null;
     if (ptrs.current.size === 1) { dragRef.current = { x: [...ptrs.current.values()][0], start: view.start }; return; }
