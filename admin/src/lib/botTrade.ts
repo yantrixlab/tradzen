@@ -4,7 +4,7 @@ import type { BotTrade } from './bot';
 
 export type PriceSource = 'broker' | 'bot' | 'candle';
 export interface ZoneReading {
-  ok: true; trend: number; sideways: { top: number; bottom: number; t0: number } | null; read: 'CALL' | 'PUT' | null;
+  ok: true; trap?: boolean; trend: number; sideways: { top: number; bottom: number; t0: number } | null; read: 'CALL' | 'PUT' | null;
   setups: { key: string; dir: 'CALL' | 'PUT'; text: string }[];
   candle: { colour: 'green' | 'red' | 'doji'; open: number; high: number; low: number; close: number; upper_x: number | null; lower_x: number | null; body_share: number; size: number | null };
   zones: { kind: 'demand' | 'supply'; lo: number; hi: number; t0: number; born: number; from: string; visits: number; answered: boolean }[];
@@ -70,12 +70,13 @@ export function checks(d: TradeChartData): Check[] {
   const x = (v: number | null) => (v === null ? 'no body to compare' : `${v}× the body`);
   const answered = a.zones.filter((z) => z.answered);
   const wall = side === 'CALL' ? { at: a.room.supply_above, far: a.room.up, name: 'supply', where: 'above' } : { at: a.room.demand_below, far: a.room.down, name: 'demand', where: 'below' };
-  return [
+  const rows: Check[] = [
     { label: 'Trend on the signal candle', value: a.trend === 0 ? 'Not clear' : `${a.trend > 0 ? 'Up' : 'Down'}-trend: ${a.trend === way ? `the ${side} goes with it` : `the ${side} goes against it (a pullback trade)`}`, tone: a.trend === way ? 'up' : 'warn' },
     { label: 'Market', value: a.sideways ? `Sideways box ${price(a.sideways.bottom)} – ${price(a.sideways.top)}` : 'Not sideways', tone: a.sideways ? 'warn' : 'up' },
     { label: 'Signal candle', value: `${c.colour === 'doji' ? 'No colour' : c.colour === 'green' ? 'Green' : 'Red'} · upper wick ${x(c.upper_x)} · lower wick ${x(c.lower_x)} · body ${Math.round(c.body_share * 100)}% of the candle${c.size === null ? '' : ` · ${c.size} average candles tall`}`, tone: 'mut' },
-    { label: 'Zone answered', value: answered.length ? answered.map((z) => `${z.kind === 'demand' ? 'Demand' : 'Supply'} ${price(z.lo)} – ${price(z.hi)}`).join(' · ') : 'None on this candle', tone: answered.length ? 'up' : 'mut' },
+    { label: a.trap ? 'Line of the trap' : 'Zone answered', value: answered.length ? answered.map((z) => `${a.trap ? 'Line' : z.kind === 'demand' ? 'Demand' : 'Supply'} ${price(z.lo)} – ${price(z.hi)}`).join(' · ') : 'None on this candle', tone: answered.length ? 'up' : 'mut' },
     { label: 'Room ahead', value: wall.at === null ? `No ${wall.name} zone ${wall.where}` : `${wall.name} zone at ${price(wall.at)}, ${wall.far} average candles ${wall.where}`, tone: wall.far !== null && wall.far < 1 ? 'warn' : 'mut' },
     { label: 'Read again today', value: a.read === side ? `Gives the same ${side}` : a.read === null ? 'Finds no signal on this candle: the chart the bot saw, or the rules at that time, were different' : `Gives ${a.read}, the other way`, tone: a.read === side ? 'up' : 'warn' },
   ];
+  return a.trap ? rows.slice(2) : rows;                 // (Trap Trading reads no trend and no sideways box: those two rows would mislead)
 }

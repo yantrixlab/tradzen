@@ -35,6 +35,8 @@ export const SETUP_NAME: Record<string, string> = {
   zone: 'Zone answered', turn: 'Turn at a level', lower: 'Lower high / low broken', pin: 'Pin bar filled', fill: 'Candle or swing filled', swing: 'Swing level answered',
   follow: 'Trend answers a fill', held: 'Level held', retest: 'Level retested', bounce: 'Bounce failed', taken: 'Bounce taken back', rejected: 'Rejected at a zone',
   momentum: 'Momentum off a zone', grip: 'Buyers / sellers took over', edge: 'Edge of a sideways box', wick: 'Long wick (3× the body)',
+  'trap-creep': 'Trap: break, then a better price', 'trap-reclaim': 'Trap: line taken back', 'trap-tried': 'Trap: line broken at last', 'trap-retest': 'Trap: retest',
+  'trap-push': 'Trap: second push at a line', 'trap-big': 'Trap: big candle at a line',
 };
 export const stepName = (key: string): string => (key === '0' ? 'First stake' : `Recovery step ${key}`);
 

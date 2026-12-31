@@ -14,6 +14,7 @@ from . import indicators as ind
 from . import engulf as engulf_mod
 from . import shiftzones as shift_mod
 from . import structure as structure_mod
+from . import traptrade as trap_mod
 from . import weaklevels as weaklevels_mod
 from . import zones as zones_mod
 
@@ -121,6 +122,8 @@ REGISTRY = {
     "weak": (weaklevels_mod.compute, weaklevels_mod.DEFAULTS, weaklevels_mod.FIELDS),
     # the trader's own rule: a zone where a move that broke the structure started, traded on the first candle that confirms the return - see shiftzones.py
     "shift": (shift_mod.compute, shift_mod.DEFAULTS, shift_mod.FIELDS),
+    # the trader's own "trap" rule: at a line, trade against the obvious picture - see traptrade.py
+    "trap": (trap_mod.compute, trap_mod.DEFAULTS, trap_mod.FIELDS),
     # engulfing-candle supply/demand zones, used once, in the direction of the structure - see engulf.py
     "engulf": (engulf_mod.compute, {"swing": 3, "trend_age": 120, "max_age": 120, "min_body": 0.5, "max_run": 3, "visits": 1, "brk_atr": 0.3, "atr_n": 14, "brk_n": 10, "leg_n": 3}, engulf_mod.FIELDS),
 }

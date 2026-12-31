@@ -16,7 +16,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from . import clinic, control, evaluator, indreg, momentum_ai, mtg, shiftzones
+from . import clinic, control, evaluator, indreg, momentum_ai, mtg, shiftzones, traptrade
 from . import features as feat_mod
 from . import sentiment as sentiment_mod
 from . import strategy
@@ -1678,6 +1678,11 @@ class Engine:
         res = self._gap_guard(evaluator.evaluate(spec, evaluator.tail_for(spec, rows, rows[-400:]), {}, {"payout": self.instruments.get(sym, {}).get("payout")}), syn)
         row = rows[-1]
         out.update(t=row["t"], dir=res.direction, reason=str(res.reason)[:140])
+        setup = None                                                                   # which of the strategy's set-ups a signal is, for the Bot page's analytics
+        for it in (x for x in spec.get("indicators", []) if x.get("type") == "trap"):
+            seen = evaluator.build_df(evaluator.tail_for(spec, rows, rows[-400:]))
+            found = traptrade.analyse(seen, **{k: v for k, v in it.items() if k in traptrade.DEFAULTS})["signals"]
+            setup = next((f"trap-{x['why']}" for x in found if x["i"] == len(seen) - 1), setup)
         if any(it.get("type") == "shift" for it in spec.get("indicators", [])):
             seen = evaluator.build_df(evaluator.tail_for(spec, rows, rows[-400:]))
             out["watch"], out["trend"], out["range"] = shiftzones.watch(seen)[:10], shiftzones.trend(seen), shiftzones.sideways(seen)
@@ -1699,7 +1704,9 @@ class Engine:
                "strategy_id": d["id"], "mode": "live" if d["status"] == "live" else "paper"}
         out["signal"] = {**self._event("signal", sig, [], 0), "chart": True}
         if out["trend"] is not None:                                                       # (only the zone strategy reads a trend)
-            out["signal"].update(trend=0 if out["range"] else out["trend"], setup=setup)
+            out["signal"].update(trend=0 if out["range"] else out["trend"])
+        if setup:
+            out["signal"]["setup"] = setup
         return out
 
     def shift_marks(self, candles: list[list[float]], tf: int, shown: int = 160) -> dict:

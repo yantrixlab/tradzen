@@ -33,6 +33,7 @@ PLOTS: dict[str, list[tuple[str | None, str, str]]] = {
     "zones": [("dz_hi", "price", "dash"), ("dz_lo", "price", "dash"), ("sz_hi", "price", "dash"), ("sz_lo", "price", "dash")],   # the zone price just touched
     "engulf": [("dz_hi", "price", "dash"), ("dz_lo", "price", "dash"), ("sz_hi", "price", "dash"), ("sz_lo", "price", "dash")],     # (replaced by the drawn zones)
     "shift": [("dz_hi", "price", "dash"), ("dz_lo", "price", "dash"), ("sz_hi", "price", "dash"), ("sz_lo", "price", "dash")],      # (replaced by the drawn zones)
+    "trap": [("res", "price", "dash"), ("sup", "price", "dash")],                                      # the nearest line above and below (traptrade.py)
     "weak": [("hi_lvl", "price", "dash"), ("lo_lvl", "price", "dash")],                                 # the armed weak high / weak low of a star / hammer
     "structure": [("sh", "price", "dash"), ("sl", "price", "dash")],                                  # the newest swing high / low
     "rsi": [(None, "osc", "line")], "cci": [(None, "osc", "line")], "williams": [(None, "osc", "line")],
@@ -142,7 +143,7 @@ MAX_ZONES_DRAWN = 60            # per request that draws one stretch (the builde
 def _with_default_marks(inds: list[dict]) -> list[dict]:
     """The chart's own supply/demand zones and market structure: used when the strategy (or no strategy at all) does not declare those indicators."""
     have = {it["type"] for it in inds}
-    wanted = ["structure"] + ([] if have & {"zones", "engulf", "shift"} else ["engulf"])             # the default zones are the engulfing-candle zones; a strategy's own zone indicator wins
+    wanted = ["structure"] + ([] if have & {"zones", "engulf", "shift", "trap"} else ["engulf"])             # the default zones are the engulfing-candle zones; a strategy's own zone indicator wins
     extra = [{"id": t[:2] + "_auto", "type": t, **indreg.defaults(t)} for t in wanted if t not in have]
     return [*inds, *extra]
 
@@ -336,8 +337,8 @@ def build(rows: list[dict], raw_spec: dict, exprs: dict[str, str] | None = None,
     else:
         have = {it["type"] for it in inds}
         zones_out, swings_out = _zone_and_swing_marks(inds, df, tail, zone_limit)                    # what the strategy declared ...
-        sz, ss, breaks_out = _smart_marks(an, df, tail, zone_limit, not have & {"zones", "engulf", "shift"}, True)      # ... and the chart's own where it declared nothing; the swings are always the market read's (down to single candles)
-        zones_out = sz if not have & {"zones", "engulf", "shift"} else zones_out
+        sz, ss, breaks_out = _smart_marks(an, df, tail, zone_limit, not have & {"zones", "engulf", "shift", "trap"}, True)      # ... and the chart's own where it declared nothing; the swings are always the market read's (down to single candles)
+        zones_out = sz if not have & {"zones", "engulf", "shift", "trap"} else zones_out
         swings_out = ss
         flow_out = marketread.summary(an, df)
         plots.append({"id": "flow_auto", "type": "flow", "label": "Buyers vs Sellers", "panel": "osc", "levels": [0], "range": [-100, 100],

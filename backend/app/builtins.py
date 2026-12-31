@@ -130,6 +130,11 @@ def _structure_shift_zones() -> dict:
     return _single([{"id": "zn", "type": "shift"}], "zn.call == 1", "zn.put == 1", "With the trend: a zone or swing level answered, a bounce that failed or was taken back, or a candle / swing filled", min_candles=30)
 
 
+def _trap_trading() -> dict:
+    """The trader's rule from their video (traptrade.py): at a line where price turned, the obvious picture is the trap, and the next candle is traded the other way."""
+    return _single([{"id": "tp", "type": "trap"}], "tp.call == 1", "tp.put == 1", "The obvious picture at a line, traded the other way", min_candles=60)
+
+
 BUILTINS: list[dict] = [
     {"key": DEFAULT_KEY, "name": "Confluence 5-Factor", "status": "live", "tags": ["confluence", "reversal"],
      "description": "Bollinger bounce (30), RSI divergence (25), Stochastic cross (20), CCI reversal (15) and candlestick pattern (10) vote; "
@@ -257,6 +262,16 @@ BUILTINS: list[dict] = [
                     "supply zone and a strong red candle answers it. The first strong answer is enough without engulfing; later candles count when they close past the touching candle, or when "
                     "wicks, alone or together, cover 70% of it. The bot trades the candle after it, and a zone signals again each time this repeats until price closes through it. It trades one side only: CALL while the structure is up, PUT while it is down. The structure turns when a candle closes past the last pullback before the newest high (the last bounce before the newest low), one candle being enough; that breaking candle is not traded itself. A turn against a running trend also has to prove itself with a second higher high (lower low) after a pullback: until then the new side is not traded, and the old side comes back once a bounce fails short of the first high (low). Three strong candles back to back prove a break on their own. A candle that engulfs the one before it with a big body marks that candle's high to low as a zone of its own colour; at any zone, an engulfing candle followed by one that makes no new high (low) is traded the engulfing way. Also with the trend: a weak, mostly-wick bounce from a zone followed at once by a strong candle the other way goes through the zone; a pullback that covers 70% or more of the last candle the trend's way, wicks included, however far past it goes, is bought (or sold) back the trend's way; so is a strong candle that completes the filling of a whole run of 3 or more (one small pause inside the run is allowed), or that closes back up to the top of the last fall (down to the bottom of the last rise), however many candles it took; if the very next candle after such a fill closes the trend's way, that is one more trade; and a broken swing low or high that price comes back to counts even short of any zone, when a firm candle takes back 70% of the last one the other way. LONG WICK: a candle with a wick at least three times its body on one side and little on the other is traded on the very next candle, and the side of the wick gives the direction (upper CALL, lower PUT). With the trend the candle's colour does not matter: an upper wick in an up-trend is a CALL, a lower wick in a down-trend a PUT, unless the other side has just taken over. Against the trend only a pullback candle counts, with clear room to the next zone and swing: a red one with a lower wick in an up-trend (PUT), a green one with an upper wick in a down-trend (CALL). Nothing into a zone, inside a sideways market or on the candle that turns the trend. Where the wick rule speaks it overrides the other set-ups on that candle. Ships in paper mode to be measured, not assumed to work.",
      "spec": _structure_shift_zones()},
+
+    {"key": "trap-trading", "name": "Trap Trading", "status": "paper", "tags": ["price action", "reversal"],
+     "description": "Trade against the obvious picture. LINES: a zone where price turned and then moved well away (from the turning candle's body to the end of its wick). At a line, "
+                    "six pictures that beginners take are each traded the OTHER way on the next candle. BREAK AND A BETTER PRICE: a strong candle closes through the line and a small "
+                    "candle comes back, still beyond it: against the break. TAKEN BACK: a line just broken is taken straight back by a strong candle: with the first break. BROKEN "
+                    "AT LAST: a line that had turned price away is finally broken by a strong candle: against the break. RETEST: price comes back to a broken line and holds: against "
+                    "the break. SECOND PUSH: price pushes again at a line that had turned it away and looks ready to break: away from the line. BIG CANDLE: a big candle at a line "
+                    "that does not close through it: against that candle. Two pictures that point different ways: no trade. MEASURED on 135,000 stored one-minute OTC candles: "
+                    "50.5 wins in 100 over 16,776 signals, the same as any candle, and under what a payout needs to break even. Ships in paper mode to be watched, not assumed to work.",
+     "spec": _trap_trading()},
 
     {"key": "macd-sma8", "name": "MACD Cross + SMA 8", "status": "paper", "tags": ["trend", "momentum"],
      "description": "MACD(12, 26, 9) with the 8-candle simple moving average as the trend filter. CALL: the MACD line (green) crosses above its signal line (red) and the candle that just closed "

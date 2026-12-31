@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import re
 
-from . import evaluator, shiftzones
+from . import evaluator, shiftzones, traptrade
 from .candles import Series
 
 SIG = re.compile(r"^c(\d+)-(\d+)-(\d+)$")        # a signal judged on the user's own chart: strategy, timeframe, open time of the signal candle
@@ -99,11 +99,34 @@ def _facts(o: float, h: float, l: float, c: float, atr: float) -> dict:
             "upper_x": bodies(up), "lower_x": bodies(down), "body_share": round(body / (h - l), 2) if h > l else 0.0, "size": round((h - l) / atr, 2) if atr > 0 else None}
 
 
+def read_trap(rows: list[dict], df) -> dict:
+    """Trap Trading on the signal candle (the last of `rows`), in the shape of the zone reading: its lines are the zones. It reads no trend."""
+    an = traptrade.analyse(df)
+    i = len(rows) - 1
+    o, h, l, c = (float(df[k].iloc[i]) for k in ("open", "high", "low", "close"))
+    atr = float(an["atr"][i])
+    found = [x for x in an["signals"] if x["i"] == i]
+    standing = [z for z in an["lines"] if z["born"] <= i and i - z["born"] <= traptrade.DEFAULTS["keep"]]
+    above = min((z["lo"] for z in standing if z["lo"] > c), default=None)
+    below = max((z["hi"] for z in standing if z["hi"] < c), default=None)
+    zones = [{"kind": "supply" if z["lo"] > c else "demand", "lo": z["lo"], "hi": z["hi"], "t0": rows[z["from"]]["t"], "born": rows[z["born"]]["t"], "from": "line",
+              "visits": len(z["turned"]), "answered": any(z["lo"] <= x["price"] <= z["hi"] for x in found)} for z in standing]
+    return {
+        "ok": True, "trap": True, "trend": 0, "sideways": None,
+        "read": None if not found else "CALL" if found[0]["dir"] > 0 else "PUT",
+        "setups": [{"key": f"trap-{x['why']}", "dir": "CALL" if x["dir"] > 0 else "PUT", "text": traptrade.WHY[x["why"]]} for x in found],
+        "candle": _facts(o, h, l, c, atr), "zones": zones, "swings": [], "breaks": [],
+        "room": {"supply_above": above, "demand_below": below,
+                 "up": None if above is None or atr <= 0 else round((above - c) / atr, 1), "down": None if below is None or atr <= 0 else round((c - below) / atr, 1)},
+    }
+
+
 def read_zones(engine, strategy_id: int | None, symbol: str, tf: int, basis: int) -> dict | None:
-    """What Structure Shift Zones sees on the signal candle; None for a strategy that is not built on it."""
+    """What the strategy sees on the signal candle: Structure Shift Zones' zones, or Trap Trading's lines. None for a strategy that is built on neither."""
     d = engine.strategies.get(strategy_id) or (engine.repo.get(strategy_id) if strategy_id else None)
     spec = (d or {}).get("spec") or {}
-    if not any(it.get("type") == "shift" for it in spec.get("indicators", [])):
+    kind = next((it.get("type") for it in spec.get("indicators", []) if it.get("type") in ("shift", "trap")), None)
+    if kind is None:
         return None
     look = evaluator.lookback(spec)
     series = Series()
@@ -113,6 +136,8 @@ def read_zones(engine, strategy_id: int | None, symbol: str, tf: int, basis: int
     if len(rows) < 30 or rows[-1]["t"] != basis:
         return {"ok": False, "why": "The server does not hold enough candles up to the signal candle to read the strategy again."}
     df = evaluator.build_df(rows)
+    if kind == "trap":
+        return read_trap(rows, df)
     an = shiftzones.analyse(df)
     i = len(rows) - 1
     t = lambda k: rows[k]["t"]                                                               # noqa: E731

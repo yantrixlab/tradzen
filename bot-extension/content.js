@@ -662,7 +662,7 @@
   const switchText = () => {
     const a = acct(), sc = S.scan, h = S.hunt;
     const idle = a.autoSwitch || movedAway();
-    if (!(idle || a.trendOnly)) return '';
+    if (!(idle || trendRule())) return '';
     if (h && h.check) return `<div class="mut">Checking ${esc(h.name || '')}…</div>`;
     if (h) return `<div class="mut">Scanning your tabs: ${h.total - h.queue.length} of ${h.total}${h.name ? ' (' + esc(h.name) + ')' : ''}…</div>`;
     if (!sc && !S.shortlist) return '';
@@ -698,7 +698,7 @@
       let r;
       try { r = await S.switching; } finally { S.switching = null; S.scan = null; snapshot(); render(true); }
       if (r.ok) {
-        if ((a.autoSwitch || a.trendOnly) && list.length > 1) { S.judgedStamp = ''; scanBegins(); S.hunt = { queue: list.filter((t) => t !== next && !(Date.now() - bad[t.name] < 600000)), total: list.length, results: [], name: next.name, since: Date.now() }; }
+        if ((a.autoSwitch || trendRule()) && list.length > 1) { S.judgedStamp = ''; scanBegins(); S.hunt = { queue: list.filter((t) => t !== next && !(Date.now() - bad[t.name] < 600000)), total: list.length, results: [], name: next.name, since: Date.now() }; }
         return;
       }
       bad[next.name] = Date.now();
@@ -728,9 +728,9 @@
     if (!tf || !S.scannedAt || now - S.scannedAt > listKeep(tf)) return null;
     const list = C.switchCandidates(a, page.tabs(), from).filter((t) => !(Date.now() - bad[t.name] < 600000)).map((t) => {
       const r = readOf(t.name);
-      return r && r.at >= S.scanFrom - 5 && (!a.trendOnly || r.trend) ? { ...r, name: t.name, payout: t.payout || r.payout } : null;
+      return r && r.at >= S.scanFrom - 5 && (!trendRule() || r.trend) ? { ...r, name: t.name, payout: t.payout || r.payout } : null;
     }).filter(Boolean);
-    const ranked = C.rankPairs(list, a.trendOnly, S.cfg.pairSort), turn = (r) => taken[keyOf(r.name)] || 0;
+    const ranked = C.rankPairs(list, trendRule(), S.cfg.pairSort), turn = (r) => taken[keyOf(r.name)] || 0;
     return ranked.find((r) => !turn(r)) || ranked.reduce((first, r) => (turn(r) < turn(first) ? r : first), ranked[0]) || null;
   }
   /** Goes to the next chart on the list and has it read at once, so a chart that stopped trending since the scan is passed over. false = the list had nothing: scan. */
@@ -754,6 +754,8 @@
     return false;
   }
 
+  /** "Trending charts only" has nothing to go by for a strategy that reads no trend (Trap Trading, say): there it is left out of which chart is gone to. */
+  const trendRule = () => acct().trendOnly && !(S.judge && S.judge.ok && S.judge.trend === null);
   const NEAR_MAX = 2;                                         // the most extra candles spent on a pair where a set-up has started (never more than `switchAfter`)
   const LOOK_FOR = 4000;                                      // ms a tab is given to show its prices and be judged, while the tabs are scanned
   /** When "switch pair" is on: after `switchAfter` candles with no setup on the pair on screen, EVERY other open pair tab is looked at, one after another, each ranked
@@ -762,14 +764,14 @@
   async function scanPairs() {
     if (S.lateWait) return;
     const a = acct(), idle = a.autoSwitch || movedAway();
-    if (!(S.hunt && S.hunt.manual) && (!(idle || a.trendOnly) || !S.cfg.enabled || S.killed)) { S.scan = null; S.hunt = null; return; }      // (a scan you asked for runs whatever is switched off, the bot too)
+    if (!(S.hunt && S.hunt.manual) && (!(idle || trendRule()) || !S.cfg.enabled || S.killed)) { S.scan = null; S.hunt = null; return; }      // (a scan you asked for runs whatever is switched off, the bot too)
     if (S.busyExec || S.awaiting || S.pending || S.ledger.some((t) => t.status === 'open' && t.expireAt > nowS() - 5)) { S.hunt = null; return; }      // a trade: the scan ends where it is
     if (S.judging || S.switching) return;
     if (S.hunt) snapshot();                                    // (the scan must see the pair that is on screen now, not the one read a second ago)
     const symbol = pageSymbol(), tf = chartNow();
     if (!symbol || !tf) return;
     if (S.hunt) return huntStep(symbol, tf);
-    if (a.trendOnly && await trendHunt(symbol, tf)) return;
+    if (trendRule() && await trendHunt(symbol, tf)) return;
     if (!S.scan || S.scan.symbol !== symbol || S.scan.tf !== tf) { S.scan = { symbol, tf, since: Date.now(), from: nowS(), quiet: 0, near: 0, last: null, alone: false }; return; }
     const sc = S.scan, j = S.judge;
     if (j && j.ok && j.key.startsWith(`${symbol}|${tf}|`) && j.t >= sc.from && j.t !== sc.last) {          // only candles that closed while on this pair
@@ -832,7 +834,7 @@
       const name = h.name; h.name = null;
       if (h.check) {                                                     // a chart picked from the list: does it still trend?
         S.hunt = null;
-        if (read && acct().trendOnly && !read.trend) {
+        if (read && trendRule() && !read.trend) {
           const why = `${name} ${read.range ? 'is sideways' : 'has no clear trend'} now`;
           if (!(await moveDownList(name, `${why}:`))) startHunt(name, why, read);
         }
@@ -849,8 +851,8 @@
       return;
     }
     S.hunt = null;
-    let ranked = C.rankPairs(h.results, acct().trendOnly, S.cfg.pairSort);                      // (the order the Pairs tab shows)
-    if (acct().trendOnly) ranked = [...ranked.filter((r) => r.trend), ...ranked.filter((r) => !r.trend)];        // (sorted by payout too, the bot goes to a trending one)
+    let ranked = C.rankPairs(h.results, trendRule(), S.cfg.pairSort);                      // (the order the Pairs tab shows)
+    if (trendRule()) ranked = [...ranked.filter((r) => r.trend), ...ranked.filter((r) => !r.trend)];        // (sorted by payout too, the bot goes to a trending one)
     const best = ranked[0];
     S.scannedAt = nowS();                                                                          // (the list's time runs from the end of the scan: 48 tabs take minutes)
     S.taken = best ? { [keyOf(best.name)]: Date.now() } : {};                                          // (a new list: nothing on it has had its turn but the one gone to)
@@ -1581,7 +1583,7 @@
     let h = `<button class="btn stop" data-a="scan" style="margin-bottom:6px" ${h0 ? 'disabled' : ''}>${h0 ? 'Scanning…' : 'Scan all pairs now'}</button><div class="mut sm" style="margin-bottom:6px">${status}</div>`;
     if (!tabs.length) return h + '<div class="card mut">No pair tabs found on this page. Open some pairs on Quotex.</div>';
     h += `<div class="sorts" role="group" aria-label="Sort the list">${C.PAIR_SORTS.map(([k, l]) => `<button data-a="sort" data-v="${k}" class="${sort === k ? 'on' : ''}" aria-pressed="${sort === k}">${l}</button>`).join('')}</div>`
-      + `<div class="mut sm" style="margin-bottom:6px">The bot takes its next ${a.trendOnly ? 'trending ' : ''}chart from this list, top first.</div>`;
+      + `<div class="mut sm" style="margin-bottom:6px">The bot takes its next ${trendRule() ? 'trending ' : ''}chart from this list, top first.</div>`;
     h += ranked.map((r) => {
       const on = page.sameName(r.name, here), col = r.trend > 0 ? 'up' : r.trend < 0 ? 'dn' : '';
       const sub = [r.payout ? r.payout + '%' : '', r.why || (r.read ? 'read ' + agoSpan(r.at) : 'not read yet'), on ? 'on screen' : ''].filter(Boolean).join(' · ');
