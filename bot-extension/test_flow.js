@@ -924,6 +924,47 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     assert.strictEqual(p.log.buy + p.log.sell, 1, p.bot.S.status.text);
   }
 
+  // ---- 12b. "Stop scan" keeps the chart; "Continue scan" looks at what is left; a strategy that reads no trend (Trap Trading) still has every pair read
+  {
+    const p = await start({ cfg: { account: 'demo', demo: { mode: 'auto', proof: 'off', switchAfter: 2, autoSwitch: true } }, pageOpts: { chartLabels: ['15s'], openTabs: ['USD/DZD (OTC)', 'NZD/CHF (OTC)', 'GBP/JPY (OTC)'] } });
+    p.d.getElementById('wide').remove();
+    const now = () => p.page.pair().name;
+    const symbol = () => `${now().slice(0, 7).replace('/', '')}_otc`;
+    const t = NOW() + 1;
+    const judged = () => ({ ok: true, key: `${symbol()}|15|7`, symbol: symbol(), tf: 15, at: Date.now(), t, dir: 'SKIP', near: false, trend: null });
+    const el = () => p.d.getElementById('tzb-host').shadowRoot;
+    const show = (tab) => { p.bot.S.ui.tab = tab; p.bot.render(true); return el().getElementById('c'); };
+    const step = async () => { if (p.bot.S.hunt && p.bot.S.hunt.name) p.bot.S.judge = judged(); await p.bot.scanPairs(); await sleep(10); };
+    const run = async () => { for (let i = 0; i < 300 && p.bot.S.hunt; i++) await step(); };
+    const first = now();
+    p.bot.S.judge = judged(); show('pairs').querySelector('[data-a="scan"]').click(); await sleep(20);
+    for (let i = 0; i < 300 && !(p.bot.S.hunt && p.bot.S.hunt.name); i++) await step();
+    const stoppedOn = now();
+    assert(stoppedOn !== first, 'the scan has moved on to a second tab');
+    show('pairs').querySelector('[data-a="scanstop"]').click(); await sleep(50);
+    assert.strictEqual(p.bot.S.hunt, null); assert.strictEqual(now(), stoppedOn);
+    assert(/CHART HELD/.test(show('pairs').textContent) && /Continue scan \(2 left\)/.test(show('pairs').textContent), show('pairs').textContent);
+    assert(/CHART HELD/.test(show('bot').textContent));
+    await p.bot.setEnabled(true);                                       // starting the bot does not take the chart away: nothing moves it now
+    for (let i = 0; i < 20; i++) await step();
+    assert.strictEqual(now(), stoppedOn); assert.strictEqual(p.bot.S.hunt, null);
+    const looked = [];
+    show('pairs').querySelector('[data-a="scanmore"]').click(); await sleep(20);
+    for (let i = 0; i < 300 && p.bot.S.hunt; i++) { if (p.bot.S.hunt.name && !looked.includes(p.bot.S.hunt.name)) looked.push(p.bot.S.hunt.name); await step(); }
+    assert.strictEqual(looked.length, 2, 'only the two that were left: ' + looked); assert(!looked.includes(first), looked.join());
+    await sleep(1100);
+    assert(/3 of 3 read/.test(show('pairs').textContent) && !/not read yet/.test(show('pairs').textContent), show('pairs').textContent);
+    assert(!/CHART HELD/.test(show('pairs').textContent) && !/Continue scan/.test(show('pairs').textContent));
+    // stopped again, then "Scan all again" starts from the beginning
+    p.bot.S.judge = judged(); show('pairs').querySelector('[data-a="scan"]').click(); await sleep(20); await step();
+    await p.bot.stopScan(); assert(/Scan all again/.test(show('pairs').textContent));
+    p.bot.S.judge = judged(); show('pairs').querySelector('[data-a="scan"]').click(); await sleep(20);
+    assert.strictEqual(p.bot.S.held, null); assert.strictEqual(p.bot.S.hunt.queue.length, 2); await run();
+    // the way out without scanning
+    p.bot.S.held = { on: now() }; show('pairs').querySelector('[data-a="release"]').click(); await sleep(20); assert.strictEqual(p.bot.S.held, null);
+    assert.strictEqual(p.log.buy + p.log.sell, 0, 'looking never trades');
+  }
+
   // ---- 13. a pair that cannot be traded: its signal is skipped (the bot never stops for it) and its tab is closed
   {
     const three = ['USD/DZD (OTC)', 'NZD/CHF (OTC)', 'GBP/JPY (OTC)'];

@@ -83,6 +83,8 @@ The bot presses as soon as the signal candle has closed; the Log says how many s
 
 **No trade against a one-way run**: when price has moved 3 average candles or more one way over the last 10, mostly in a straight line, no CALL is taken in the fall and no PUT in the climb, and a lost trade is not repeated against it. In Structure Shift Zones this applies when its own trend points the same way (a sharp pullback against the trend is still traded), and the long-wick rule is left as it was.
 
+**Stop scan** (while one runs) ends it and **holds the chart** on the pair you were looking at: the bot will not change it, after a lost run either, until you press **Let the bot switch charts again** or scan. **Continue scan** then looks only at the tabs not yet read; **Scan all again** starts over. A tab that could not be read is tried once more at the end of a scan, and says why if it still fails.
+
 **Pause trades** (Bot tab, above Start): the bot runs on, watching, scanning and moving between pairs, but places no trade; the log shows each one it held back. **Resume trades** lets it trade again. The choice is remembered until you change it.
 
 Sort buttons at the top of the list: **Strongest** (that order), **Uptrend** or **Downtrend** (those first, the rest after), **Payout** (highest first). The choice is kept, and the bot takes its charts in the same order.

@@ -172,8 +172,8 @@
     // signals that could never be traded here go to the log only: another strategy's, and another timeframe's while this chart is judged on its own
     const aside = d.code === 'strategy' || (d.code === 'timeframe' && !ev.chart && !!(S.judge && S.judge.ok));
     if (!aside) S.current = { ev, d, at: nowS() };
-    if (d.action === 'trade' && !ev.chart && !ev.mtg && (acct().autoSwitch || movedAway()) && ev.symbol && pageSymbol() && ev.symbol !== pageSymbol()) {
-      logDecision(ev, { action: 'skip', code: 'elsewhere', why: 'For another tab: with pair switching on, the bot trades the chart its scan is on and does not jump after other pairs\' signals.' }); return;
+    if (d.action === 'trade' && !ev.chart && !ev.mtg && (acct().autoSwitch || movedAway() || S.held) && ev.symbol && pageSymbol() && ev.symbol !== pageSymbol()) {
+      logDecision(ev, { action: 'skip', code: 'elsewhere', why: S.held ? 'For another tab: the chart is held where you stopped the scan.' : 'For another tab: with pair switching on, the bot trades the chart its scan is on and does not jump after other pairs\' signals.' }); return;
     }
     if (d.action !== 'trade') { logDecision(ev, d); if (!aside) setStatus('skip', `Skipped ${ev.name || ev.symbol}: ${d.why}`); if (acct().strategies.includes(C.strategyKey(ev))) voice.sayKind('skip', { name: ev.name || ev.symbol, why: d.why, code: d.code }); render(); return; }
     setStatus('work', `${d.side} ${ev.name || ev.symbol}: preparing the page…`);
@@ -569,6 +569,7 @@
       S.judgedStamp = stamp;
       if (!j.supported) { S.judge = { ok: false, why: 'this strategy or timeframe cannot be checked on the chart: only the server\'s own signals are used' }; return; }
       S.judge = { ok: true, key: `${symbol}|${tf}|${key}`, at: Date.now(), t: last.t + tf, tf, symbol, dir: j.dir, near: !!j.near, trend: j.trend, pullback: j.pullback, momentum: j.momentum, oneway: j.oneway || 0, range: j.range || null, watch: Array.isArray(j.watch) ? j.watch : null, wick: j.wick };
+      S.noTrend = j.trend === null ? key : '';
       if (Array.isArray(j.wicks) && window.TZB_IND) window.TZB_IND.setCalls(tf, j.wicks);       // the CALL / PUT words of the Wick Ratio drawing
       if (onScreen && page.pair().name === onScreen && pageSymbol() === symbol) {          // (still the chart that was asked about)
         const tab = page.tabs().find((t) => page.sameName(t.name, onScreen));
@@ -687,6 +688,7 @@
   async function leavePair(e, lad, on = 'Lost') {
     const a = acct(), from = e.name || e.symbol, owed = lad.step ? ` ${C.money(lad.owed)} to win back:` : '';
     const bad = S.badTabs || (S.badTabs = {});
+    if (S.held) { S.left = null; setStatus('idle', `${on} on ${from}.${owed} the chart is held, so the bot stays where it is.`); return; }
     const others = () => C.switchCandidates(a, page.tabs(), snapshot(false).pair).filter((t) => !page.sameName(t.name, from) && !(Date.now() - bad[t.name] < 600000));
     if (S.switching) await S.switching;
     if (await moveDownList(from, `${on} on ${from}.${owed}`)) return;           // (no new scan: the next chart comes from the list)
@@ -698,7 +700,7 @@
       let r;
       try { r = await S.switching; } finally { S.switching = null; S.scan = null; snapshot(); render(true); }
       if (r.ok) {
-        if ((a.autoSwitch || trendRule()) && list.length > 1) { S.judgedStamp = ''; scanBegins(); S.hunt = { queue: list.filter((t) => t !== next && !(Date.now() - bad[t.name] < 600000)), total: list.length, results: [], name: next.name, since: Date.now() }; }
+        if ((a.autoSwitch || trendRule()) && list.length > 1) { S.judgedStamp = ''; scanBegins(); S.hunt = { queue: list.filter((t) => t !== next && !(Date.now() - bad[t.name] < 600000)), total: list.length, results: [], name: next.name, tab: next, since: Date.now(), sinceS: nowS() }; }
         return;
       }
       bad[next.name] = Date.now();
@@ -712,11 +714,59 @@
   /** What was last read on a pair's chart, for the Pairs tab and the trend tag. */
   function noteRead(name, judge, rows, tf, payout) {
     const read = { name, payout: payout || 0, ...C.pairRead(judge, rows) };
-    if (name && judge && (judge.trend === 1 || judge.trend === -1 || judge.trend === 0 || judge.range)) (S.reads || (S.reads = {}))[keyOf(name)] = { ...read, tf, at: nowS() };
-    else if (name && judge && judge.ok && judge.trend === null && S.reads) delete S.reads[keyOf(name)];       // the strategy reads no trend: another strategy's old "Uptrend" must not stay
+    if (name && judge && (judge.trend === 1 || judge.trend === -1 || judge.trend === 0 || judge.range || (judge.ok && judge.trend === null))) {
+      (S.reads || (S.reads = {}))[keyOf(name)] = { ...read, tf, at: nowS(), by: acct().strategies[0] };
+      if (S.unread) delete S.unread[keyOf(name)];
+    }
     return read;
   }
-  const readOf = (name) => { const r = (S.reads || {})[keyOf(name)]; return r && r.tf === chartNow() ? r : null; };
+  const readOf = (name) => { const r = (S.reads || {})[keyOf(name)]; return r && r.tf === chartNow() && r.by === acct().strategies[0] ? r : null; };     // (another strategy's reading says nothing)
+  const unreadOf = (name) => { const r = (S.unread || {})[keyOf(name)]; return r && r.tf === chartNow() ? r : null; };
+  /** The strategy in use reads no trend (Trap Trading, say), learnt from its first answer. */
+  const noTrendStrategy = () => !!(S.noTrend && S.noTrend === acct().strategies[0]) || !!(S.judge && S.judge.ok && S.judge.trend === null);
+  // ------------------------------------------------------------------ stopping a scan, and going on with it
+  /** Ends the scan under way but remembers what is left of it, for "Continue scan". */
+  function setAside() {
+    const h = S.hunt;
+    S.hunt = null;
+    if (!h || h.check) return;
+    let queue = h.queue.concat(h.again || []);
+    if (h.name && h.tab) {                                            // the tab being looked at: done if it has been read, else still to do
+      const r = readOf(h.name);
+      if (r && r.at >= h.sinceS) h.results.push(r); else queue = [h.tab, ...queue];
+    }
+    S.paused = queue.length ? { queue, results: h.results, total: h.total, by: acct().strategies[0], tf: chartNow(), from: S.scanFrom, at: nowS() } : null;
+  }
+  const pausedScan = () => { const p = S.paused; return p && p.tf === chartNow() && p.by === acct().strategies[0] && nowS() - p.at < listKeep(p.tf) ? p : null; };
+  /** "Stop scan": the scan ends and the chart stays on the pair you were looking at, until you let it go or scan again. */
+  async function stopScan() {
+    if (!S.hunt || S.hunt.check) return;
+    const on = snapshot(false).pair;
+    setAside(); S.scan = null; S.held = { on };
+    setStatus('idle', `Scan stopped. The chart stays on ${on}: the bot will not change it until you say so.`);
+    render(true);
+    if (!S.switching) return;
+    try { await S.switching; } catch (e) { /* the switch that was under way failed: nothing to undo */ }
+    if (S.switching || !S.held || page.sameName(snapshot().pair, on)) return;       // the next tab was already being opened: back to the one you stopped on
+    S.switching = page.selectPair(on, { add: false });
+    try { await S.switching; } finally { S.switching = null; S.judgedStamp = ''; snapshot(); render(true); }
+  }
+  /** "Continue scan": only the tabs the stopped scan had not looked at yet. */
+  function scanMore() {
+    const p = pausedScan(), tabs = page.tabs();
+    if (S.locked || (S.hunt && !S.hunt.check)) return;
+    if (!p) return scanNow();
+    if (S.busyExec || S.awaiting || S.pending || S.ledger.some((t) => t.status === 'open' && t.expireAt > nowS() - 5)) return setStatus('idle', 'A trade is running: scan when it has finished.');
+    const open = (name) => tabs.some((t) => page.sameName(t.name, name)), queue = p.queue.filter((t) => open(t.name)).map((t) => ({ ...t, again: false }));
+    S.held = null; S.paused = null; S.scan = null;
+    if (!queue.length) return scanNow();
+    S.hunt = { queue, total: Math.max(p.total, queue.length), results: p.results.filter((r) => open(r.name)), name: null, since: 0, again: [], manual: true };
+    S.scanFrom = p.from; S.scannedAt = nowS();
+    setStatus('idle', `Continuing the scan: ${queue.length} tab${queue.length > 1 ? 's' : ''} left.`);
+  }
+  /** What holds the chart, with the way out of it; and the way to stop a scan under way. */
+  const holdHtml = () => (S.hunt && !S.hunt.check ? '<button class="btn warn" data-a="scanstop" style="margin-bottom:6px" title="Ends the scan and keeps the chart where it is">■ Stop scan (stay on this chart)</button>'
+    : S.held ? `<div class="banner warn">CHART HELD on ${esc(S.held.on || '')}: the bot will not change it.<button class="btn stop" style="margin-top:6px" data-a="release">Let the bot switch charts again</button></div>` : '');
   const trendTag = (r) => (!r ? '' : r.range ? '<span class="tr side">↔ Sideways</span>' : r.trend > 0 ? '<span class="tr up">▲ Uptrend</span>' : r.trend < 0 ? '<span class="tr dn">▼ Downtrend</span>' : '<span class="tr">No clear trend</span>');
   // ------------------------------------------------------------------ the next chart comes from the scanned list, not from a new scan
   const LIST_KEEP = 600;                                      // seconds after a scan ends that its readings are picked from (15 candles if longer); then the tabs are read
@@ -756,7 +806,7 @@
   }
 
   /** "Trending charts only" has nothing to go by for a strategy that reads no trend (Trap Trading, say): there it is left out of which chart is gone to. */
-  const trendRule = () => acct().trendOnly && !(S.judge && S.judge.ok && S.judge.trend === null);
+  const trendRule = () => acct().trendOnly && !noTrendStrategy();
   const NEAR_MAX = 2;                                         // the most extra candles spent on a pair where a set-up has started (never more than `switchAfter`)
   const LOOK_FOR = 4000;                                      // ms a tab is given to show its prices and be judged, while the tabs are scanned
   /** When "switch pair" is on: after `switchAfter` candles with no setup on the pair on screen, EVERY other open pair tab is looked at, one after another, each ranked
@@ -765,8 +815,9 @@
   async function scanPairs() {
     if (S.lateWait) return;
     const a = acct(), idle = a.autoSwitch || movedAway();
+    if (S.held && !(S.hunt && S.hunt.manual)) { S.scan = null; S.hunt = null; return; }          // you stopped on this chart: only a scan you ask for moves it
     if (!(S.hunt && S.hunt.manual) && (!(idle || trendRule()) || !S.cfg.enabled || S.killed)) { S.scan = null; S.hunt = null; return; }      // (a scan you asked for runs whatever is switched off, the bot too)
-    if (S.busyExec || S.awaiting || S.pending || S.ledger.some((t) => t.status === 'open' && t.expireAt > nowS() - 5)) { S.hunt = null; return; }      // a trade: the scan ends where it is
+    if (S.busyExec || S.awaiting || S.pending || S.ledger.some((t) => t.status === 'open' && t.expireAt > nowS() - 5)) { setAside(); return; }      // a trade: the scan ends where it is
     if (S.judging || S.switching) return;
     if (S.hunt) snapshot();                                    // (the scan must see the pair that is on screen now, not the one read a second ago)
     const symbol = pageSymbol(), tf = chartNow();
@@ -797,8 +848,8 @@
     const queue = C.switchCandidates(acct(), page.tabs(), from).filter((t) => !(Date.now() - bad[t.name] < 600000));
     if (!queue.length) return false;
     setStatus('idle', `${why}: scanning your ${queue.length} other tab${queue.length > 1 ? 's' : ''}…`);
-    S.hunt = { queue, total: queue.length, results: here ? [here] : [], name: null, since: 0 };
-    S.scan = null; scanBegins();
+    S.hunt = { queue, total: queue.length, results: here ? [here] : [], name: null, since: 0, again: [] };
+    S.scan = null; S.paused = null; scanBegins();
     return true;
   }
 
@@ -824,7 +875,10 @@
   async function huntStep(symbol, tf) {
     const h = S.hunt, bad = S.badTabs || (S.badTabs = {}), book = window.TZB_BOOK, shown = snapshot(false).pair;
     if (h.name) {
-      if (!page.sameName(shown, h.name)) { S.hunt = null; return; }                       // you picked another pair yourself: the scan stops there
+      if (!page.sameName(shown, h.name)) {                                                // you picked another pair yourself: the scan stops there, and so does the chart
+        if (h.check) { S.hunt = null; return; }
+        setAside(); S.held = { on: shown }; setStatus('idle', `Scan stopped: you opened ${shown}. The chart stays there.`); render(true); return;
+      }
       const j = S.judge;
       let read = null;
       if (j && j.ok && j.symbol === symbol && j.tf === tf && j.at >= h.since) {
@@ -832,6 +886,10 @@
         h.results.push(read = noteRead(h.name, j, book ? book.candles(symbol, tf, 40) : [], tf, tab && tab.payout));
         if (!j.range && j.trend) (S.trends || (S.trends = {}))[`${symbol}|${tf}`] = j.trend;            // (what it reads now is nothing new when the chart comes back to it)
       } else if (Date.now() - h.since < LOOK_FOR) return;
+      else if (!h.check) {                                              // nothing could be read on it in time: say why, and try once more at the end
+        (S.unread || (S.unread = {}))[keyOf(h.name)] = { tf, why: j && !j.ok ? j.why : 'its prices did not arrive in time' };
+        if (h.tab && !h.tab.again) (h.again || (h.again = [])).push({ ...h.tab, again: true });
+      }
       const name = h.name; h.name = null;
       if (h.check) {                                                     // a chart picked from the list: does it still trend?
         S.hunt = null;
@@ -842,12 +900,13 @@
         return;
       }
     }
+    if (!h.queue.length && h.again && h.again.length) h.queue = h.again.splice(0);
     const next = h.queue.shift();
     if (next) {
       S.switching = page.selectPair(next.name);
       let r;
       try { r = await S.switching; } finally { S.switching = null; snapshot(); }      // (read the page again: a pair read a second ago is the tab just left)
-      if (r.ok) { h.name = next.name; h.since = Date.now(); S.judgedStamp = ''; } else bad[next.name] = Date.now();
+      if (r.ok) { h.name = next.name; h.tab = next; h.since = Date.now(); h.sinceS = nowS(); S.judgedStamp = ''; } else bad[next.name] = Date.now();
       render(true);
       return;
     }
@@ -1112,7 +1171,7 @@
 
   // ------------------------------------------------------------------ switches
   async function kill(why) {
-    S.cfg.enabled = false; S.killed = why; S.awaiting = null; S.armedUntil = 0; S.busyExec = false; S.hunt = null; S.scan = null;
+    S.cfg.enabled = false; S.killed = why; S.awaiting = null; S.armedUntil = 0; S.busyExec = false; S.hunt = null; S.scan = null; S.held = null; S.paused = null;
     await saveCfg(); await send({ t: 'kill', why });
     fx('bad'); setStatus('bad', 'STOPPED: ' + why);
     voice.sayKind('stop', { why });
@@ -1142,7 +1201,7 @@
       const s = snapshot();
       if (s.account !== S.cfg.account) return setStatus('bad', `Cannot start: this page is on the ${(s.account || 'unknown').toUpperCase()} account but the bot is set to ${S.cfg.account.toUpperCase()}.`);
     }
-    S.cfg.enabled = on; if (on) { playBeam(); S.judgedStamp = ''; } else { S.hunt = null; S.scan = null; } await saveCfg();
+    S.cfg.enabled = on; if (on) { playBeam(); S.judgedStamp = ''; } else { setAside(); S.scan = null; S.held = null; } await saveCfg();
     setStatus('idle', !on ? 'Stopped.' : S.cfg.tradesPaused ? `Running on the ${S.cfg.account.toUpperCase()} account with trades paused: it watches and scans, and places nothing.` : `Running on the ${S.cfg.account.toUpperCase()} account. Waiting for a signal…`);
   }
   /** "Pause trades" / "Resume trades": the bot runs on (it watches, scans and moves between pairs); only the placing of trades is held. What was being made ready is dropped. */
@@ -1526,6 +1585,7 @@
     if (why) h += `<div class="banner bad">NOT TRADING: ${esc(why)}${live ? '' : '<button class="btn warn" style="margin-top:6px" data-a="testing">Keep trading (demo testing)</button>'}</div>`;
     else if (a.testing) h += '<div class="banner warn">Demo testing: day limits are off, the bot does not pause.</div>';
     if (S.cfg.tradesPaused) h += '<div class="banner warn">TRADES PAUSED: the bot can watch and scan, but places no trade.</div>';
+    h += holdHtml();
     if (document.hidden) h += '<div class="banner warn">This tab is in the background. The bot may be late; keep Quotex in front.</div>';
     const pa = snap.account;
     if (pa !== kind) {
@@ -1578,17 +1638,19 @@
     const a = acct(), tabs = page.tabs(), here = snapshot(false).pair, traded = new Set(C.switchCandidates(a, tabs, '').map((t) => t.name)), h0 = S.hunt && !S.hunt.check ? S.hunt : null, sort = S.cfg.pairSort;
     const rows = tabs.map((t) => {
       const r = readOf(t.name), why = traded.has(t.name) ? '' : t.payout && t.payout < a.minPayout ? `payout under ${a.minPayout}%` : 'left out by your settings';
-      return { ...(r || {}), name: t.name, payout: t.payout || 0, why, read: !!r };
+      return { ...(r || {}), name: t.name, payout: t.payout || 0, why, read: !!r, unread: r ? null : unreadOf(t.name) };
     });
-    const ranked = [...C.rankPairs(rows.filter((r) => !r.why), true, sort), ...C.rankPairs(rows.filter((r) => r.why), true, sort)];
+    const byTrend = !noTrendStrategy(), ranked = [...C.rankPairs(rows.filter((r) => !r.why), byTrend, sort), ...C.rankPairs(rows.filter((r) => r.why), byTrend, sort)];
     const status = h0 ? `Scanning ${h0.total - h0.queue.length} of ${h0.total}${h0.name ? ' (' + esc(h0.name) + ')' : ''}…` : `${rows.filter((r) => r.read).length} of ${rows.length} read. Tap a pair to open it.`;
-    let h = `<button class="btn stop" data-a="scan" style="margin-bottom:6px" ${h0 ? 'disabled' : ''}>${h0 ? 'Scanning…' : 'Scan all pairs now'}</button><div class="mut sm" style="margin-bottom:6px">${status}</div>`;
+    const left = h0 ? null : pausedScan();
+    let h = holdHtml() + (h0 ? '' : (left ? `<button class="btn go" data-a="scanmore" style="margin-bottom:6px">Continue scan (${left.queue.length} left)</button>` : '')
+      + `<button class="btn stop" data-a="scan" style="margin-bottom:6px">${left ? 'Scan all again' : 'Scan all pairs now'}</button>`) + `<div class="mut sm" style="margin-bottom:6px">${status}</div>`;
     if (!tabs.length) return h + '<div class="card mut">No pair tabs found on this page. Open some pairs on Quotex.</div>';
     h += `<div class="sorts" role="group" aria-label="Sort the list">${C.PAIR_SORTS.map(([k, l]) => `<button data-a="sort" data-v="${k}" class="${sort === k ? 'on' : ''}" aria-pressed="${sort === k}">${l}</button>`).join('')}</div>`
       + `<div class="mut sm" style="margin-bottom:6px">The bot takes its next ${trendRule() ? 'trending ' : ''}chart from this list, top first.</div>`;
     h += ranked.map((r) => {
       const on = page.sameName(r.name, here), col = r.trend > 0 ? 'up' : r.trend < 0 ? 'dn' : '';
-      const sub = [r.payout ? r.payout + '%' : '', r.why || (r.read ? 'read ' + agoSpan(r.at) : 'not read yet'), on ? 'on screen' : ''].filter(Boolean).join(' · ');
+      const sub = [r.payout ? r.payout + '%' : '', r.why || (r.read ? 'read ' + agoSpan(r.at) : r.unread ? 'could not be read: ' + esc(r.unread.why) : 'not read yet'), on ? 'on screen' : ''].filter(Boolean).join(' · ');
       return `<button class="pr ${on ? 'on' : ''} ${r.why ? 'off' : ''}" data-a="pick" data-v="${esc(r.name)}"><span class="pn2"><b>${esc(r.name)}</b><small>${sub}</small></span>`
         + (r.read ? `<span class="tv">${trendTag(r)}<span class="bar2 ${col}" title="Strength ${r.power}%"><i style="width:${r.power}%"></i></span></span>` : '') + '</button>';
     }).join('');
@@ -1597,7 +1659,7 @@
   /** "Scan all pairs now": the same look at every tab that the bot makes by itself, and it ends on the best one. */
   function scanNow() {
     if (S.locked || (S.hunt && !S.hunt.check)) return;
-    S.hunt = null;
+    S.hunt = null; S.held = null; S.paused = null;
     if (!/^\d+$/.test(acct().strategies[0] || '')) return setStatus('idle', 'Choose a strategy under Settings first: the scan reads each chart with it.');
     if (S.busyExec || S.awaiting || S.pending || S.ledger.some((t) => t.status === 'open' && t.expireAt > nowS() - 5)) return setStatus('idle', 'A trade is running: scan when it has finished.');
     const from = snapshot().pair, symbol = pageSymbol(), tf = chartNow(), j = S.judge;
@@ -1610,7 +1672,7 @@
   /** A pair chosen in the list: the chart goes there, and the bot waits there as it would on any chart. */
   async function pickPair(name) {
     if (S.busyExec || S.awaiting || S.pending || S.switching) return setStatus('idle', 'The bot is busy with the page: try again in a moment.');
-    S.hunt = null; S.scan = null;
+    setAside(); S.scan = null; if (S.held) S.held = { on: name };
     S.switching = page.selectPair(name, { add: false });
     let r;
     try { r = await S.switching; } finally { S.switching = null; S.judgedStamp = ''; snapshot(); }
@@ -2003,6 +2065,9 @@
     else if (a === 'ind') { const I = window.TZB_IND; if (I) I.setOn(v, !I.isOn(v)); render(true); }
     else if (a === 'acct') { await chooseAccount(v); render(true); }
     else if (a === 'scan') { scanNow(); render(true); }
+    else if (a === 'scanmore') { scanMore(); render(true); }
+    else if (a === 'scanstop') await stopScan();
+    else if (a === 'release') { S.held = null; S.scan = null; setStatus('idle', 'The bot may change charts again.'); render(true); }
     else if (a === 'sort') { S.cfg.pairSort = v; await saveCfg(); render(true); }
     else if (a === 'pick') { await pickPair(v); render(true); }
     else if (a === 'goto') { location.href = v; }
@@ -2102,7 +2167,7 @@
     setInterval(() => { tidyTabs().catch(() => {}); }, 1000);
     setInterval(() => { try { paintMeter(); } catch (_) { /* the next one */ } }, 200);
     setInterval(() => { report().catch(() => {}); }, 4000);
-    window.__tzb = { leavePair, checkAccess, earlyEntry, lateEntry, recoveryAtOpen, scanPairs, tidyTabs, paintMeter, betterPrice, judgeChart, playBeam, toast, testTap, paintLive, voice, S, decideNow, handleSignal, onHook, poll, tick, report, render, loadStrategies, kill, setEnabled, setTradesPaused, chooseAccount, fire, prepare };      // for the tests and for debugging in the console
+    window.__tzb = { stopScan, scanMore, leavePair, checkAccess, earlyEntry, lateEntry, recoveryAtOpen, scanPairs, tidyTabs, paintMeter, betterPrice, judgeChart, playBeam, toast, testTap, paintLive, voice, S, decideNow, handleSignal, onHook, poll, tick, report, render, loadStrategies, kill, setEnabled, setTradesPaused, chooseAccount, fire, prepare };      // for the tests and for debugging in the console
     render(true);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();

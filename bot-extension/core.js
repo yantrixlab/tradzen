@@ -383,10 +383,11 @@
     for (let i = 1; i < list.length; i++) path += Math.abs(list[i].c - list[i - 1].c);
     const move = list.length > 1 ? list[list.length - 1].c - list[0].c : 0;
     const strength = path > 0 ? Math.round(Math.abs(move) / path * 100) : 0;
-    const trend = !j.range && (j.trend === 1 || j.trend === -1) ? j.trend : 0;
+    const blind = !!j.ok && j.trend === null;           // the strategy reads no trend (Trap Trading): the last 30 candles say which way price has gone
+    const trend = blind ? j.oneway || (strength >= 30 ? Math.sign(move) : 0) : !j.range && (j.trend === 1 || j.trend === -1) ? j.trend : 0;
     const setup = (list.length ? setupState(j.watch, list[list.length - 1]).score : 0) || 0;
     const against = trend && move && Math.sign(move) !== trend;          // price has been going the other way: that straightness counts half
-    const score = Math.round(0.4 * (setupStarted(j.watch) ? setup : setup / 2) + 0.4 * (against ? strength / 2 : strength) + (trend ? 20 : 0));
+    const score = Math.round(0.4 * (setupStarted(j.watch) ? setup : setup / 2) + 0.4 * (against ? strength / 2 : strength) + (trend && !blind ? 20 : 0));       // (nor is a trend a point in its favour there)
     return { score, strength, trend, power: against ? Math.round(strength / 2) : strength, range: !!j.range };
   }
 
