@@ -1681,8 +1681,9 @@ class Engine:
         setup = None                                                                   # which of the strategy's set-ups a signal is, for the Bot page's analytics
         for it in (x for x in spec.get("indicators", []) if x.get("type") == "trap"):
             seen = evaluator.build_df(evaluator.tail_for(spec, rows, rows[-400:]))
-            found = traptrade.analyse(seen, **{k: v for k, v in it.items() if k in traptrade.DEFAULTS})["signals"]
-            setup = next((f"trap-{x['why']}" for x in found if x["i"] == len(seen) - 1), setup)
+            an = traptrade.analyse(seen, **{k: v for k, v in it.items() if k in traptrade.DEFAULTS})
+            out["oneway"] = int(an["oneway"][-1])                                      # price running hard one way: the bot repeats no trade against it
+            setup = next((f"trap-{x['why']}" for x in an["signals"] if x["i"] == len(seen) - 1), setup)
         if any(it.get("type") == "shift" for it in spec.get("indicators", [])):
             seen = evaluator.build_df(evaluator.tail_for(spec, rows, rows[-400:]))
             out["watch"], out["trend"], out["range"] = shiftzones.watch(seen)[:10], shiftzones.trend(seen), shiftzones.sideways(seen)
@@ -1692,6 +1693,7 @@ class Engine:
             out["wicks"] = [[int(seen["t"].iloc[x["i"]]), float(seen["open"].iloc[x["i"]]), "CALL" if x["dir"] > 0 else "PUT"]      # the candles the wick rule traded, for the
                             for x in an["extra"] if x["why"] == "wick"]                                                          # CALL / PUT words drawn on the user's chart
             out["pullback"] = an["pullback"]["d"] if an["pullback"]["on"] else 0
+            out["oneway"] = int(an["oneway"][-1])
             out["momentum"] = sum(d for i, d in an["surge"] if i == len(seen) - 1)          # +1 / -1: a run off a live zone
             now_i, way = len(seen) - 1, 1 if res.direction == "CALL" else -1                # which of the strategy's setups this signal is, for the Bot page's analytics
             setup = next((x["why"] for x in an["extra"] if x["i"] == now_i and x["dir"] == way), None)

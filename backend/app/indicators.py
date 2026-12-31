@@ -11,6 +11,21 @@ def bollinger(close: pd.Series, n: int = 20, k: float = 2.0) -> tuple[pd.Series,
     return mid - k * sd, mid, mid + k * sd
 
 
+def one_way(close: np.ndarray, atr: np.ndarray, n: int, size: float, er: float) -> np.ndarray:
+    """Per candle +1 / -1 / 0: is price running hard ONE WAY? Over the last `n` candles it has moved `size` average candles or more (of the size they were before the move), and
+    that move is at least `er` of all the ground covered. Nothing looks ahead. n = 0 switches it off. A price strategy takes no trade against such a run."""
+    out = np.zeros(len(close), dtype=int)
+    n = int(n)
+    if n <= 0 or len(close) <= n:
+        return out
+    path = np.zeros(len(close))
+    path[1:] = np.cumsum(np.abs(np.diff(close)))
+    net, ground = close[n:] - close[:-n], path[n:] - path[:-n]
+    hard = (np.abs(net) >= size * atr[:-n]) & (np.abs(net) >= er * ground) & (ground > 0)
+    out[n:] = np.where(hard, np.sign(net), 0).astype(int)
+    return out
+
+
 def rsi(close: pd.Series, n: int = 14) -> pd.Series:
     delta = close.diff()
     gain = delta.clip(lower=0).ewm(alpha=1 / n, adjust=False, min_periods=n).mean()

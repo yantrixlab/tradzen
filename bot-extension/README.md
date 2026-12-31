@@ -79,7 +79,9 @@ The bot presses as soon as the signal candle has closed; the Log says how many s
 
 **Pairs tab:** every pair tab open on Quotex, the strongest trend first (up or down), then charts with no clear trend, then sideways ones. **Scan all pairs now** reads them all and ends on the best one; it works with the bot stopped too (nothing is traded then), and needs a strategy chosen under Settings. A tap on a row opens that chart. The top card of the Bot tab says which way the chart on screen is going.
 
-**Trap Trading** is a second built-in strategy (choose it under Settings once its Bot switch is on): at a line where price turned, the obvious picture is traded the other way on the next candle. It reads no trend, so **Trending charts only** does not steer the charts while it is chosen.
+**Trap Trading** is a second built-in strategy (choose it under Settings once its Bot switch is on), built from the trader's own videos: it trades the next candle against what most people would do at a line where price turned, and stays out of messy charts. It reads no trend, so **Trending charts only** does not steer the charts while it is chosen.
+
+**No trade against a one-way run**: when price has moved 3 average candles or more one way over the last 10, mostly in a straight line, no CALL is taken in the fall and no PUT in the climb, and a lost trade is not repeated against it. In Structure Shift Zones this applies when its own trend points the same way (a sharp pullback against the trend is still traded), and the long-wick rule is left as it was.
 
 **Pause trades** (Bot tab, above Start): the bot runs on, watching, scanning and moving between pairs, but places no trade; the log shows each one it held back. **Resume trades** lets it trade again. The choice is remembered until you change it.
 

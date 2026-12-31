@@ -568,7 +568,7 @@
       }
       S.judgedStamp = stamp;
       if (!j.supported) { S.judge = { ok: false, why: 'this strategy or timeframe cannot be checked on the chart: only the server\'s own signals are used' }; return; }
-      S.judge = { ok: true, key: `${symbol}|${tf}|${key}`, at: Date.now(), t: last.t + tf, tf, symbol, dir: j.dir, near: !!j.near, trend: j.trend, pullback: j.pullback, momentum: j.momentum, range: j.range || null, watch: Array.isArray(j.watch) ? j.watch : null, wick: j.wick };
+      S.judge = { ok: true, key: `${symbol}|${tf}|${key}`, at: Date.now(), t: last.t + tf, tf, symbol, dir: j.dir, near: !!j.near, trend: j.trend, pullback: j.pullback, momentum: j.momentum, oneway: j.oneway || 0, range: j.range || null, watch: Array.isArray(j.watch) ? j.watch : null, wick: j.wick };
       if (Array.isArray(j.wicks) && window.TZB_IND) window.TZB_IND.setCalls(tf, j.wicks);       // the CALL / PUT words of the Wick Ratio drawing
       if (onScreen && page.pair().name === onScreen && pageSymbol() === symbol) {          // (still the chart that was asked about)
         const tab = page.tabs().find((t) => page.sameName(t.name, onScreen));
@@ -657,7 +657,7 @@
     const j = S.judge;
     if (!S.cfg.enabled || !j) return '';
     if (!j.ok) return `<div class="tone-ask">Your chart: ${esc(j.why)}</div>`;
-    return `<div>Your chart, last candle checked ${agoSpan(j.t)}: <b>${j.dir === 'CALL' || j.dir === 'PUT' ? j.dir + ' signal' : 'no setup'}</b></div>${switchText()}`;
+    return `<div>Your chart, last candle checked ${agoSpan(j.t)}: <b>${j.dir === 'CALL' || j.dir === 'PUT' ? j.dir + ' signal' : 'no setup'}</b></div>${j.oneway ? `<div class="tone-ask">Price is running hard ${j.oneway > 0 ? 'up' : 'down'}: no ${j.oneway > 0 ? 'PUT' : 'CALL'} until it eases.</div>` : ''}${switchText()}`;
   };
   const switchText = () => {
     const a = acct(), sc = S.scan, h = S.hunt;
@@ -713,6 +713,7 @@
   function noteRead(name, judge, rows, tf, payout) {
     const read = { name, payout: payout || 0, ...C.pairRead(judge, rows) };
     if (name && judge && (judge.trend === 1 || judge.trend === -1 || judge.trend === 0 || judge.range)) (S.reads || (S.reads = {}))[keyOf(name)] = { ...read, tf, at: nowS() };
+    else if (name && judge && judge.ok && judge.trend === null && S.reads) delete S.reads[keyOf(name)];       // the strategy reads no trend: another strategy's old "Uptrend" must not stay
     return read;
   }
   const readOf = (name) => { const r = (S.reads || {})[keyOf(name)]; return r && r.tf === chartNow() ? r : null; };
@@ -957,6 +958,7 @@
   /** What the server's answer about the chart says against repeating this side, or false. */
   function turnedBy(ev, last) {
     if (last.range) return 'sideways';
+    if (last.oneway && (ev.direction === 'CALL') !== (last.oneway > 0)) return 'oneway';                // price is running hard the other way
     if (last.momentum && (ev.direction === 'CALL') !== (last.momentum > 0)) return 'momentum';       // price is running hard the other way from a live zone
     if (last.pullback && (ev.direction === 'CALL') === (last.pullback > 0)) return 'pullback';       // the strategy buys each new low there: not every candle
     const seen = last.trend;
@@ -990,7 +992,7 @@
     if (again && e.status === 'loss' && acct().mtgAtOpen && acct().mtgWhen === 'next' && shotReady(q) && lad.step === q.plan.d.step && await fireShot(q, 'made ready before the last candle closed')) return;
     const turned = lad.step && acct().mtgWhen === 'next' && again ? await trendTurned(last) : false;
     if (turned && S.ledger.some((t) => t.status === 'open')) return;               // a new signal was taken while the trend was being asked: it carries the stake
-    if (turned) setStatus('idle', `${C.recoveryName(acct())} step ${lad.step}: ${turned === 'sideways' ? 'the market is sideways now' : turned === 'unchecked' ? 'the trend could not be checked on the last candle' : turned === 'pullback' ? 'price is in a pullback' : turned === 'momentum' ? 'momentum is against it' : `the trend is now ${turned}`}, so no ${last.direction} again. Waiting for a new signal.`);
+    if (turned) setStatus('idle', `${C.recoveryName(acct())} step ${lad.step}: ${turned === 'sideways' ? 'the market is sideways now' : turned === 'unchecked' ? 'the trend could not be checked on the last candle' : turned === 'pullback' ? 'price is in a pullback' : turned === 'momentum' ? 'momentum is against it' : turned === 'oneway' ? 'price is running hard the other way' : `the trend is now ${turned}`}, so no ${last.direction} again. Waiting for a new signal.`);
     else if (lad.step && acct().mtgWhen === 'next' && again && nowS() - (e.expireAt || 0) < 30) {
       await handleSignal(reentry(S.ladderEv.ev, lad));
       if (S.ledger.some((t) => t.status === 'open')) return;                        // placed. If a limit or the page stopped it, the box still has to show what comes next

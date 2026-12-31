@@ -481,11 +481,11 @@ def test_the_watch_list_says_what_the_running_candle_has_to_do():
     assert shiftzones.watch(frame(mirror(SETUP)))[0]["dir"] == "PUT"
     for seed in range(3):                                     # what it says before a candle closes is exactly what that candle then does
         cs = walk(600, seed)
-        f = shiftzones.compute(frame(cs), wick_x=0)                               # (a long wick is not in this list: it has wick_watch)
+        f = shiftzones.compute(frame(cs), wick_x=0, oneway_atr=999)              # (a long wick is not in this list: it has wick_watch; the momentum block is a last word on the CLOSED candle)
         for i in range(60, len(cs)):
             o, h, l, c = cs[i]
             got = set()
-            for x in shiftzones.watch(frame(cs[:i]), wick_x=0):
+            for x in shiftzones.watch(frame(cs[:i]), wick_x=0, oneway_atr=999):
                 call = x["dir"] == "CALL"
                 if x.get("flip") is not None and (c < x["flip"] if call else c > x["flip"]):
                     continue
@@ -880,3 +880,17 @@ def test_the_wick_details_for_the_running_candle_agree_with_what_the_closed_cand
             agreed += bool(w) and read(cs[i], w) == x["dir"]
     assert said > 30 and agreed >= 0.9 * said, (agreed, said)                     # (a swing or a trend turn seen only at the close can differ)
     assert shiftzones.wick_watch(frame(UP), wick_x=0) is None and shiftzones.wick_watch(frame(RANGE)) is None
+
+
+def test_in_a_clear_momentum_market_nothing_but_the_long_wick_goes_against_it():
+    seen = blocked = 0
+    for seed in range(12):
+        df = frame(walk(600, seed))
+        an, free = shiftzones.analyse(df), shiftzones.analyse(df, oneway_atr=999)
+        said = lambda a: {(x["i"], x["dir"], x["why"]) for x in a["extra"]} | {(i, 1 if z["kind"] == "demand" else -1, "zone") for z in a["zones"] for i in z["confirms"]}   # noqa: E731
+        for i, d, why in said(an):
+            assert an["oneway"][i] != -d or why == "wick", (seed, i, d, why)
+        assert set(an["oneway"][an["oneway"] != 0]) <= {-1, 1} and (an["oneway"][an["oneway"] != 0] == an["trend"][an["oneway"] != 0]).all()
+        seen, blocked = seen + len(said(free)), blocked + len(said(free) - said(an))
+        assert said(an) <= said(free)
+    assert seen and blocked < seen / 5, (seen, blocked)              # it is a last word on a few signals, not a new strategy

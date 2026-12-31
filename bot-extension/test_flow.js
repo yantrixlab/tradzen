@@ -469,6 +469,15 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     assert.deepStrictEqual([p.log.buy, p.log.sell], [0, 1], 'no PUT again: ' + p.bot.S.status.text);
     assert(/momentum is against it, so no PUT again/.test(p.bot.S.status.text), p.bot.S.status.text);
   }
+  {                                                              // price is running hard one way (Trap Trading reads no trend): a lost CALL is not repeated into the fall
+    const p = await rig({ recovery: 'mtg', mtgSteps: 2 });
+    p.w.TZB_BOOK.candles = () => [{ t: justClosed(), o: 10, h: 10.1, l: 9.6, c: 9.7, ok: true }];
+    p.w.TZB_BOOK.now = () => NOW();
+    p.state.judge = () => ({ ok: true, judged: { supported: true, dir: 'SKIP', trend: null, oneway: -1, watch: null } });
+    p.bot.handleSignal(signal({ id: 913 })); await p.confirm(1);
+    await p.close(false); await until(() => /price is running hard the other way/.test(p.bot.S.status.text));
+    assert.strictEqual(p.log.buy, 1, 'no CALL again: ' + p.bot.S.status.text);
+  }
   {                                                              // the market has gone sideways since the CALL: no blind repeat, only an edge signal
     const p = await rig({ recovery: 'mtg', mtgSteps: 2 });
     p.w.TZB_BOOK.candles = () => [{ t: justClosed(), o: 10, h: 10.2, l: 9.9, c: 10.1, ok: true }];

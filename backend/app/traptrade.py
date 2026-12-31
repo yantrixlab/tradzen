@@ -7,7 +7,7 @@ THE LINES - a zone where price turned: a high (low) with `swing` candles lower (
 turning candle's body to the end of its wick. A turn inside a line already there is that same line. A line is kept for `keep` candles; above price or below it, it is the same
 line. Only a few lines stand at a time, as on the trader's own chart.
 
-THE PICTURES, each read on the close of the signal candle (`why`):
+THE PICTURES (the trader's three videos), each read on the close of the signal candle (`why`):
   creep    a strong candle closed through a line, then a small candle of the other colour, still beyond it, offers the break a better price -> against the break.
   reclaim  a line broken in the last `reclaim` candles is taken straight back by a strong candle: it looks like the other side has won -> with the first break.
   tried    a line that had already turned price away is at last closed through by a strong candle -> against the break.
@@ -15,9 +15,15 @@ THE PICTURES, each read on the close of the signal candle (`why`):
   push     a line that turned price away is pushed at again, by a candle of the push's colour that has not closed through: it looks about to break -> away from the line.
 (`retest` speaks once for each break, `push` once for each time the line has turned price away.)
   big      a big candle at a line that does not close through it -> against the candle.
-When two pictures on one candle point different ways there is no trade.
+  reject   a candle throws price back off a line with a long wick: the line looks like it holds -> through the line.
+  doji     a candle with hardly a body sits on a line: its wick looks like it will be filled -> through the line.
+  short    a strong candle heads for a line and a small one turns back before touching it: the turn looks early -> on to the line.
+  turnback after a fall (climb) of some length a hammer or an engulfing candle offers the reversal -> with the fall (climb). Needs no line.
+When two pictures on one candle point different ways there is no trade. Nor is there one AGAINST A ONE-WAY RUN (indicators.one_way): while price is falling hard no CALL, while it
+is climbing hard no PUT, whatever the picture. And none at all on a MESSY chart (long wicks or gaps on candle after candle): the trader changes the chart there.
 
-MEASURED (135,000 stored one-minute OTC candles): these pictures win about as often as any candle does, near 50 in 100. It is a paper strategy for watching, not a proven edge."""
+MEASURED (135,000 stored one-minute OTC candles, 20,664 signals): 50.2 wins in 100, about as often as any candle does (best: reclaim 52.8, worst: doji 47.4). The two "stay out"
+rules do not change that. It is a paper strategy for watching, not a proven edge."""
 from __future__ import annotations
 
 from types import SimpleNamespace
@@ -29,8 +35,9 @@ from . import indicators as ind
 
 FIELDS = ["call", "put", "res", "sup"]
 DEFAULTS = {"swing": 8, "away": 3.0, "keep": 120, "atr_n": 14, "brk_atr": 0.05, "strong": 0.8, "big": 1.2, "small": 0.6, "tol": 0.15,
-            "reclaim": 3, "retest": 15, "gap": 2}
-PICTURES = ("creep", "reclaim", "tried", "retest", "push", "big")
+            "reclaim": 3, "retest": 15, "gap": 2, "oneway_n": 10, "oneway_atr": 3.0, "oneway_er": 0.45,
+            "wick": 0.5, "doji": 0.15, "near": 1.0, "trend_n": 20, "trend_atr": 3.0, "messy_wick": 0.65, "messy_gap": 0.3}
+PICTURES = ("creep", "reclaim", "tried", "retest", "reject", "doji", "short", "push", "big", "turnback")
 
 WHY = {
     "creep": "A strong candle broke the line and a small candle came back, offering the break a better price. The trap trade goes against the break.",
@@ -39,11 +46,15 @@ WHY = {
     "retest": "Price came back to the broken line and held: the picture beginners buy (or sell). The trap trade goes against the break.",
     "push": "Price pushed again at a line that had turned it away and looks ready to break it. The trap trade goes away from the line.",
     "big": "A big candle at a line that did not close through it. The trap trade goes against that candle.",
+    "reject": "A long wick threw price back off the line, so the line looks like it holds. The trap trade goes through the line.",
+    "doji": "A candle with hardly a body sat on the line, as if its wick will be filled. The trap trade goes through the line.",
+    "short": "A small candle turned back just before price reached the line. The trap trade goes on to the line.",
+    "turnback": "After a long move a hammer or an engulfing candle offered the reversal. The trap trade goes with the move.",
 }
 
 
 def analyse(df: pd.DataFrame, **params) -> dict:
-    """{"signals": [{"i", "dir", "why", "price"}], "lines": [...], "atr": array}. `dir` is +1 for CALL, -1 for PUT."""
+    """{"signals": [{"i", "dir", "why", "price"}], "lines": [...], "atr": array, "oneway": array}. `dir` is +1 for CALL, -1 for PUT."""
     p = {**DEFAULTS, **params}
     o, h, l, c = (df[k].to_numpy(float) for k in ("open", "high", "low", "close"))
     n, k = len(c), int(p["swing"])
@@ -51,10 +62,13 @@ def analyse(df: pd.DataFrame, **params) -> dict:
     atr = ind.atr(df["high"], df["low"], df["close"], int(p["atr_n"])).to_numpy(float)
     if n:
         atr = np.where(np.isnan(atr), np.cumsum(spread) / np.arange(1, n + 1), atr)
+    share = np.where(spread > 0, 1 - np.abs(c - o) / np.where(spread > 0, spread, 1), 1.0)      # how much of each candle is wick
+    gaps = np.r_[0.0, np.abs(o[1:] - c[:-1])] if n else np.zeros(0)
     lines: list[dict] = []          # {"lo", "hi", "born", "from" (the turning candle), "turned" [candles it turned price away on], "broke" (candle), "way"}
     done: list[dict] = []           # lines that have aged out, for the chart of an older candle
     signals: list[dict] = []
     res, sup = np.full(n, np.nan), np.full(n, np.nan)
+    oneway = ind.one_way(c, atr, p["oneway_n"], p["oneway_atr"], p["oneway_er"])
 
     def draw(lo: float, hi: float, born: int, turn: int) -> None:
         if not any(z["lo"] <= hi and z["hi"] >= lo for z in lines):
@@ -78,6 +92,10 @@ def analyse(df: pd.DataFrame, **params) -> dict:
 
         def see(why: str, way: int, price: float) -> None:
             found.setdefault(why, {})[way] = price
+
+        rng, lower, upper = spread[i], min(o[i], c[i]) - l[i], h[i] - max(o[i], c[i])
+        before = body_1 = c[i - 1] - o[i - 1]
+        firm_1 = abs(body_1) >= p["strong"] * atr[i - 1]
 
         for z in lines:
             lo, hi = z["lo"], z["hi"]
@@ -117,18 +135,47 @@ def analyse(df: pd.DataFrame, **params) -> dict:
                 z["pushed"] = z["turned"][-1]
             if big and h[i] >= lo and l[i] <= hi and not (body > 0 and c[i] > hi) and not (body < 0 and c[i] < lo):
                 see("big", -1 if body > 0 else 1, lo if body > 0 else hi)
+            touch_under, touch_over = below and h[i] >= lo - p["tol"] * A, above and l[i] <= hi + p["tol"] * A
+            if rng >= p["strong"] * A:                                                  # thrown back off the line by a long wick
+                if touch_over and lower >= p["wick"] * rng:
+                    see("reject", -1, hi)
+                if touch_under and upper >= p["wick"] * rng:
+                    see("reject", 1, lo)
+            if rng >= 0.5 * A and abs(body) <= p["doji"] * rng:
+                if touch_over:
+                    see("doji", -1, hi)
+                if touch_under:
+                    see("doji", 1, lo)
+            if firm_1 and body * before < 0 and abs(body) < p["small"] * abs(before):       # turned back just short of the line
+                if before < 0 and above and p["tol"] * A < l[i] - hi <= p["near"] * A:
+                    see("short", -1, hi)
+                if before > 0 and below and p["tol"] * A < lo - h[i] <= p["near"] * A:
+                    see("short", 1, lo)
             if (below and h[i] >= lo) or (above and l[i] <= hi):
                 if not z["turned"] or i - z["turned"][-1] > 1:            # candles side by side at the line are one visit
                     z["turned"].append(i)
+        m = int(p["trend_n"])
+        if i > m:                                                   # the reversal a long move offers: a hammer / shooting star, or an engulfing candle
+            move = c[i - 1] - c[i - 1 - m]
+            if abs(move) >= p["trend_atr"] * atr[i - 1 - m]:
+                d = 1 if move > 0 else -1
+                tail = upper if d > 0 else lower                     # the wick that points the way the move was going
+                hammer = rng >= p["strong"] * A and tail >= 0.55 * rng and abs(body) <= 0.35 * rng and (l[i] <= l[i - 3:i].min() if d < 0 else h[i] >= h[i - 3:i].max())
+                engulf = body * d < 0 and before * d > 0 and abs(body) >= p["strong"] * A and (c[i] - o[i - 1]) * -d > 0
+                if hammer or engulf:
+                    see("turnback", d, np.nan)
         sides = {way for ways in found.values() for way in ways}
-        if len(sides) == 1:
+        messy = i >= 10 and (share[i - 9:i + 1].mean() >= p["messy_wick"] or gaps[i - 9:i + 1].mean() >= p["messy_gap"] * A)
+        if messy:
+            sides = set()
+        if len(sides) == 1 and -oneway[i] not in sides:           # never against a one-way run
             way = sides.pop()
             why = next(w for w in PICTURES if w in found)
             signals.append({"i": i, "dir": way, "why": why, "price": found[why][way]})
         over = [z["lo"] for z in lines if z["lo"] > c[i]]
         under = [z["hi"] for z in lines if z["hi"] < c[i]]
         res[i], sup[i] = (min(over) if over else np.nan), (max(under) if under else np.nan)
-    return {"signals": signals, "lines": done + lines, "atr": atr, "res": res, "sup": sup}
+    return {"signals": signals, "lines": done + lines, "atr": atr, "res": res, "sup": sup, "oneway": oneway}
 
 
 def compute(df: pd.DataFrame, **params) -> SimpleNamespace:

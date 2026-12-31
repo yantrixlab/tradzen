@@ -264,13 +264,16 @@ BUILTINS: list[dict] = [
      "spec": _structure_shift_zones()},
 
     {"key": "trap-trading", "name": "Trap Trading", "status": "paper", "tags": ["price action", "reversal"],
-     "description": "Trade against the obvious picture. LINES: a zone where price turned and then moved well away (from the turning candle's body to the end of its wick). At a line, "
+     "description": "Trade against what most people would do, from the trader's own videos. LINES: a zone where price turned and then moved well away (from the turning candle's body to the end of its wick). At a line, "
                     "six pictures that beginners take are each traded the OTHER way on the next candle. BREAK AND A BETTER PRICE: a strong candle closes through the line and a small "
                     "candle comes back, still beyond it: against the break. TAKEN BACK: a line just broken is taken straight back by a strong candle: with the first break. BROKEN "
                     "AT LAST: a line that had turned price away is finally broken by a strong candle: against the break. RETEST: price comes back to a broken line and holds: against "
                     "the break. SECOND PUSH: price pushes again at a line that had turned it away and looks ready to break: away from the line. BIG CANDLE: a big candle at a line "
-                    "that does not close through it: against that candle. Two pictures that point different ways: no trade. MEASURED on 135,000 stored one-minute OTC candles: "
-                    "50.5 wins in 100 over 16,776 signals, the same as any candle, and under what a payout needs to break even. Ships in paper mode to be watched, not assumed to work.",
+                    "that does not close through it: against that candle. LONG WICK off a line: through the line. DOJI on a line: through the line. TURN SHORT of a line: a small candle turns back "
+                    "just before it: on to the line. REVERSAL OFFERED: after a long fall (climb) a hammer or engulfing candle: with the fall (climb). STAY OUT: two pictures that point "
+                    "different ways; any trade against price running hard one way (3 average candles or more over the last 10, nearly in a straight line); a messy chart of long wicks "
+                    "or gaps. MEASURED on 135,000 stored one-minute OTC candles: 50.2 wins in 100 over 20,664 signals, the same as any candle, and under what a payout needs to break "
+                    "even. Ships in paper mode to be watched, not assumed to work.",
      "spec": _trap_trading()},
 
     {"key": "macd-sma8", "name": "MACD Cross + SMA 8", "status": "paper", "tags": ["trend", "momentum"],
