@@ -602,8 +602,7 @@
   /** The set-ups that are not "a zone answered": kind 'held' (a breakout candle covered again while the old level holds), 'take' (a bounce from a zone taken back whole by one firm candle), 'break' (a weak bounce failed: a firm, not huge candle through the zone), 'follow' (the trend candle straight after a filled pullback), 'cover' (the last trend candle covered again by the pullback), 'fill'(the last candle, or the whole last
    *  swing, taken back by candles of the OTHER colour than the trade), 'retest' (a broken swing level come back to and answered) and 'edge' (a sideways market: the bottom of the box
    *  answered with a CALL, the top with a PUT). */
-  function otherSetup(w, candle) {
-    const { o, h, l, c } = candle;
+  function otherSetup(w, { o, h, l, c }) {
     const call = w.dir === 'CALL', rng = h - l, body = Math.abs(c - o), eps = 1e-9;
     if (w.kind === 'edge') {
       const colour = call ? c > o : c < o, reached = call ? l <= w.reach + eps : h >= w.reach - eps, tail = call ? Math.min(o, c) - l : h - Math.max(o, c), back = call ? h - Math.max(o, c) : Math.min(o, c) - l;
@@ -683,28 +682,13 @@
       return { stage: colour ? 'ready' : 'waiting', dir: w.dir, score: colour ? 100 : 10, item: w,
         checks: [{ k: 'zone', label: 'Pullback filled', ok: true }, { k: 'colour', label: call ? 'Green candle' : 'Red candle', ok: colour }] };
     }
-    if (w.kind === 'open') {              // the first close at or past the end of the WICK of the last candle of the trend's colour (w.level) is the signal
-      const colour = call ? c < o : c > o, reached = call ? c <= w.level + 1e-9 : c >= w.level - 1e-9, turned = !!w.weak && weakRoom(candle, w.weak, call ? 1 : -1), ready = colour && reached && !turned;
+    if (w.kind === 'open') {              // the first close at or past the OPEN of the last candle of the trend's colour (w.level) is the signal
+      const colour = call ? c < o : c > o, reached = call ? c <= w.level + 1e-9 : c >= w.level - 1e-9, ready = colour && reached;
       const whole = Math.abs(w.ref[4] - w.level), took = whole > 0 ? Math.max(0, Math.min(1, (w.ref[4] - c) * (call ? 1 : -1) / whole)) : reached ? 1 : 0;
       const score = ready ? 100 : colour ? Math.min(95, Math.round(15 + 80 * took)) : 10;
-      return { stage: ready ? 'ready' : colour ? 'building' : 'waiting', dir: w.dir, score: turned ? Math.min(score, 60) : score, item: w, reached, turned,
+      return { stage: ready ? 'ready' : colour ? 'building' : 'waiting', dir: w.dir, score, item: w, reached,
         checks: [{ k: 'zone', label: `${call ? 'Up' : 'Down'}-trend`, ok: true }, { k: 'colour', label: call ? 'Red candle' : 'Green candle', ok: colour },
-          { k: 'open', label: `Closes ${call ? 'under the last green low' : 'over the last red high'}`, ok: colour && reached }] };
-    }
-    if (w.kind === 'weak') {              // a weak last candle closed past while the old high (low) is still ahead: AGAINST the trend
-      const d = call ? -1 : 1;            // (the trend)
-      const colour = call ? c > o : c < o, past = call ? c >= w.level - 1e-9 : c <= w.level + 1e-9, room = weakRoom(candle, w, d), ready = colour && past && room;
-      const score = ready ? 100 : colour ? (past ? 40 : 60) : 10;
-      return { stage: ready ? 'ready' : colour ? 'building' : 'waiting', dir: w.dir, score, item: w, past, room,
-        checks: [{ k: 'zone', label: `Weak ${call ? 'sellers' : 'buyers'}`, ok: true }, { k: 'colour', label: call ? 'Green candle' : 'Red candle', ok: colour },
-          { k: 'open', label: `Closes ${call ? 'over the last red high' : 'under the last green low'}`, ok: colour && past },
-          { k: 'room', label: `Old ${call ? 'low' : 'high'} still ahead`, ok: colour && room }] };
-    }
-    if (w.kind === 'level') {             // on the way to the old high (low): the candle against the trend that gets there and holds
-      const colour = call ? c < o : c > o, reached = call ? l <= w.reach : h >= w.reach, holds = call ? c >= w.floor : c <= w.floor, ready = colour && reached && holds;
-      return { stage: ready ? 'ready' : colour ? 'building' : 'waiting', dir: w.dir, score: ready ? 100 : colour ? (reached ? 20 : 50) : 10, item: w, reached, holds,
-        checks: [{ k: 'colour', label: call ? 'Red candle' : 'Green candle', ok: colour }, { k: 'reach', label: `Reaches the old ${call ? 'high' : 'low'}`, ok: reached },
-          { k: 'holds', label: 'Holds there', ok: reached && holds }] };
+          { k: 'open', label: `Closes ${call ? 'under the last green' : 'over the last red'} open`, ok: colour && reached }] };
     }
     if (w.kind === 'break') {
       const colour = call ? c > o : c < o, big = rng > 0 && body >= w.min_body * rng - eps && body >= w.size - eps, calm = rng <= w.max_range + eps, ready = colour && big && calm;
@@ -722,17 +706,6 @@
       checks: [{ k: 'zone', label: `${call ? 'Up' : 'Down'}-trend`, ok: true }, { k: 'colour', label: call ? 'Red candle' : 'Green candle', ok: colour },
         { k: 'cover', label: `Fills ${what}: ${Math.floor(Math.max(0, took) * 100)}% of ${Math.round(w.cover_min * 100)}%`, ok: colour && filled },
         ...(w.min_body ? [{ k: 'body', label: 'Strong body', ok: colour && firm }] : [])] };
-  }
-
-  /** A weak last candle of the trend `d`: is there still room to the old high (low)? The candle may not close beyond `floor` nor reach `tip`. */
-  const weakRoom = (candle, x, d) => (candle.c - x.floor) * d >= 0 && ((d > 0 ? candle.l : candle.h) - x.tip) * d > 0;
-
-  /** A takeover against the trend `d` does not count for a candle that speaks as the filled last candle (`yields`) or at the old high (`yields_level`). */
-  function lifted(x, candle, d) {
-    const { o, h, l, c } = candle, y = x.yields, z = x.yields_level;
-    if ((c - o) * d >= 0) return false;
-    return !!((y && (c - y.line) * d <= 1e-12 && !(y.weak && weakRoom(candle, y.weak, d)))
-      || (z && ((d > 0 ? l : h) - z.reach) * d <= 0 && (c - z.floor) * d >= 0));
   }
 
   const WICK_X = 3, WICK_OTHER = 0.45;
@@ -773,12 +746,7 @@
     const list = Array.isArray(watch) ? watch : [], out = [];
     for (const w of candle ? list : []) {
       if (typeof w.flip === 'number' && (w.dir === 'CALL' ? candle.c < w.flip : candle.c > w.flip)) continue;       // closing here turns the trend: this side is no longer traded
-      const way = w.dir === 'CALL' ? 1 : -1;
-      if (w.after && ((way > 0 ? candle.l : candle.h) - w.after.reach) * way > 0 && (candle.c - w.after.past) * way <= 0) continue;       // price is on its way to an old high (low): not before it gets there, unless it walks away
-      const u = w.unless_weak;                                                                                  // the candle fills a weak last candle: the other way has it
-      if (u && (candle.c - candle.o) * way < 0 && (candle.c - u.line) * way <= 1e-12 && weakRoom(candle, u, way)) continue;
-      if (lifted(w, candle, -way)) continue;                                                                    // a takeover's own item: the filled candle has the word
-      if (w.hold && !lifted(w.hold, candle, way) && (w.dir === 'CALL' ? candle.c < w.hold.at : candle.c > w.hold.at)                                // the other side has taken over ...
+      if (w.hold && (w.dir === 'CALL' ? candle.c < w.hold.at : candle.c > w.hold.at)                                // the other side has taken over ...
         && !(w.hold.walls || []).some(([lo, hi]) => (w.dir === 'CALL' ? candle.l <= hi && candle.c >= lo : candle.h >= lo && candle.c <= hi))) continue;      // ... unless this candle runs into its walls
       if (w.kind === 'edge' && w.far && !(w.dir === 'CALL' ? candle.l <= w.reach : candle.h >= w.reach)) continue;       // sideways, price in the middle: nothing to wait for yet
       if (w.kind && w.kind !== 'zone') { out.push(otherSetup(w, candle)); continue; }

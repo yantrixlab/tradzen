@@ -469,29 +469,6 @@ assert.deepStrictEqual(C.parseOrders('balance/update', { liveBalance: 5 }), []);
   assert.strictEqual(C.setupState([put], { o: 10.0, h: 10.21, l: 9.99, c: 10.2 }).stage, 'ready');
 }
 
-// a weak last candle: with the old high still ahead the close that fills it is a PUT, not a CALL; at the old high a red candle that holds is the CALL
-{
-  const room = { floor: 9.5, tip: 9.45 };
-  const open = { kind: 'open', dir: 'CALL', level: 10.0, weak: room, ref: [0, 10.0, 10.22, 9.98, 10.2], left: 4 };
-  const weak = { kind: 'weak', dir: 'PUT', level: 10.0, old: 9.4, ...room, ref: [0, 10.0, 10.22, 9.98, 10.2], left: 4 };
-  const at = (list, o, h, l, c) => C.setupState(list, { o, h, l, c });
-  assert.deepStrictEqual([at([open, weak], 10.2, 10.21, 9.8, 9.9).stage, at([open, weak], 10.2, 10.21, 9.8, 9.9).dir], ['ready', 'PUT'], 'room left: sold');
-  assert.deepStrictEqual([at([open, weak], 10.2, 10.21, 9.44, 9.6).stage, at([open, weak], 10.2, 10.21, 9.44, 9.6).dir], ['ready', 'CALL'], 'the wick got to the old high: the usual CALL');
-  assert.strictEqual(at([open, weak], 10.2, 10.21, 9.99, 10.05).stage !== 'ready', true, 'not closed past the wick yet');
-  const beside = { kind: 'follow', dir: 'PUT', unless_weak: { line: 10.0, ...room }, ref: [0, 10.2, 10.3, 10.0, 10.1], left: 0 };
-  assert.deepStrictEqual([at([beside], 10.2, 10.21, 9.8, 9.9).stage, at([beside], 10.2, 10.21, 10.05, 10.1).stage], ['ready', 'ready'], 'it never silences the side against the trend');
-  const along = { ...beside, dir: 'CALL' };
-  assert.deepStrictEqual([at([along], 10.2, 10.21, 9.8, 9.9).stage, at([along], 9.9, 10.3, 9.85, 10.2).stage], ['none', 'ready'], 'the candle that fills the weak one gives no other CALL');
-  const level = { kind: 'level', dir: 'CALL', level: 9.4, reach: 9.45, floor: 9.2, ref: [0, 10.2, 10.21, 9.8, 9.9], left: 8 };
-  assert.deepStrictEqual([at([level], 9.6, 9.62, 9.43, 9.5).stage, at([level], 9.6, 9.62, 9.5, 9.52).stage, at([level], 9.6, 9.62, 9.0, 9.05).stage, at([level], 9.5, 9.7, 9.43, 9.65).stage],
-    ['ready', 'building', 'building', 'waiting'], 'reached and held; not reached; fell through; a green candle');
-  const other = { kind: 'follow', dir: 'CALL', after: { reach: 9.45, past: 10.22 }, ref: [0, 10.0, 10.2, 9.9, 10.1], left: 0 };
-  assert.deepStrictEqual([at([other], 9.6, 9.8, 9.55, 9.75).stage, at([other], 9.6, 9.8, 9.44, 9.75).stage], ['none', 'ready'], 'the other CALL setups wait for the old high');
-  assert.strictEqual(at([other], 9.9, 10.4, 9.85, 10.3).stage, 'ready', 'it walked away from the old high: the wait is over');
-  const grip = { kind: 'momentum', grip: true, dir: 'PUT', level: 9.9, ref: [0, 10.2, 10.3, 10.0, 10.05], left: 0, body: 0.4, size: 0.05, beat: 0, yields: { line: 10.0, weak: null } };
-  assert.deepStrictEqual([at([grip], 10.05, 10.06, 9.7, 9.75).stage, at([{ ...grip, yields: undefined }], 10.05, 10.06, 9.7, 9.75).stage], ['none', 'ready'], 'a takeover gives way to the filled candle');
-}
-
 // the first answer to a touch: a firm candle is enough, it need not close past anything
 {
   const w = { dir: 'PUT', lo: 10.3, hi: 10.5, level: 10.0, ref: [0, 10.1, 10.32, 10.0, 10.25], left: 3, min_body: 0.4, max_wick: 0.45, cover: 0.7, got: null, first: true, reject_body: 0.5, size: 0.05 };
