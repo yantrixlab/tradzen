@@ -235,6 +235,12 @@ Every setting you change (both accounts' settings, voice and look, pair sorting,
 - **Not saved:** whether the bot is running or trades are paused, which account (demo or live) is chosen, live arming, the kill switch, the panel's position, the trade history. A new browser still starts stopped, on demo.
 - The Settings tab says **Saved to your account**, or why it is not yet.
 
+## Backup and sharing (JSON)
+**Settings, Backup & share** writes both accounts' settings, the voice and sorting choices, the alert switches, the motion setting and the indicators as a JSON file (**Download**) or to the clipboard (**Copy**), and reads one back (**Choose a file**, or paste and **Import**). Give the file to someone and their bot gets the same configuration; their account then keeps it like any other setting.
+- **Never in the file:** token, password, server address, trades, whether anything is running, the demo / live choice, live arming, page selectors, your data-sharing switches. "Keep trading past limits" is not carried either.
+- **Importing asks first**, showing both accounts' stake, recovery, cap per trade and mode, with a warning for MTG with no step limit on the real account. It works only while the bot is stopped, locks the real account again if its settings changed, and **Undo the last import** puts the old settings back.
+- Every value goes through the same limits as one typed on the panel. A strategy is matched by its name; one the other person does not receive is left empty and they are told.
+
 ## What the token can reach
 Your access token works only on the signal feed and the bot's own routes: `/api/bot/signals`, `/api/bot/setup` (strategies available to you, chart timeframe, guard and money-management advice), `/api/bot/report` and `/api/bot/settings` (the bot's own settings). It cannot read your strategies, trades or account settings, or change anything but the bot's own report and settings. The one other route it uses is `/ingest` (market data, as above), which every extension token may call; it takes market data only and returns nothing private.
 

@@ -740,4 +740,25 @@ assert.deepStrictEqual(C.parseOrders('balance/update', { liveBalance: 5 }), []);
   assert.strictEqual(C.timesText(100), '20×+');
 }
 
+// ---- settings as a file
+{
+  const known = { 12: { name: 'Zones' }, 4: { name: 'Trap Trading' } };
+  const out = C.exportSettings({ cfg: { demo: { stake: 40, strategies: ['7'], testing: true }, live: { recovery: 'mtg', mtgSteps: 0 }, selectors: { buy: '#x' }, enabled: true }, known: { 7: { name: 'Zones' } }, ind: { wicks: true }, alerts: { volume: 0.2 } });
+  assert.strictEqual(out.demo.testing, false);
+  assert.strictEqual(out.alerts.volume, 0.2); assert.strictEqual(out.alerts.tiers, 'AB');
+  assert(!JSON.stringify(out).includes('#x') && !('enabled' in out) && !('enabled' in out.panel));
+  const r = C.readSettings(JSON.stringify(out), known);
+  assert(r.ok && r.demo.stake === 40, r.why);
+  assert.deepStrictEqual(r.demo.strategies, ['12'], 'the same strategy under its number on this server');
+  assert.deepStrictEqual(r.view, { motion: 'full', ind: { wicks: true } });
+  assert(/NO step limit/.test(C.shareSummary(r)) && /REAL MONEY/.test(C.shareSummary(r)));
+  const gone = C.readSettings(JSON.stringify(out), { 4: { name: 'Trap Trading' } });
+  assert.deepStrictEqual(gone.demo.strategies, []); assert(/not available to you/.test(gone.notes[0]), gone.notes[0]);
+  // a hand-edited file cannot set what the panel could not
+  const odd = C.readSettings(JSON.stringify({ app: 'tradzen-bot', format: 1, demo: { stake: -5, mtgSteps: 99, mode: 'wild', testing: true }, alerts: { volume: 9, tiers: 'Z', sound: 'yes' }, panel: { armMinutes: 99999 } }), {});
+  assert(odd.ok && odd.demo.stake === 0.01 && odd.demo.mtgSteps === 3 && odd.demo.mode === 'auto' && odd.demo.testing === false && odd.panel.armMinutes === 480, JSON.stringify(odd));
+  assert.deepStrictEqual(odd.alerts, {});
+  for (const bad of ['', 'x', '[]', '{"app":"tradzen-bot","format":2,"demo":{}}', '{"app":"tradzen-bot","format":1}']) assert.strictEqual(C.readSettings(bad, {}).ok, false, bad);
+}
+
 console.log('core tests passed');

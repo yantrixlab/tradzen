@@ -32,6 +32,51 @@
   const saveDecisions = () => { S.decisions = S.decisions.slice(-200); return store.set({ decisions: S.decisions }); };
   function setStatus(tone, text) { S.status = { tone, text, at: nowS() }; render(); }
 
+  // ------------------------------------------------------------------ settings as a JSON file (core.js says what goes in it and checks what comes back)
+  const sharePack = async () => C.exportSettings({ cfg: S.cfg, alerts: await store.get(C.SHARE_ALERT_KEYS), motion: S.ui.motion, ind: indNow(), known: S.known });
+  function shareNote(ok, text) { S.shareNote = { ok, text }; S.settingsDirty = true; render(true); }
+  async function exportFile() {
+    const url = URL.createObjectURL(new Blob([JSON.stringify(await sharePack(), null, 2)], { type: 'application/json' })), a = document.createElement('a');
+    a.href = url; a.download = `tradzen-bot-settings-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 10000);
+    shareNote(true, 'Saved to your Downloads folder.');
+  }
+  async function exportCopy() {
+    const text = JSON.stringify(await sharePack(), null, 2);
+    try { await navigator.clipboard.writeText(text); shareNote(true, 'Copied. Paste it to whoever should have it.'); }
+    catch (_) { S.paste = text; shareNote(false, 'The browser did not allow copying: select the text in the box and copy it.'); }
+  }
+  /** Puts checked settings in place. The bot is stopped (asked before), and a change to the real account's settings locks it again. */
+  async function applyShared(r) {
+    const was = JSON.stringify(S.cfg.live), next = { ...S.cfg, ...r.panel, enabled: false };
+    for (const k of ['demo', 'live']) if (r[k]) next[k] = r[k];
+    S.cfg = C.normalizeConfig(next); S.current = null;
+    if (JSON.stringify(S.cfg.live) !== was) { S.armedUntil = 0; await send({ t: 'disarm' }); }
+    await saveCfg();
+    if (Object.keys(r.alerts).length) await store.set(r.alerts);
+    if (r.view.motion) { S.ui.motion = r.view.motion; await store.set({ ui: S.ui }); }
+    if (r.view.ind) { takeInd(r.view.ind); await store.set({ ind: indNow() }); }
+    voice.warm();
+  }
+  async function importSettings(text) {
+    if (S.cfg.enabled) return shareNote(false, 'Stop the bot first, then import.');
+    const r = C.readSettings(text, S.known);
+    if (!r.ok) return shareNote(false, r.why);
+    if (!window.confirm(`Replace your bot settings with these?\n\n${C.shareSummary(r)}\n\nThe amounts are whoever made the file's: check them before you press Start.`)) return;
+    await store.set({ importUndo: await sharePack() }); S.canUndo = true;
+    await applyShared(r);
+    S.paste = '';
+    shareNote(true, ['Imported. Check the stake, then press Start.', ...r.notes].join(' '));
+  }
+  async function undoImport() {
+    if (S.cfg.enabled) return shareNote(false, 'Stop the bot first, then undo.');
+    const r = C.readSettings(JSON.stringify((await store.get(['importUndo'])).importUndo || null), S.known);
+    S.canUndo = false; await store.set({ importUndo: null });
+    if (!r.ok) return shareNote(false, 'There is nothing to go back to.');
+    await applyShared(r);
+    shareNote(true, 'Your settings from before the import are back.');
+  }
+
   // ------------------------------------------------------------------ strategies: only the ones you tick, and only the ones their owner made available to the bot
   const saveKnown = () => store.set({ known: S.known });
   /** A signal whose strategy is available to the bot is added to the list, even if the server's list could not be read. Others are never listed: the bot cannot trade them. */
@@ -1587,6 +1632,7 @@
     bodyEl.addEventListener('click', onClick);
     root.getElementById('tabs').addEventListener('click', onClick);
     bodyEl.addEventListener('change', onChange);
+    bodyEl.addEventListener('input', (e) => { if (e.target.dataset && e.target.dataset.paste !== undefined) S.paste = e.target.value; });
     bodyEl.addEventListener('toggle', (e) => { const d = e.target; if (d && d.dataset && d.dataset.d) { S.open[d.dataset.d] = d.open; const ks = Object.keys(S.open); if (ks.length > 300) delete S.open[ks[0]]; } }, true);   // a section you opened stays open when the panel redraws
     bodyEl.addEventListener('click', (e) => {                        // Settings: one section open at a time (on your tap: a redraw also says "toggle")
       const head = e.target.closest('details.grp > summary'), d = head && head.parentElement;
@@ -1964,6 +2010,14 @@
       + sub('Page selectors') + `<div class="mut sm">Only if a control is not found: a CSS selector per control; leave empty to find it by its text.</div>${['buy', 'sell', 'stake', 'time', 'pair'].map((k) => fr(k, `<input data-s="${k}" value="${esc(S.cfg.selectors[k] || '')}">`)).join('')}`
       + sub('Reset') + `<button class="btn stop wide" data-a="reset">Reset this account's settings to defaults</button>`;
 
+    // ---- backup and share
+    const share = `<div class="mut sm" style="margin-top:8px">Both accounts' settings as a JSON file, to keep or to give to someone. No password, token or trade history is in it.</div>`
+      + `<div class="row" style="gap:6px;margin-top:6px"><button class="btn stop" data-a="export">Download</button><button class="btn stop" data-a="copy">Copy</button></div>`
+      + sub('Import') + `<button class="btn stop wide" data-a="pickfile">Choose a file…</button><input type="file" accept=".json,application/json" data-file hidden>`
+      + `<textarea data-paste rows="3" spellcheck="false" placeholder="…or paste settings here" style="margin-top:6px">${esc(S.paste || '')}</textarea><button class="btn stop wide" data-a="import">Import pasted settings</button>`
+      + (S.shareNote ? `<div class="sm ${S.shareNote.ok ? 'ok' : 'tone-ask'}" style="margin-top:6px">${esc(S.shareNote.text)}</div>` : '')
+      + (S.canUndo ? '<button class="btn stop wide" data-a="undoimport">Undo the last import</button>' : '');
+
     const stakeNow = a.stakeKind === 'fixed' ? C.money(a.stake) : a.stakeKind === 'percent' ? a.stakePct + '% of balance' : 'advice';
     const moves = [a.winSwitch && 'after a win', a.recovery !== 'off' && a.mtgSwitch && 'after a loss', a.autoSwitch && 'no setup'].filter(Boolean);
     const strategy = a.strategies.length ? ((S.known[a.strategies[0]] || {}).name || a.strategies[0]) : 'no strategy';
@@ -1977,6 +2031,7 @@
       + group('s:limits', '⛨', 'Daily limits', a.testing && kind === 'demo' ? 'off for testing' : `loss ${a.dailyLoss ? C.money(a.dailyLoss) : 'off'} · pause ${a.maxLosses || 'off'}`, limits, false)
       + group('s:look', '♪', 'Voice &amp; look', S.cfg.voice === 'off' ? 'voice off' : 'voice on', look, false)
       + group('s:tools', '⚒', 'Tools', 'test, check, feed, reset', tools, false)
+      + group('s:share', '⇅', 'Backup &amp; share', 'export or import settings', share, false)
       + '</div>';
   }
 
@@ -2313,6 +2368,11 @@
     }
     else if (a === 'tap') await testTap(v === 'PUT' ? 'PUT' : 'CALL');
     else if (a === 'resetstats') { S.ui.statsFrom = Math.floor(nowS()); store.set({ ui: S.ui }); render(true); }
+    else if (a === 'export') await exportFile();
+    else if (a === 'copy') await exportCopy();
+    else if (a === 'pickfile') { const f = bodyEl.querySelector('[data-file]'); if (f) f.click(); }
+    else if (a === 'import') await importSettings(S.paste);
+    else if (a === 'undoimport') await undoImport();
     else if (a === 'strategies') { await loadStrategies(true); S.settingsDirty = true; render(true); }
     else if (a === 'preview') { const on = !previewOn(); showPreview(on); store.set({ tzbPreview: on }); render(true); }
     else if (a === 'ownfeed') { S.feed = (await send({ t: 'feed-set', on: v === 'on' })) || S.feed; S.settingsDirty = true; render(true); }
@@ -2341,6 +2401,13 @@
   }
   async function onChange(e) {
     const el = e.target, k = el.dataset.k, g = el.dataset.g, s = el.dataset.s;
+    if (el.dataset.paste !== undefined) { S.paste = el.value; return; }              // (no redraw: it would take the tap on "Import" with it)
+    if (el.dataset.file !== undefined) {
+      const file = el.files && el.files[0]; el.value = '';                           // (so the same file can be chosen again)
+      if (file && file.size > 100000) shareNote(false, 'That is far too large to be a settings file.');
+      else if (file) await importSettings(await file.text());
+      return;
+    }
     if (el.dataset.ui) { S.ui[el.dataset.ui] = el.value; store.set({ ui: S.ui }); render(true); return; }
     if (k) {
       const kind = S.cfg.account, raw = { ...S.cfg[kind] }; raw[k] = el.type === 'checkbox' ? el.checked : el.value; const was = S.cfg[kind], next = C.normalizeAccount(raw, kind);
@@ -2369,7 +2436,8 @@
 
   // ------------------------------------------------------------------ start
   async function init() {
-    const v = await store.get(['cfg', 'ledger', 'decisions', 'ui', 'known', 'tzbPreview', 'botLock', 'botLive', 'ind', 'syncState']);
+    const v = await store.get(['cfg', 'ledger', 'decisions', 'ui', 'known', 'tzbPreview', 'botLock', 'botLive', 'ind', 'syncState', 'importUndo']);
+    S.canUndo = !!v.importUndo;
     S.locked = v.botLock === 'off' || v.botLock === 'signin' ? v.botLock : '';       // (a reload does not bring a switched-off bot back)
     S.liveOk = v.botLive === true;
     S.known = v.known && typeof v.known === 'object' ? v.known : {};

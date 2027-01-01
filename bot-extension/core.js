@@ -110,6 +110,72 @@
     };
   }
 
+  // ------------------------------------------------------------------ settings as a file: a backup, or to hand to someone else
+  // Both accounts' settings, voice and sorting, the alert switches, the look and the indicators. Never who you are or what is running: no token, server address, trades,
+  // demo / live choice, arming, page selectors or data-sharing switches. "Keep trading past limits" does not travel either: it would switch off someone else's day limits.
+  const SHARE_PANEL = ['armMinutes', 'voice', 'voiceLength', 'voiceName', 'voiceLang', 'voiceNameHi', 'pairSort'];
+  const onOff = (v) => (typeof v === 'boolean' ? v : undefined);
+  const SHARE_ALERTS = {                                           // [what is stored when nothing was changed, what a value from a file may be]
+    alerts: [true, onOff], guard: [true, onOff], sessions: [true, onOff], sound: [true, onOff], resultSound: [true, onOff], desktop: [true, onOff],
+    tiers: ['AB', (v) => (['A', 'AB'].includes(v) ? v : undefined)], position: ['bottom-left', (v) => (['bottom-left', 'bottom-right', 'top-center', 'top-right'].includes(v) ? v : undefined)],
+    volume: [0.7, (v) => (typeof v === 'number' && v >= 0 && v <= 1 ? v : undefined)],
+  };
+  const SHARE_ALERT_KEYS = Object.keys(SHARE_ALERTS);
+  const shared = (raw, kind) => ({ ...normalizeAccount(raw, kind), testing: false });
+
+  function exportSettings({ cfg, alerts, motion, ind, known } = {}) {
+    const c = normalizeConfig(cfg), demo = shared(c.demo, 'demo'), live = shared(c.live, 'live'), strategies = {};
+    for (const id of [...demo.strategies, ...live.strategies]) if (known && known[id]) strategies[id] = known[id].name;      // (by name too: numbers differ between servers)
+    return {
+      app: 'tradzen-bot', format: 1, demo, live, panel: Object.fromEntries(SHARE_PANEL.map((k) => [k, c[k]])),
+      alerts: Object.fromEntries(SHARE_ALERT_KEYS.map((k) => [k, alerts && alerts[k] !== undefined ? alerts[k] : SHARE_ALERTS[k][0]])),
+      view: { motion: motion === 'system' ? 'system' : 'full', indicators: { ...(ind || {}) } }, strategies,
+    };
+  }
+
+  /** A settings file, checked: every value goes through the same limits as one typed on the panel. -> { ok: false, why } or { ok, demo?, live?, panel, alerts, view, notes }.
+   *  `known`: the strategies available to this user, { id: { name } }. */
+  function readSettings(text, known) {
+    const bad = (why) => ({ ok: false, why }), obj = (v) => v && typeof v === 'object' && !Array.isArray(v);
+    const s = String(text || '').trim();
+    if (!s) return bad('Nothing to import: choose a file or paste the settings first.');
+    if (s.length > 100000) return bad('That is far too large to be a settings file.');
+    let f; try { f = JSON.parse(s); } catch (_) { return bad('That is not a complete JSON settings file.'); }
+    if (!obj(f) || f.app !== 'tradzen-bot') return bad('That is not a Tradzen Bot settings file.');
+    if (f.format !== 1) return bad('This file was made by a newer Tradzen Bot: update the extension first.');
+    if (!obj(f.demo) && !obj(f.live)) return bad('The file holds no account settings.');
+    const out = { ok: true, panel: {}, alerts: {}, view: {}, notes: [] }, mine = Object.entries(known || {}), names = obj(f.strategies) ? f.strategies : {};
+    for (const kind of ['demo', 'live']) {
+      if (!obj(f[kind])) continue;
+      const a = shared(f[kind], kind), id = a.strategies[0], name = id === undefined ? undefined : names[id];
+      if (id !== undefined && mine.length && !(known[id] && (!name || known[id].name === name))) {
+        const same = name && mine.find(([, x]) => x.name === name);
+        a.strategies = same ? [same[0]] : [];
+        if (!same) out.notes.push(`${kind.toUpperCase()}: the strategy "${String(name || id).slice(0, 60)}" is not available to you. Pick one under Trading.`);
+      }
+      out[kind] = a;
+    }
+    if (obj(f.panel)) { const p = normalizeConfig(f.panel); for (const k of SHARE_PANEL) if (f.panel[k] !== undefined) out.panel[k] = p[k]; }
+    if (obj(f.alerts)) for (const k of SHARE_ALERT_KEYS) { const v = SHARE_ALERTS[k][1](f.alerts[k]); if (v !== undefined) out.alerts[k] = v; }
+    if (obj(f.view)) {
+      if (f.view.motion === 'system' || f.view.motion === 'full') out.view.motion = f.view.motion;
+      if (obj(f.view.indicators)) out.view.ind = Object.fromEntries(Object.entries(f.view.indicators).filter(([, v]) => typeof v === 'boolean'));
+    }
+    return out;
+  }
+
+  /** What an import would set, in the words to show before it is done: the money first. */
+  function shareSummary(r) {
+    const line = (kind) => {
+      const a = r[kind]; if (!a) return '';
+      const stake = a.stakeKind === 'fixed' ? `stake ${money(a.stake)}` : a.stakeKind === 'percent' ? `stake ${a.stakePct}% of balance` : 'stake from money management';
+      const rec = a.recovery === 'off' ? 'no recovery' : noLimit(a) ? 'MTG with NO step limit' : `${recoveryName(a)} up to step ${a.mtgSteps}`;
+      return `${kind.toUpperCase()}: ${stake}, ${rec}, most per trade ${money(a.maxStake)} (${a.maxStakePct}% of balance), ${a.mode === 'auto' ? 'trades by itself' : 'asks first'}`;
+    };
+    const risk = r.live && noLimit(r.live) ? '\n\nREAL MONEY: MTG with no step limit keeps raising the stake until the loss is won back. One losing run can take your whole balance.' : '';
+    return [line('demo'), line('live')].filter(Boolean).join('\n') + risk;
+  }
+
   // ------------------------------------------------------------------ small maths
   const pct = (x, dp = 1) => (x === null || x === undefined || Number.isNaN(x) ? '-' : (x * 100).toFixed(dp) + '%');
   const money = (x) => (Math.round(x * 100) / 100).toFixed(2);
@@ -865,6 +931,6 @@
     return null;
   }
 
-  const api = { NO_STOP, clockText, runStats, stopDeadline, autoStop, stopRules, stopProgress, restUntil, trendBroke, lateWindow, lateLimit, missedOpen, atOpen, lostOn, wonOn, leavesOnWin, rankPairs, PAIR_SORTS, KOKORO_VOICES, kokoroVoice, TARGET_KINDS, dayStart, targetOf, rankVoices, pickVoice, pauseReason, expiryPlan, setupState, wickShape, wickRead, timesText, setupStarted, switchCandidates, pairRead, noLimit, leavesPair, RECOVERY, FIB, ladderState, recoveryStake, ladderPlan, recoveryName, DEFAULT_ACCOUNT, DEFAULT_GLOBAL, PROOF, MODES, STAKE_KINDS, normalizeAccount, normalizeConfig, breakEven, wilson, recordOf, proofOf, explain, dayKey, todayStats, decide, settle, parseOrders, pct, money, norm, reportDelta, decisionKey, strategyKey, speech };
+  const api = { exportSettings, readSettings, shareSummary, SHARE_ALERT_KEYS, NO_STOP, clockText, runStats, stopDeadline, autoStop, stopRules, stopProgress, restUntil, trendBroke, lateWindow, lateLimit, missedOpen, atOpen, lostOn, wonOn, leavesOnWin, rankPairs, PAIR_SORTS, KOKORO_VOICES, kokoroVoice, TARGET_KINDS, dayStart, targetOf, rankVoices, pickVoice, pauseReason, expiryPlan, setupState, wickShape, wickRead, timesText, setupStarted, switchCandidates, pairRead, noLimit, leavesPair, RECOVERY, FIB, ladderState, recoveryStake, ladderPlan, recoveryName, DEFAULT_ACCOUNT, DEFAULT_GLOBAL, PROOF, MODES, STAKE_KINDS, normalizeAccount, normalizeConfig, breakEven, wilson, recordOf, proofOf, explain, dayKey, todayStats, decide, settle, parseOrders, pct, money, norm, reportDelta, decisionKey, strategyKey, speech };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.TZB_CORE = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -70,6 +70,37 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     assert(!over() && p.mem.tzbPreview === false && /Show zones/.test(btn().textContent));
   }
 
+  // ---- 0d. settings as a file: out as JSON, into another browser; nothing replaced without a yes, never under a running bot, and it can be undone
+  {
+    const giver = await start({ cfg: { demo: { mode: 'auto', proof: 'off', stake: 250, recovery: 'mtg', mtgSteps: 2, maxStake: 900, testing: true }, voice: 'off' } });
+    let copied = '';
+    Object.defineProperty(giver.w.navigator, 'clipboard', { configurable: true, value: { writeText: async (t) => { copied = t; } } });
+    const panel = (p) => { const r = p.d.getElementById('tzb-host').shadowRoot; p.bot.S.ui.tab = 'set'; p.bot.render(true); return r.getElementById('c'); };
+    panel(giver).querySelector('[data-a="copy"]').click(); await sleep(40);
+    const file = JSON.parse(copied);
+    assert.strictEqual(file.app, 'tradzen-bot'); assert.strictEqual(file.demo.stake, 250); assert.strictEqual(file.demo.testing, false); assert.strictEqual(file.panel.voice, 'off');
+    assert.deepStrictEqual(file.strategies, { 7: 'Zone reversal' });
+    for (const never of ['"enabled"', '"token"', 'ledger', '"account"', 'selectors']) assert(!copied.includes(never), never);
+    assert(/Copied/.test(panel(giver).textContent));
+
+    const p = await start({ cfg: { demo: { mode: 'auto', proof: 'off', stake: 5 } } }), asked = [];
+    let yes = false; p.w.confirm = (t) => { asked.push(t); return yes; };
+    const paste = async (text) => { const box = panel(p).querySelector('[data-paste]'); box.value = text; box.dispatchEvent(new p.w.Event('input', { bubbles: true })); box.dispatchEvent(new p.w.Event('change', { bubbles: true })); panel(p).querySelector('[data-a="import"]').click(); await sleep(60); };
+    await paste('{"app":"other"}'); assert(/not a Tradzen Bot settings file/.test(panel(p).textContent) && !asked.length);
+    await paste(copied);
+    assert(asked.length === 1 && /DEMO: stake 250\.00, MTG up to step 2/.test(asked[0]), asked[0]);
+    assert.strictEqual(p.bot.S.cfg.demo.stake, 5, 'nothing changes without a yes');
+    yes = true; p.bot.S.cfg.enabled = true;
+    await paste(copied); assert(/Stop the bot first/.test(panel(p).textContent) && p.bot.S.cfg.demo.stake === 5);
+    p.bot.S.cfg.enabled = false;
+    await paste(copied);
+    assert.strictEqual(p.mem.cfg.demo.stake, 250); assert.strictEqual(p.mem.cfg.voice, 'off'); assert.strictEqual(p.mem.cfg.enabled, false);
+    assert.strictEqual(p.mem.alerts, true); assert(/Imported/.test(panel(p).textContent));
+    panel(p).querySelector('[data-a="undoimport"]').click(); await sleep(60);
+    assert.strictEqual(p.mem.cfg.demo.stake, 5); assert(!panel(p).querySelector('[data-a="undoimport"]'));
+    assert.strictEqual(p.log.buy + p.log.sell, 0);
+  }
+
   // ---- 0c. the candle meter is there with the bot stopped, for a strategy without zones too: its own look at the chart, never a trade
   {
     const p = await start(), meter = () => { p.bot.paintMeter(); return p.d.getElementById('tzb-host').shadowRoot.querySelector('[data-meter]').textContent; };
@@ -116,7 +147,7 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     c().querySelector('[data-v="wicks"]').click(); await sleep(20); assert.strictEqual(p.w.TZB_IND.isOn('wicks'), false);
     p.bot.S.ui.tab = 'log'; p.bot.render(true); assert.strictEqual(p.bot.S.ui.tab, 'bot', 'a saved Log tab opens the Bot tab');
     p.bot.S.ui.tab = 'set'; p.bot.render(true); assert(/Activity log/.test(c().textContent));
-    assert.deepStrictEqual([...c().querySelectorAll('.grp > summary b')].map((b) => b.textContent), ['Trading', 'Auto stop', 'Stake & recovery', 'Pair switching', 'Signals & filters', 'Entry & timing', 'Daily limits', 'Voice & look', 'Tools']);
+    assert.deepStrictEqual([...c().querySelectorAll('.grp > summary b')].map((b) => b.textContent), ['Trading', 'Auto stop', 'Stake & recovery', 'Pair switching', 'Signals & filters', 'Entry & timing', 'Daily limits', 'Voice & look', 'Tools', 'Backup & share']);
     // a pill sets the value the way a drop-down did, and is saved
     c().querySelector('[data-k="mode"] [data-v="confirm"]').click(); await sleep(30);
     assert.strictEqual(p.mem.cfg.demo.mode, 'confirm'); assert.strictEqual(c().querySelector('[data-k="mode"] .on').dataset.v, 'confirm');
