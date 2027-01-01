@@ -871,8 +871,21 @@
     if (name && judge && (judge.trend === 1 || judge.trend === -1 || judge.trend === 0 || judge.range || (judge.ok && judge.trend === null))) {
       (S.reads || (S.reads = {}))[keyOf(name)] = { ...read, tf, at: nowS(), by: acct().strategies[0] };
       if (S.unread) delete S.unread[keyOf(name)];
+      keepReads();
     }
     return read;
+  }
+  const KEEP_READS = 6 * 3600;                // seconds a reading stays on the Pairs tab after it was made (its age is shown; the bot picks only from fresh ones)
+  let keeping = null;
+  /** The readings are kept in the browser, so a refresh or a restart does not empty the list. Written once for a burst of them. */
+  function keepReads() {
+    if (keeping) return;
+    keeping = setTimeout(() => { keeping = null; store.set({ pairReads: { reads: S.reads, scannedAt: S.scannedAt, scanFrom: S.scanFrom, taken: S.taken } }); }, 500);
+  }
+  function takeReads(kept) {
+    if (!kept || typeof kept !== 'object' || !kept.reads) return;
+    S.reads = Object.fromEntries(Object.entries(kept.reads).filter(([, r]) => r && r.name && r.at > nowS() - KEEP_READS));
+    S.scannedAt = +kept.scannedAt || 0; S.scanFrom = +kept.scanFrom || 0; S.taken = kept.taken || {};
   }
   const readOf = (name) => { const r = (S.reads || {})[keyOf(name)]; return r && r.tf === chartNow() && r.by === acct().strategies[0] ? r : null; };     // (another strategy's reading says nothing)
   const unreadOf = (name) => { const r = (S.unread || {})[keyOf(name)]; return r && r.tf === chartNow() ? r : null; };
@@ -1518,6 +1531,10 @@
   span.tr.up{background:rgba(61,220,31,.15);color:var(--up)}span.tr.dn{background:rgba(255,92,100,.15);color:var(--dn)}span.tr.side{background:rgba(194,242,58,.14);color:var(--am)}
   .sorts{display:flex;gap:4px;margin-bottom:4px}.sorts button{all:unset;box-sizing:border-box;flex:1;text-align:center;cursor:pointer;font-size:10.5px;font-weight:700;padding:5px 2px;border-radius:8px;border:1px solid var(--line);background:var(--s1);color:var(--mut)}
   .sorts button.on{background:#0a74d9;border-color:var(--acc);color:#fff}.sorts button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+  .findbar{position:sticky;top:0;z-index:3;background:var(--bg);padding:2px 0 6px;margin-bottom:2px}.findbar input{width:100%;box-sizing:border-box;padding:7px 9px;font-size:12px}
+  .recent{display:flex;gap:4px;overflow-x:auto;scrollbar-width:none;margin-top:6px}.recent::-webkit-scrollbar{display:none}
+  .recent button{all:unset;box-sizing:border-box;flex:none;cursor:pointer;font-size:10.5px;font-weight:700;padding:4px 9px;border-radius:999px;border:1px solid var(--line);background:var(--s1);color:#cdd3e1;white-space:nowrap}
+  .recent button.up{color:var(--up);border-color:rgba(61,220,31,.35)}.recent button.dn{color:var(--dn);border-color:rgba(255,92,100,.35)}.recent button:hover{background:var(--s2)}.recent button:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
   .pr{all:unset;box-sizing:border-box;display:flex;align-items:center;gap:8px;width:100%;cursor:pointer;background:var(--s1);border:1px solid var(--line);border-radius:10px;padding:6px 8px;margin-bottom:5px;transition:background .2s,border-color .2s}
   .pr:hover{background:var(--s2)}.pr:focus-visible{outline:2px solid var(--acc);outline-offset:2px}.pr.on{border-color:var(--acc)}.pr.off{opacity:.55}
   .pr .pn2{flex:1;min-width:0}.pr .pn2 b{display:block;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.pr .pn2 small{display:block;color:var(--mut);font-size:10px}
@@ -1646,6 +1663,14 @@
     root.getElementById('tabs').addEventListener('click', onClick);
     bodyEl.addEventListener('change', onChange);
     bodyEl.addEventListener('input', (e) => { if (e.target.dataset && e.target.dataset.paste !== undefined) S.paste = e.target.value; });
+    bodyEl.addEventListener('input', (e) => { if (e.target.dataset && e.target.dataset.find !== undefined) { S.pairQuery = e.target.value; paintPairList(); } });
+    for (const kind of ['keydown', 'keypress', 'keyup']) bodyEl.addEventListener(kind, (e) => {
+      if (!e.target.dataset || e.target.dataset.find === undefined) return;
+      e.stopPropagation();                                                      // (Quotex's own keyboard shortcuts must not act on what is typed here)
+      if (kind !== 'keydown') return;
+      if (e.key === 'Enter') { const first = bodyEl.querySelector('[data-plist] [data-a="pick"]'); if (first && keyOf(S.pairQuery)) first.click(); }
+      if (e.key === 'Escape') { S.pairQuery = ''; e.target.value = ''; paintPairList(); }
+    });
     bodyEl.addEventListener('toggle', (e) => { const d = e.target; if (d && d.dataset && d.dataset.d) { S.open[d.dataset.d] = d.open; const ks = Object.keys(S.open); if (ks.length > 300) delete S.open[ks[0]]; } }, true);   // a section you opened stays open when the panel redraws
     bodyEl.addEventListener('click', (e) => {                        // Settings: one section open at a time (on your tap: a redraw also says "toggle")
       const head = e.target.closest('details.grp > summary'), d = head && head.parentElement;
@@ -1740,7 +1765,7 @@
       a.recovery === 'off' ? '' : C.recoveryName(a) + ' ' + (C.noLimit(a) ? '∞' : a.mtgSteps), a.expiry === 'candle' ? '' : a.expirySec + ' s expiry',
       snap.balance !== null ? `<span title="Balance on this page">bal ${C.money(snap.balance)}</span>` : ''].filter(Boolean).map((x) => `<i>${x}</i>`).join(' · ');
     let h = `<div class="card hero pc stg" style="--i:1"><div class="row"><div class="pn ${S.pairFresh ? 'fresh' : ''}" title="The pair open on this page">${snap.pair ? esc(snap.pair) : '<span class="mut">No pair detected</span>'}</div><span class="pay ${lowPay ? 'low' : ''}" title="${lowPay ? 'Below your lowest payout: signals on this pair are skipped' : 'Payout'}">${pay ? '+' + pay + '%' : 'payout –'}</span></div>
-      <div class="meta">${snap.pair ? trendTag(readOf(snap.pair)) : ''}${bits}</div>`;
+      <div class="meta">${snap.pair ? trendTag(freshRead(snap.pair)) : ''}${bits}</div>`;
     // ---- now: the robot's face, then the open trade and its own clock, else what the bot is doing and the candle's clock
     const faced = `<div class="faced">${window.TZB_FACE ? '<span class="botface" data-face></span>' : ''}<div class="fw">`;
     if (open) {
@@ -1835,7 +1860,31 @@
   }
 
   /** Every pair tab open on Quotex, the strongest trend first. A row moves the chart there. */
+  const freshRead = (name) => { const r = readOf(name); return r && nowS() - r.at < listKeep(r.tf) ? r : null; };          // (the top card never shows an old trend as now's)
+  /** The Pairs tab: the search box and the pairs you searched for lately stay at the top; the list under them is redrawn as you type. */
   function pairsHtml() {
+    const tabs = page.tabs(), recent = (S.ui.recentPairs || []).map((name) => tabs.find((t) => page.sameName(t.name, name))).filter(Boolean);
+    const chips = recent.map((t) => {
+      const r = readOf(t.name), way = !r || !r.trend ? '' : r.trend > 0 ? 'up' : 'dn';
+      return `<button data-a="pick" data-recent data-v="${esc(t.name)}" class="${way}">${esc(t.name.replace(/[()]/g, ''))}${way ? (way === 'up' ? ' ▲' : ' ▼') : ''}</button>`;
+    }).join('');
+    return (tabs.length ? `<div class="findbar"><input type="search" data-find placeholder="Search pairs…" aria-label="Search pairs" autocomplete="off" spellcheck="false" value="${esc(S.pairQuery || '')}">`
+      + (chips ? `<div class="recent" role="group" aria-label="Recently searched">${chips}</div>` : '') + '</div>' : '') + `<div data-plist>${pairListHtml()}</div>`;
+  }
+  /** Only the list under the search box, so typing is never interrupted. */
+  function paintPairList() {
+    const box = bodyEl.querySelector('[data-plist]'), html = pairListHtml();
+    if (!box || html === listHtml) return;
+    listHtml = html; box.innerHTML = html; lastHtml = '';                     // (the next whole redraw must not take the panel for unchanged)
+    paintLive();
+  }
+  function rememberPair(name) {
+    S.ui.recentPairs = [name, ...(S.ui.recentPairs || []).filter((x) => !page.sameName(x, name))].slice(0, 8);
+    store.set({ ui: S.ui });
+  }
+
+  function pairListHtml() {
+    const find = keyOf(S.pairQuery);
     const a = acct(), tabs = page.tabs(), here = snapshot(false).pair, traded = new Set(C.switchCandidates(a, tabs, '').map((t) => t.name)), h0 = S.hunt && !S.hunt.check ? S.hunt : null, sort = S.cfg.pairSort;
     const rows = tabs.map((t) => {
       const r = readOf(t.name), why = traded.has(t.name) ? '' : t.payout && t.payout < a.minPayout ? `payout under ${a.minPayout}%` : 'left out by your settings';
@@ -1844,17 +1893,22 @@
     const byTrend = !noTrendStrategy(), ranked = [...C.rankPairs(rows.filter((r) => !r.why), byTrend, sort), ...C.rankPairs(rows.filter((r) => r.why), byTrend, sort)];
     const status = h0 ? `Scanning ${h0.total - h0.queue.length} of ${h0.total}${h0.name ? ' (' + esc(h0.name) + ')' : ''}…` : `${rows.filter((r) => r.read).length} of ${rows.length} read. Tap a pair to open it.`;
     const left = h0 ? null : pausedScan();
+    const row = (r) => {
+      const on = page.sameName(r.name, here), col = r.trend > 0 ? 'up' : r.trend < 0 ? 'dn' : '';
+      const sub = [r.payout ? r.payout + '%' : '', r.why || (r.read ? 'read ' + agoSpan(r.at) : r.unread ? 'could not be read: ' + esc(r.unread.why) : 'not read yet'), on ? 'on screen' : ''].filter(Boolean).join(' · ');
+      return `<button class="pr ${on ? 'on' : ''} ${r.why ? 'off' : ''}" data-a="pick" data-v="${esc(r.name)}"><span class="pn2"><b>${esc(r.name)}</b><small>${sub}</small></span>`
+        + (r.read ? `<span class="tv">${trendTag(r)}<span class="bar2 ${col}" title="Strength ${r.power}%"><i style="width:${r.power}%"></i></span></span>` : '') + '</button>';
+    };
+    if (find) {                                                                  // searching: just what matches, right under the box
+      const found = ranked.filter((r) => keyOf(r.name).includes(find));
+      return holdHtml() + (found.length ? found.map(row).join('') : `<div class="card mut">No open pair tab matches “${esc(S.pairQuery)}”.</div>`);
+    }
     let h = holdHtml() + (h0 ? '' : (left ? `<button class="btn go" data-a="scanmore" style="margin-bottom:6px">Continue scan (${left.queue.length} left)</button>` : '')
       + `<button class="btn stop" data-a="scan" style="margin-bottom:6px">${left ? 'Scan all again' : 'Scan all pairs now'}</button>`) + `<div class="mut sm" style="margin-bottom:6px">${status}</div>`;
     if (!tabs.length) return h + '<div class="card mut">No pair tabs found on this page. Open some pairs on Quotex.</div>';
     h += `<div class="sorts" role="group" aria-label="Sort the list">${C.PAIR_SORTS.map(([k, l]) => `<button data-a="sort" data-v="${k}" class="${sort === k ? 'on' : ''}" aria-pressed="${sort === k}">${l}</button>`).join('')}</div>`
       + `<div class="mut sm" style="margin-bottom:6px">The bot takes its next ${trendRule() ? 'trending ' : ''}chart from this list, top first.</div>`;
-    h += ranked.map((r) => {
-      const on = page.sameName(r.name, here), col = r.trend > 0 ? 'up' : r.trend < 0 ? 'dn' : '';
-      const sub = [r.payout ? r.payout + '%' : '', r.why || (r.read ? 'read ' + agoSpan(r.at) : r.unread ? 'could not be read: ' + esc(r.unread.why) : 'not read yet'), on ? 'on screen' : ''].filter(Boolean).join(' · ');
-      return `<button class="pr ${on ? 'on' : ''} ${r.why ? 'off' : ''}" data-a="pick" data-v="${esc(r.name)}"><span class="pn2"><b>${esc(r.name)}</b><small>${sub}</small></span>`
-        + (r.read ? `<span class="tv">${trendTag(r)}<span class="bar2 ${col}" title="Strength ${r.power}%"><i style="width:${r.power}%"></i></span></span>` : '') + '</button>';
-    }).join('');
+    h += ranked.map(row).join('');
     return h + '<div class="mut sm">The bar is how straight price has moved over the last 30 candles. It ranks charts; it is not a chance of winning.</div>';
   }
   /** "Scan all pairs now": the same look at every tab that the bot makes by itself, and it ends on the best one. */
@@ -2309,7 +2363,7 @@
     if (ch.ind) takeInd(ch.ind.newValue);
     if (ch.syncState) { const was = syncLine(); S.sync = ch.syncState.newValue || null; if (syncLine() !== was) { S.settingsDirty = true; render(true); } }
   }
-  let lastTab = null, lastHtml = '', lastPair = null, lastTf = null, beamTimer = 0;
+  let lastTab = null, lastHtml = '', listHtml = '', lastPair = null, lastTf = null, beamTimer = 0;
   function render(force) {
     if (!host) mount();
     const w = root.getElementById('w'), chip = root.getElementById('chip'), live = S.cfg.account === 'live';
@@ -2334,11 +2388,13 @@
     root.querySelectorAll('.tab').forEach((b) => b.classList.toggle('on', b.dataset.v === tab));
     if (S.ui.min) { paintLive(); return; }                           // folded away by CSS; the content is refreshed when it is opened again
     const ae = root.activeElement, keep = ae && bodyEl.contains(ae) && /^(SELECT|INPUT|TEXTAREA)$/.test(ae.tagName);
-    if (keep && !force && !S.settingsDirty) { paintLive(); return; } // never rebuild while a drop-down is open or a field is being edited
+    const typing = keep && ae.dataset.find !== undefined ? [ae.selectionStart, ae.selectionEnd] : null;
+    if (keep && !force && !S.settingsDirty) { if (typing) paintPairList(); paintLive(); return; } // never rebuild while a drop-down is open or a field is being edited
     const html = `<div class="b">${tab === 'bot' ? botHtml() : tab === 'pairs' ? pairsHtml() : tab === 'ind' ? indicatorsHtml() : settingsHtml() + activityHtml()}</div>`;
     if (html === lastHtml && !force) { paintLive(); return; }         // nothing changed: do not rebuild (it would close the sections you opened)
     const swap = lastTab !== tab;
-    lastHtml = html; bodyEl.innerHTML = html;
+    lastHtml = html; bodyEl.innerHTML = html; listHtml = '';
+    if (typing) { const box = bodyEl.querySelector('[data-find]'); if (box) { box.focus({ preventScroll: true }); try { box.setSelectionRange(...typing); } catch (_) { /* ignore */ } } }
     if (swap) { bodyEl.classList.remove('swap'); void bodyEl.offsetWidth; bodyEl.classList.add('swap'); setTimeout(() => bodyEl.classList.remove('swap'), 900); }
     S.settingsDirty = false; lastTab = tab;
     meterHtml = ''; paintMeter();
@@ -2357,7 +2413,10 @@
     else if (a === 'scanstop') await stopScan();
     else if (a === 'release') { S.held = null; S.scan = null; setStatus('idle', 'The bot may change charts again.'); render(true); }
     else if (a === 'sort') { S.cfg.pairSort = v; await saveCfg(); render(true); }
-    else if (a === 'pick') { await pickPair(v); render(true); }
+    else if (a === 'pick') {
+      if (S.pairQuery || el.dataset.recent !== undefined) { rememberPair(v); S.pairQuery = ''; }
+      await pickPair(v); render(true);
+    }
     else if (a === 'goto') { location.href = v; }
     else if (a === 'toggle') await setEnabled(!S.cfg.enabled);
     else if (a === 'trades') { await setTradesPaused(!S.cfg.tradesPaused); render(true); }
@@ -2449,13 +2508,14 @@
 
   // ------------------------------------------------------------------ start
   async function init() {
-    const v = await store.get(['cfg', 'ledger', 'decisions', 'ui', 'known', 'tzbPreview', 'botLock', 'botLive', 'ind', 'syncState', 'importUndo']);
+    const v = await store.get(['cfg', 'ledger', 'decisions', 'ui', 'known', 'tzbPreview', 'botLock', 'botLive', 'ind', 'syncState', 'importUndo', 'pairReads']);
     S.canUndo = !!v.importUndo;
     S.locked = v.botLock === 'off' || v.botLock === 'signin' ? v.botLock : '';       // (a reload does not bring a switched-off bot back)
     S.liveOk = v.botLive === true;
     S.known = v.known && typeof v.known === 'object' ? v.known : {};
     S.cfg = C.normalizeConfig(v.cfg); S.ledger = Array.isArray(v.ledger) ? v.ledger : []; S.decisions = Array.isArray(v.decisions) ? v.decisions : []; S.ui = { ...S.ui, ...(v.ui || {}) };
     if (S.cfg.enabled) { S.cfg.enabled = false; await saveCfg(); }                   // a page load never resumes trading by itself: you press Start
+    takeReads(v.pairReads);
     page = newPage();
     window.postMessage({ __tzbAsk: 'account' }, '*');                           // (the page may have connected before this panel started)
     setStatus('idle', 'Stopped. Choose the account, check the page, then press Start.');

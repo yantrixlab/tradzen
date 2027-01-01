@@ -19,9 +19,9 @@ const signal = (o = {}) => ({
 const pages = [];
 const leaked = () => [...new Set(pages.flatMap(({ w, names }) => Object.getOwnPropertyNames(w).filter((n) => !names.has(n) && !/^(__|TZB_|speechSynthesis$|SpeechSynthesisUtterance$)/.test(n))))];
 
-async function start({ cfg = {}, pageOpts = {} } = {}) {
+async function start({ cfg = {}, pageOpts = {}, stored = {} } = {}) {
   const { w, d, log, page } = build({ chartLabels: [], ...pageOpts });
-  const mem = { cfg: cfg.__raw || { account: 'demo', demo: { mode: 'auto', proof: 'off', maxLate: 8 }, ...cfg } }, sent = [];
+  const mem = { cfg: cfg.__raw || { account: 'demo', demo: { mode: 'auto', proof: 'off', maxLate: 8 }, ...cfg }, ...JSON.parse(JSON.stringify(stored)) }, sent = [];
   const realST = w.setTimeout.bind(w);
   w.setTimeout = (f, ms, ...a) => realST(f, ms >= 8000 ? w.__confirmMs || 80 : ms, ...a);        // the 8 s "broker did not confirm" wait, shortened
   const watchers = [];
@@ -950,7 +950,7 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     show().querySelector('[data-a="scan"]').click(); await sleep(20);
     for (let i = 0; i < 400 && p.bot.S.hunt; i++) {
       const name = p.bot.S.hunt.name;
-      if (name) { if (visits.at(-1) !== `${name}@${p.bot.S.hunt.since}`) visits.push(`${name}@${p.bot.S.hunt.since}`); p.bot.S.judge = judged(name === thin ? { trend: 0, have: 9 } : {}); }
+      if (name) { if (visits.at(-1) !== `${name}@${p.bot.S.hunt.since}`) visits.push(`${name}@${p.bot.S.hunt.since}`); p.bot.S.judge = judged({ at: p.bot.S.hunt.since, ...(name === thin ? { trend: 0, have: 9 } : {}) }); }      // (made for this visit: it must not answer the next one too)
       await p.bot.scanPairs(); await sleep(10);
     }
     assert(!p.bot.S.hunt, p.bot.S.status.text);
@@ -989,6 +989,72 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     await p.bot.setEnabled(true); await sleep(350);
     assert(/the bot hit an error \(boom\)/.test((p.bot.S.judge || {}).why), JSON.stringify(p.bot.S.judge));
     assert.strictEqual(said.filter((s) => /checking the chart failed/.test(s)).length, 1, 'said once, not ten times a second');
+  }
+
+  // ---- 11f. the Pairs tab has a search box on top and the pairs searched for lately; what was read is still there after a refresh
+  {
+    const tabs = { chartLabels: ['15s'], openTabs: ['USD/DZD (OTC)', 'NZD/CHF (OTC)', 'GBP/JPY (OTC)'] };
+    const p = await start({ pageOpts: tabs });
+    p.d.getElementById('wide').remove();
+    const el = () => p.d.getElementById('tzb-host').shadowRoot;
+    const show = () => { p.bot.S.ui.tab = 'pairs'; p.bot.render(true); };
+    const rows = () => [...el().querySelectorAll('.pr .pn2 b')].map((x) => x.textContent);
+    const box = () => el().querySelector('[data-find]');
+    const type = (text) => { box().focus(); box().value = text; box().dispatchEvent(new p.w.Event('input', { bubbles: true })); };
+    const press = (key) => box().dispatchEvent(new p.w.KeyboardEvent('keydown', { key, bubbles: true, composed: true }));
+    show();
+    assert(box() && rows().length === 3 && !el().querySelector('.recent'), 'a search box, every tab, nothing recent yet');
+    let pageHeard = 0; p.d.addEventListener('keydown', () => pageHeard++);
+    type('gbpj');
+    assert.deepStrictEqual(rows(), ['GBP/JPY (OTC)']);
+    assert(!el().querySelector('[data-a="scan"]'), 'just the matches while searching');
+    assert.strictEqual(el().activeElement, box(), 'the box keeps the cursor');
+    p.bot.render(); p.bot.render(true);
+    assert.strictEqual(el().activeElement, box(), 'through a redraw too');
+    assert.deepStrictEqual([box().value, rows()], ['gbpj', ['GBP/JPY (OTC)']]);
+    type('zzz'); assert(/No open pair tab matches/.test(el().getElementById('c').textContent));
+    press('Escape'); assert.deepStrictEqual([box().value, rows().length], ['', 3]);
+    type('gbp'); press('Enter');
+    for (let i = 0; i < 300 && p.page.pair().name !== 'GBP/JPY (OTC)'; i++) await sleep(10);
+    await sleep(120);
+    assert.strictEqual(p.page.pair().name, 'GBP/JPY (OTC)', 'Enter opens the first match');
+    assert.strictEqual(pageHeard, 0, 'what is typed does not reach the page (its keyboard shortcuts)');
+    show();
+    assert.deepStrictEqual([box().value, rows().length], ['', 3], 'the search is done with');
+    assert.deepStrictEqual([...el().querySelectorAll('.recent button')].map((x) => x.textContent), ['GBP/JPY OTC']);
+    type('usd'); el().querySelector('.pr').click(); await sleep(400);
+    show();
+    assert.deepStrictEqual([...el().querySelectorAll('.recent button')].map((x) => x.textContent), ['USD/DZD OTC', 'GBP/JPY OTC'], 'the newest first');
+    assert.deepStrictEqual(p.mem.ui.recentPairs, ['USD/DZD (OTC)', 'GBP/JPY (OTC)'], 'and kept');
+    el().querySelector('.recent [data-v="GBP/JPY (OTC)"]').click();
+    for (let i = 0; i < 300 && p.page.pair().name !== 'GBP/JPY (OTC)'; i++) await sleep(10);
+    assert.strictEqual(p.page.pair().name, 'GBP/JPY (OTC)', 'a tap on a recent one opens it');
+    assert.strictEqual(p.log.buy + p.log.sell, 0, 'looking never trades');
+  }
+  {
+    const tabs = { chartLabels: ['15s'], openTabs: ['USD/DZD (OTC)', 'NZD/CHF (OTC)', 'GBP/JPY (OTC)'] };
+    const p = await start({ cfg: { account: 'demo', demo: { mode: 'auto', proof: 'off', trendOnly: false } }, pageOpts: tabs });
+    p.d.getElementById('wide').remove();
+    await p.bot.setEnabled(true);
+    const symbol = `${p.page.pair().name.slice(0, 7).replace('/', '')}_otc`;
+    p.bot.S.judge = { ok: true, key: `${symbol}|15|7`, symbol, tf: 15, at: Date.now(), t: NOW() + 1, dir: 'SKIP', near: false, trend: -1, have: 200 };
+    p.bot.S.ui.tab = 'pairs'; p.bot.render(true);
+    p.d.getElementById('tzb-host').shadowRoot.querySelector('[data-a="scan"]').click();
+    for (let i = 0; i < 300 && p.bot.S.hunt; i++) { if (p.bot.S.hunt.name) { const s = `${p.page.pair().name.slice(0, 7).replace('/', '')}_otc`; p.bot.S.judge = { ok: true, key: `${s}|15|7`, symbol: s, tf: 15, at: Date.now(), t: NOW() + 1, dir: 'SKIP', near: false, trend: 1, have: 200 }; } await p.bot.scanPairs(); await sleep(10); }
+    await sleep(800);
+    assert(p.mem.pairReads && Object.keys(p.mem.pairReads.reads).length === 3 && p.mem.pairReads.scannedAt > 0, JSON.stringify(p.mem.pairReads));
+    // the page is loaded again, with what the browser kept
+    const old = JSON.parse(JSON.stringify(p.mem.pairReads));
+    const q = await start({ pageOpts: tabs, stored: { pairReads: old } });
+    q.d.getElementById('wide').remove();
+    q.bot.S.ui.tab = 'pairs'; q.bot.render(true);
+    const text = () => q.d.getElementById('tzb-host').shadowRoot.getElementById('c').textContent;
+    assert(/3 of 3 read/.test(text()) && /Uptrend/.test(text()), text());
+    // a reading from long ago is not brought back
+    for (const r of Object.values(old.reads)) r.at -= 7 * 3600;
+    const z = await start({ pageOpts: tabs, stored: { pairReads: old } });
+    z.d.getElementById('wide').remove(); z.bot.S.ui.tab = 'pairs'; z.bot.render(true);
+    assert(/0 of 3 read/.test(z.d.getElementById('tzb-host').shadowRoot.getElementById('c').textContent));
   }
 
   // ---- 11c. the Pairs tab: "Scan all pairs now" reads every tab, lists them strongest trend first, and a row opens its chart; the top card says which way the market goes
