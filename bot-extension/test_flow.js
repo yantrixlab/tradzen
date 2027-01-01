@@ -929,6 +929,53 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     assert.strictEqual(p.log.buy + p.log.sell, 0, 'looking never trades');
   }
 
+  // ---- 11d. a chart with too few candles is not called trendless: it says how few, is looked at once more in a scan, and asked about again when the candles arrive
+  {
+    const p = await start({ cfg: { account: 'demo', demo: { mode: 'auto', proof: 'off', trendOnly: false } }, pageOpts: { chartLabels: ['15s'], openTabs: ['USD/DZD (OTC)', 'NZD/CHF (OTC)', 'GBP/JPY (OTC)'] } });
+    p.d.getElementById('wide').remove();
+    await p.bot.setEnabled(true);
+    const now = () => p.page.pair().name, here = now();
+    const symbol = () => `${now().slice(0, 7).replace('/', '')}_otc`;
+    const t = NOW() + 1;
+    const judged = (o = {}) => ({ ok: true, key: `${symbol()}|15|7`, symbol: symbol(), tf: 15, at: Date.now(), t, dir: 'SKIP', near: false, trend: 1, have: 200, ...o });
+    const el = () => p.d.getElementById('tzb-host').shadowRoot;
+    const show = () => { p.bot.S.ui.tab = 'pairs'; p.bot.render(true); return el().getElementById('c'); };
+    const thin = ['USD/DZD (OTC)', 'NZD/CHF (OTC)', 'GBP/JPY (OTC)'].find((n) => n !== here), visits = [];
+    p.bot.S.judge = judged();
+    show().querySelector('[data-a="scan"]').click(); await sleep(20);
+    for (let i = 0; i < 400 && p.bot.S.hunt; i++) {
+      const name = p.bot.S.hunt.name;
+      if (name) { if (visits.at(-1) !== `${name}@${p.bot.S.hunt.since}`) visits.push(`${name}@${p.bot.S.hunt.since}`); p.bot.S.judge = judged(name === thin ? { trend: 0, have: 9 } : {}); }
+      await p.bot.scanPairs(); await sleep(10);
+    }
+    assert(!p.bot.S.hunt, p.bot.S.status.text);
+    await sleep(100);
+    assert.strictEqual(visits.filter((v) => v.startsWith(thin)).length, 2, 'looked at once more at the end: ' + visits);
+    const text = show().textContent;
+    assert(/Only 9 candles/.test(text) && !/No clear trend/.test(text) && /3 of 3 read/.test(text), text);
+    assert.strictEqual(p.log.buy + p.log.sell, 0, 'looking never trades');
+  }
+  {
+    const p = await start();
+    await p.bot.setEnabled(true);
+    const closed = Math.floor(NOW()) - 1;                          // the newest candle closed a moment ago
+    const give = (n) => { p.w.TZB_BOOK.now = () => NOW(); p.w.TZB_BOOK.candles = () => Array.from({ length: n }, (_, i) => ({ t: closed - 60 * (n - i), o: 1, h: 1.2, l: 0.9, c: 1.1, ok: true })); };
+    let asked = 0;
+    p.state.judge = () => { asked++; return { ok: true, judged: { supported: true, dir: 'SKIP', trend: 0, watch: [], wick: null, signal: null } }; };
+    give(5); await p.bot.judgeChart(); await sleep(20);
+    assert.deepStrictEqual([p.bot.S.judge.have, /\|short$/.test(p.bot.S.judgedStamp)], [5, true], p.bot.S.judgedStamp);
+    const once = asked; await p.bot.judgeChart(); assert.strictEqual(asked, once, 'not asked again while nothing new has come');
+    give(80); await p.bot.judgeChart(); await sleep(20);
+    assert.deepStrictEqual([asked, p.bot.S.judge.have, /\|short$/.test(p.bot.S.judgedStamp)], [once + 1, 80, false], 'the older candles arrived: the same candle is asked about again');
+    // a scan that has just opened a tab gives its older candles a moment before it reads it
+    give(5); p.bot.S.judgedStamp = ''; p.w.TZB_BOOK.heard = () => NOW();
+    p.bot.S.hunt = { name: p.page.pair().name, since: Date.now(), sinceS: NOW(), queue: [], results: [], total: 1, manual: true };
+    await p.bot.judgeChart(); assert.strictEqual(asked, once + 1, 'waiting for the chart');
+    p.bot.S.hunt.since = Date.now() - 3000; await p.bot.judgeChart(); assert.strictEqual(asked, once + 2, 'then read with what there is');
+    p.bot.S.hunt = null;
+    assert.strictEqual(p.log.buy + p.log.sell, 0);
+  }
+
   // ---- 11c. the Pairs tab: "Scan all pairs now" reads every tab, lists them strongest trend first, and a row opens its chart; the top card says which way the market goes
   {
     const p = await start({ cfg: { account: 'demo', demo: { mode: 'auto', proof: 'off', trendOnly: false } }, pageOpts: { chartLabels: ['15s'], openTabs: ['USD/DZD (OTC)', 'NZD/CHF (OTC)', 'GBP/JPY (OTC)'] } });

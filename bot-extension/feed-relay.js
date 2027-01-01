@@ -47,10 +47,18 @@
     return out;
   }
 
+  /** The candles of the chart on screen (indicators.js). The chart may name its pair differently, so each name it could be is tried; the book takes only candles that agree. */
+  function fill(d) {
+    if (!book || !book.fill) return;
+    const names = [d.asset, book.symbolOf(d.asset), screen && screen.asset];
+    for (const a of new Set(names)) if (typeof a === 'string' && book.fill(a, d.tf, d.rows)) return;
+  }
+
   window.addEventListener('message', (e) => {
     if (e.source !== window || !e.data) return;
     try {
-      if (e.data.__tzf === 2 && Array.isArray(e.data.items)) {
+      if (e.data.__tzc === 1) fill(e.data);
+      else if (e.data.__tzf === 2 && Array.isArray(e.data.items)) {
         const items = take(e.data.items);
         if (items.length) chrome.runtime.sendMessage({ t: 'feed', items, sniffer: !!e.data.sniffer });
       } else if (e.data.__tzfPing) window.postMessage({ __tzfReady: 1 }, '*');

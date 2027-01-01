@@ -104,4 +104,45 @@ assert.strictEqual(b.candles('C', 15, 5000).length, 1500);
   n.names([row('A_otc', 'AAA/BBB (OTC)', true)]);
   assert.strictEqual(n.listedClosed('AAA/BBB (OTC)'), false, 'open again'); }
 
+// ---- what Quotex never sent is taken from its chart on screen, and only when the two agree
+const chartRow = (i, up = 0) => [T0 + 15 * i, 1 + i / 100 + up, 1.05 + i / 100 + up, 1.15 + i / 100 + up, 0.9 + i / 100 + up];      // [time, open, close, high, low]
+const asSent = (i) => { const [t, o, c, h, l] = chartRow(i); return [t, o, c, h, l, 20, t + 14]; };
+const holed = () => { const n = create(); n.history('F_otc', 15, [0, 1, 2, 3, 4].map(asSent), []); n.tick('F_otc', T0 + 15 * 20 + 7, 1.2); return n; };      // left the tab, came back mid-candle
+const chart = (up) => Array.from({ length: 21 }, (_, i) => chartRow(i, i > 2 ? up || 0 : 0));
+{ const n = holed();
+  assert.strictEqual(n.candles('F_otc', 15).length, 6);
+  assert.strictEqual(n.fill('F_otc', 15, chart()), true);
+  const all = n.candles('F_otc', 15);
+  assert.strictEqual(all.length, 21, 'the hole is gone');
+  assert(all.slice(0, -1).every((c) => c.ok) && !all.at(-1).ok, 'the running candle is still the ticks\' own');
+  assert.strictEqual(all.at(-1).c, 1.2);
+  const offered = n.heal('F_otc', 15);
+  assert(offered.rows.every((r) => r[0] < T0 + 15 * 5), 'what came from the chart is not offered to the server');
+  n.history('F_otc', 15, [asSent(10)], []);
+  assert(n.heal('F_otc', 15).rows.some((r) => r[0] === T0 + 150), 'once Quotex sends it, it is'); }
+{ const n = holed();
+  assert.strictEqual(n.fill('F_otc', 15, chart(0.5)), false, 'another chart, or another chart type');
+  assert.strictEqual(n.fill('F_otc', 15, chart().slice(3)), false, 'too little in common to be sure');
+  assert.strictEqual(n.fill('F_otc', 60, chart()), false, 'another timeframe');
+  assert.strictEqual(n.fill('G_otc', 15, chart()), false, 'a pair nothing is known of');
+  assert.strictEqual(n.candles('F_otc', 15).length, 6, 'and nothing changed'); }
+
+// ---- the whole way: the chart object on the page (indicators.js) -> the relay -> the book
+{
+  const listeners = [], timers = [];
+  const win = { addEventListener: (t, f) => t === 'message' && listeners.push(f), postMessage: (data) => listeners.forEach((f) => f({ source: win, data })) };
+  win.window = win;
+  const candles = Array.from({ length: 22 }, (_, i) => { const [time, o, c, h, l] = chartRow(i); return { time, enterValue: o, exitValue: c, maxValue: h, minValue: l }; });
+  const plot = { assetSymbol: 'F_otc', pointsManager: { candles }, getXFromTime: () => 0 };
+  const canvas = { isConnected: true, __reactFiber$x: { stateNode: { plot } } };
+  const document = { body: {}, querySelector: () => null, querySelectorAll: (q) => (/canvas/.test(q) ? [canvas] : []), addEventListener() {} };
+  const ctx = vm.createContext({ window: win, document, chrome: { runtime: { sendMessage() {}, onMessage: { addListener() {} } } }, localStorage: { getItem: () => null, setItem() {} },
+    MutationObserver: class { observe() {} }, requestAnimationFrame() {}, setInterval: (f) => timers.push(f), Date, Set, Map, Math, Number, Array, Object });
+  for (const f of ['book.js', 'feed-relay.js', 'indicators-core.js', 'indicators.js']) vm.runInContext(fs.readFileSync(__dirname + '/' + f, 'utf8'), ctx);
+  win.TZB_BOOK.history('F_otc', 15, [0, 1, 2, 3, 4].map(asSent), []);
+  win.TZB_BOOK.tick('F_otc', T0 + 15 * 21 + 7, 1.3);
+  timers.forEach((f) => f());
+  assert.strictEqual(win.TZB_BOOK.candles('F_otc', 15).length, 22, 'every candle the chart shows');
+}
+
 console.log('book.js: all tests passed');

@@ -13,7 +13,7 @@
   const HEAL_AFTER = 6;                 // seconds after a candle ended before it is offered to the server (it takes only candles that ended 5 s ago)
   const HEAL_ROWS = 8;                  // how many of the newest finished candles are offered each time one ends
   const SERVER_TFS = [15, 30, 60, 300, 900];
-  const MAX_ROWS = 1500, MAX_SERIES = 24, TICK_KEEP = 900;
+  const MAX_ROWS = 1500, MAX_SERIES = 80, TICK_KEEP = 900;     // (80 charts: people keep dozens of pair tabs open, and a dropped chart starts again from nothing)
   const openSlack = (tf) => (tf < 60 ? 6 : 20);
   const secs = (t) => (t > 1e11 ? t / 1000 : t);
 
@@ -89,6 +89,7 @@
           c.o = o; c.first = t; c.h = Math.max(c.h, h); c.l = Math.min(c.l, l);
           if (last >= c.last) { c.c = close; c.last = last; }
           if (whole) c.whole = true;
+          c.chart = false;                                                  // (Quotex's own message has it now)
         }
         if (last > (clock.get(asset) || 0)) clock.set(asset, last);
       }
@@ -99,6 +100,32 @@
         if (ts > (clock.get(asset) || 0)) clock.set(asset, ts);
       }
       trim(s);
+    }
+
+    /** The finished candles Quotex's own chart holds (rows: [time, open, close, high, low]), for what the messages never brought: a missing candle is added and one seen only
+     *  in part is completed. Taken only when they agree with the candles this book saw whole, so another chart, timeframe or chart type changes nothing. -> taken or not */
+    function fill(asset, tf, rows) {
+      if (typeof asset !== 'string' || !(tf >= 1) || tf > 86400 || !Array.isArray(rows)) return false;
+      const s = get(asset, tf, recent.has(asset)), now = clock.get(asset) || 0;
+      if (!s) return false;
+      const list = rows.filter((r) => Array.isArray(r) && [r[0], r[1], r[2], r[3], r[4]].every(Number.isFinite) && r[1] > 0)
+        .map((r) => ({ t: Math.floor(secs(r[0]) / tf) * tf, o: r[1], c: r[2], h: r[3], l: r[4] })).filter((r) => r.t + tf <= now);
+      const usual = list.reduce((sum, r) => sum + (r.h - r.l), 0) / (list.length || 1);
+      let both = 0, same = 0;
+      for (const r of list) {
+        const c = s.m.get(r.t);
+        if (!c || c.chart || !complete(c, tf, now)) continue;
+        both++;
+        if (Math.abs(r.c - c.c) <= usual * 0.1 && Math.abs(r.h - c.h) <= usual * 0.25 && Math.abs(r.l - c.l) <= usual * 0.25) same++;
+      }
+      if (both < 3 || same < both * 0.8) return false;
+      for (const r of list) {
+        const c = s.m.get(r.t);
+        if (!c) s.m.set(r.t, { t: r.t, o: r.o, h: r.h, l: r.l, c: r.c, first: r.t, last: r.t + tf - 1, n: 0, gap: false, whole: true, chart: true });
+        else if (!complete(c, tf, now)) Object.assign(c, { o: r.o, h: r.h, l: r.l, c: r.c, first: r.t, last: r.t + tf - 1, whole: true, chart: true });
+      }
+      trim(s);
+      return true;
     }
 
     /** Is this candle the whole story: Quotex's own finished candle, or one whose ticks were seen from its start to its end without a hole. */
@@ -122,7 +149,7 @@
       if (!asset || SERVER_TFS.indexOf(tf) < 0) return null;
       const s = get(asset, tf, recent.has(asset)), now = clock.get(asset) || 0;
       if (!s) return null;
-      const done = [...s.m.keys()].sort((a, b) => a - b).map((t) => s.m.get(t)).filter((c) => c.t + tf + HEAL_AFTER <= now && complete(c, tf, now)).slice(-HEAL_ROWS);
+      const done = [...s.m.keys()].sort((a, b) => a - b).map((t) => s.m.get(t)).filter((c) => c.t + tf + HEAL_AFTER <= now && !c.chart && complete(c, tf, now)).slice(-HEAL_ROWS);      // (the server gets only what Quotex sent)
       const key = asset + '|' + tf;
       if (done.length < 2 || done[done.length - 1].t <= (healed.get(key) || 0)) return null;
       healed.set(key, done[done.length - 1].t);
@@ -154,7 +181,7 @@
     const heard = (asset) => { const w = ahead.get(asset); return w ? w[w.length - 1][0] : 0; };
     const heardAny = () => Math.max(0, ...[...ahead.values()].map((w) => w[w.length - 1][0]));
 
-    return { tick, history, candles, heal, clockNow, heard, heardAny, names, symbolOf, listedClosed, now: (asset) => clock.get(asset) || 0 };
+    return { tick, history, fill, candles, heal, clockNow, heard, heardAny, names, symbolOf, listedClosed, now: (asset) => clock.get(asset) || 0 };
   }
 
   const root = typeof window !== 'undefined' ? window : globalThis;

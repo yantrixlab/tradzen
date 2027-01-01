@@ -157,6 +157,23 @@
     return calls ? `Wicks: ${signals} signal${signals === 1 ? '' : 's'} on screen` : 'Wicks: CALL / PUT show once the bot has read this chart';
   }
 
+  // ---------------------------------------------------------------- the chart's candles, for the bot's own candle book
+  let sent = '', sentAt = 0;
+  /** What the chart holds, finished candles only: the book takes from it what Quotex's messages did not bring (a tab left and opened again leaves a hole). */
+  function share() {
+    if (locked() || !findPlot()) return;
+    const all = plot.pointsManager.candles;
+    if (!all || all.length < 5 || typeof plot.assetSymbol !== 'string') return;
+    const steps = {};
+    for (let i = Math.max(1, all.length - 30); i < all.length; i++) { const d = Math.round(all[i].time - all[i - 1].time); if (d > 0) steps[d] = (steps[d] || 0) + 1; }
+    const tf = +Object.keys(steps).sort((a, b) => steps[b] - steps[a])[0];
+    const key = `${plot.assetSymbol}|${tf}|${all.length}|${all[0].time}|${all[all.length - 2].time}`;
+    if (!tf || (key === sent && Date.now() - sentAt < 5000)) return;
+    sent = key; sentAt = Date.now();
+    window.postMessage({ __tzc: 1, asset: plot.assetSymbol, tf, rows: all.slice(-701, -1).map((k) => [k.time, k.enterValue, k.exitValue, k.maxValue, k.minValue]) }, '*');
+  }
+  setInterval(() => { try { share(); } catch (_) { plot = null; } }, 500);          // never break the page
+
   // ---------------------------------------------------------------- the entries in Quotex's Indicators panel
   const mine = () => document.querySelector('[data-tzb-indicators]');
   let painted = '';

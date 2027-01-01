@@ -665,9 +665,10 @@
     if (!symbol || !tf) return;
     const now = book.now(symbol), rows = book.candles(symbol, tf, 700).filter((c) => c.t + tf <= now), last = rows[rows.length - 1];
     if (!last || !last.ok) return;
-    const stamp = `${symbol}|${tf}|${key}|${last.t}`, late = nowS() - (last.t + tf) > C.lateLimit(acct(), { tf, late: true }), visit = S.hunt && S.hunt.name ? S.hunt : null;
+    have = C.unbroken(rows, tf), stamp = `${symbol}|${tf}|${key}|${last.t}${have < C.ENOUGH ? '|short' : ''}`, late = nowS() - (last.t + tf) > C.lateLimit(acct(), { tf, late: true }), visit = S.hunt && S.hunt.name ? S.hunt : null;
     if (stamp === S.judgedStamp || (late && !visit)) return;               // (an old candle could not be traded: it is only asked about to rank a tab the scan is looking at)
     if (visit && book.heard(symbol) * 1000 < visit.since - 1500) return;   // (wait for this tab's own prices: what the book holds from the last visit is stale)
+    if (visit && have < C.ENOUGH && Date.now() - visit.since < CHART_WAIT) return;      // (and a moment for its older candles, from Quotex or from the chart itself)
     S.judging = true;
     const onScreen = page.pair().name;
     try {
@@ -679,7 +680,7 @@
       }
       S.judgedStamp = stamp;
       if (!j.supported) { S.judge = { ok: false, why: 'this strategy or timeframe cannot be checked on the chart: only the server\'s own signals are used' }; return; }
-      S.judge = { ok: true, key: `${symbol}|${tf}|${key}`, at: Date.now(), t: last.t + tf, tf, symbol, dir: j.dir, near: !!j.near, trend: j.trend, pullback: j.pullback, momentum: j.momentum, oneway: j.oneway || 0, range: j.range || null, watch: Array.isArray(j.watch) ? j.watch : null, wick: j.wick };
+      S.judge = { ok: true, key: `${symbol}|${tf}|${key}`, at: Date.now(), have, t: last.t + tf, tf, symbol, dir: j.dir, near: !!j.near, trend: j.trend, pullback: j.pullback, momentum: j.momentum, oneway: j.oneway || 0, range: j.range || null, watch: Array.isArray(j.watch) ? j.watch : null, wick: j.wick };
       S.noTrend = j.trend === null ? key : '';
       if (Array.isArray(j.wicks) && window.TZB_IND) window.TZB_IND.setCalls(tf, j.wicks);       // the CALL / PUT words of the Wick Ratio drawing
       if (onScreen && page.pair().name === onScreen && pageSymbol() === symbol) {          // (still the chart that was asked about)
@@ -911,7 +912,7 @@
   /** What holds the chart, with the way out of it; and the way to stop a scan under way. */
   const holdHtml = () => (S.hunt && !S.hunt.check ? '<button class="btn warn" data-a="scanstop" style="margin-bottom:6px" title="Ends the scan and keeps the chart where it is">■ Stop scan (stay on this chart)</button>'
     : S.held ? `<div class="banner warn">CHART HELD on ${esc(S.held.on || '')}: the bot will not change it.<button class="btn stop" style="margin-top:6px" data-a="release">Let the bot switch charts again</button></div>` : '');
-  const trendTag = (r) => (!r ? '' : r.range ? '<span class="tr side">↔ Sideways</span>' : r.trend > 0 ? '<span class="tr up">▲ Uptrend</span>' : r.trend < 0 ? '<span class="tr dn">▼ Downtrend</span>' : '<span class="tr">No clear trend</span>');
+  const trendTag = (r) => (!r ? '' : r.range ? '<span class="tr side">↔ Sideways</span>' : r.trend > 0 ? '<span class="tr up">▲ Uptrend</span>' : r.trend < 0 ? '<span class="tr dn">▼ Downtrend</span>' : r.short !== undefined ? `<span class="tr" title="Too few unbroken candles to tell the trend yet">Only ${r.short} candles</span>` : '<span class="tr">No clear trend</span>');
   // ------------------------------------------------------------------ the next chart comes from the scanned list, not from a new scan
   const LIST_KEEP = 600;                                      // seconds after a scan ends that its readings are picked from (15 candles if longer); then the tabs are read
   const listKeep = (tf) => Math.max(LIST_KEEP, 15 * tf);      // afresh. A chart is read again when it is gone to, so an old reading costs one look, not a trade
@@ -953,6 +954,7 @@
   const trendRule = () => acct().trendOnly && !noTrendStrategy();
   const NEAR_MAX = 2;                                         // the most extra candles spent on a pair where a set-up has started (never more than `switchAfter`)
   const LOOK_FOR = 4000;                                      // ms a tab is given to show its prices and be judged, while the tabs are scanned
+  const CHART_WAIT = 2500;                                    // of those, ms spent waiting for enough candles before the chart is read with what there is
   /** When "switch pair" is on: after `switchAfter` candles with no setup on the pair on screen, EVERY other open pair tab is looked at, one after another, each ranked
    *  (core.pairRead), and the chart goes to the best one. A signal met on the way is taken at once. A pair where a set-up has started (core.setupStarted) is given a little
    *  longer. With "Trending charts only" on, the scan also runs as soon as the chart on screen goes sideways or its trend turns. Never while a trade is open or being placed. */
@@ -1027,7 +1029,9 @@
       let read = null;
       if (j && j.ok && j.symbol === symbol && j.tf === tf && j.at >= h.since) {
         const tab = page.tabs().find((t) => page.sameName(t.name, h.name));
-        h.results.push(read = noteRead(h.name, j, book ? book.candles(symbol, tf, 40) : [], tf, tab && tab.payout));
+        read = noteRead(h.name, j, book ? book.candles(symbol, tf, 40) : [], tf, tab && tab.payout);
+        if (read.short !== undefined && h.tab && !h.tab.again && !h.check) (h.again || (h.again = [])).push({ ...h.tab, again: true });      // (too few candles: look once more at the end)
+        else h.results.push(read);
         if (!j.range && j.trend) (S.trends || (S.trends = {}))[`${symbol}|${tf}`] = j.trend;            // (what it reads now is nothing new when the chart comes back to it)
       } else if (Date.now() - h.since < LOOK_FOR) return;
       else if (!h.check) {                                              // nothing could be read on it in time: say why, and try once more at the end
@@ -1038,7 +1042,7 @@
       if (h.check) {                                                     // a chart picked from the list: does it still trend?
         S.hunt = null;
         if (read && trendRule() && !read.trend) {
-          const why = `${name} ${read.range ? 'is sideways' : 'has no clear trend'} now`;
+          const why = `${name} ${read.range ? 'is sideways' : read.short !== undefined ? 'has too few candles to read' : 'has no clear trend'} now`;
           if (!(await moveDownList(name, `${why}:`))) startHunt(name, why, read);
         }
         return;

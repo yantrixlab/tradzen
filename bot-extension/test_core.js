@@ -417,6 +417,11 @@ assert.deepStrictEqual(C.parseOrders('balance/update', { liveBalance: 5 }), []);
   assert.strictEqual(C.pairRead({ trend: -1, watch: [] }, bars([1, 2, 3, 4, 5])).score, 40, 'moving against its trend: the straightness counts half');
   assert.strictEqual(C.pairRead({ trend: 1, range: { top: 5, bottom: 1 } }, bars([1, 2, 3, 4, 5])).trend, 0, 'sideways is no trend');
   assert.deepStrictEqual(C.pairRead(null, []), { score: 0, strength: 0, trend: 0, power: 0, range: false });
+  // too little to read is not "no trend"
+  assert.strictEqual(C.pairRead({ trend: 0, have: 9 }, bars([3, 4, 3])).short, 9);
+  for (const j of [{ trend: 0, have: C.ENOUGH }, { trend: 1, have: 9 }, { range: { top: 2 }, have: 9 }, { trend: 0 }]) assert.strictEqual(C.pairRead(j, bars([3, 4, 3])).short, undefined, JSON.stringify(j));
+  const gaps = (times) => times.map((i) => ({ t: 60 * i }));
+  assert.deepStrictEqual([[], [1], [1, 2, 3], [1, 2, 6, 7], [1, 2, 7, 8]].map((x) => C.unbroken(gaps(x), 60)), [0, 1, 3, 7, 2], 'up to 3 missing candles are read across, as the server does');
 }
 
 // the running candle against the rule

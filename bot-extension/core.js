@@ -461,7 +461,20 @@
     const setup = (list.length ? setupState(j.watch, list[list.length - 1]).score : 0) || 0;
     const against = trend && move && Math.sign(move) !== trend;          // price has been going the other way: that straightness counts half
     const score = Math.round(0.4 * (setupStarted(j.watch) ? setup : setup / 2) + 0.4 * (against ? strength / 2 : strength) + (trend && !blind ? 20 : 0));       // (nor is a trend a point in its favour there)
-    return { score, strength, trend, power: against ? Math.round(strength / 2) : strength, range: !!j.range };
+    const short = !trend && !j.range && j.have < ENOUGH;                     // too little to read is not the same as no trend
+    return { score, strength, trend, power: against ? Math.round(strength / 2) : strength, range: !!j.range, ...(short ? { short: j.have } : {}) };
+  }
+
+  /** Fewer unbroken candles than this and a chart's trend cannot be told (the server does not read across a hole of more than 3 candles). */
+  const ENOUGH = 60;
+  function unbroken(rows, tf) {
+    let n = rows.length ? 1 : 0;
+    for (let i = rows.length - 1; i > 0; i--) {
+      const missing = Math.round((rows[i].t - rows[i - 1].t) / tf) - 1;
+      if (missing > 3) break;
+      n += 1 + Math.max(0, missing);
+    }
+    return n;
   }
 
   /** Pairs in the order to look at them: a clear trend first, the strongest of those first; then no clear trend, then sideways, then the ones not read yet. With `byTrend`
@@ -931,6 +944,6 @@
     return null;
   }
 
-  const api = { exportSettings, readSettings, shareSummary, SHARE_ALERT_KEYS, NO_STOP, clockText, runStats, stopDeadline, autoStop, stopRules, stopProgress, restUntil, trendBroke, lateWindow, lateLimit, missedOpen, atOpen, lostOn, wonOn, leavesOnWin, rankPairs, PAIR_SORTS, KOKORO_VOICES, kokoroVoice, TARGET_KINDS, dayStart, targetOf, rankVoices, pickVoice, pauseReason, expiryPlan, setupState, wickShape, wickRead, timesText, setupStarted, switchCandidates, pairRead, noLimit, leavesPair, RECOVERY, FIB, ladderState, recoveryStake, ladderPlan, recoveryName, DEFAULT_ACCOUNT, DEFAULT_GLOBAL, PROOF, MODES, STAKE_KINDS, normalizeAccount, normalizeConfig, breakEven, wilson, recordOf, proofOf, explain, dayKey, todayStats, decide, settle, parseOrders, pct, money, norm, reportDelta, decisionKey, strategyKey, speech };
+  const api = { exportSettings, readSettings, shareSummary, SHARE_ALERT_KEYS, NO_STOP, clockText, runStats, stopDeadline, autoStop, stopRules, stopProgress, restUntil, trendBroke, lateWindow, lateLimit, missedOpen, atOpen, lostOn, wonOn, leavesOnWin, rankPairs, PAIR_SORTS, KOKORO_VOICES, kokoroVoice, TARGET_KINDS, dayStart, targetOf, rankVoices, pickVoice, pauseReason, expiryPlan, setupState, wickShape, wickRead, timesText, setupStarted, switchCandidates, pairRead, ENOUGH, unbroken, noLimit, leavesPair, RECOVERY, FIB, ladderState, recoveryStake, ladderPlan, recoveryName, DEFAULT_ACCOUNT, DEFAULT_GLOBAL, PROOF, MODES, STAKE_KINDS, normalizeAccount, normalizeConfig, breakEven, wilson, recordOf, proofOf, explain, dayKey, todayStats, decide, settle, parseOrders, pct, money, norm, reportDelta, decisionKey, strategyKey, speech };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.TZB_CORE = api;
 })(typeof window !== 'undefined' ? window : globalThis);
