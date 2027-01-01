@@ -1711,6 +1711,34 @@ class Engine:
             out["signal"]["setup"] = setup
         return out
 
+    def meter_chart(self, d: dict, sym: str, tf: int, candles: list[list[float]]) -> dict | None:
+        """How much of a strategy's rule the candle running NOW meets, for the candle meter on the bot's panel (strategies without zones: their factors are the rule). The last
+        candle given is the running one. Nothing is recorded and nothing is a signal: a signal exists only once the candle has closed (judge_chart)."""
+        spec = d["spec"]
+        series = Series()
+        for t, o, h, l, c in candles:
+            series.put({"t": int(t), "o": o, "h": h, "l": l, "c": c, "n": 1})
+        rows, syn = series.bridged_tail(tf)
+        if len(rows) < 2 or rows[-1]["t"] != int(candles[-1][0]):
+            return None
+        res = self._gap_guard(evaluator.evaluate(spec, evaluator.tail_for(spec, rows, rows[-400:]), {}, {"payout": self.instruments.get(sym, {}).get("payout")}), syn)
+        way = 1 if res.score > 0 else -1 if res.score < 0 else 0
+        ready = res.direction != "SKIP"
+        gates = spec["gates"]
+        parts = [min(1.0, res.agree / max(1, gates["min_agree"]))]
+        if gates.get("min_strength"):
+            parts.append(min(1.0, res.strength / gates["min_strength"]))
+        out = {"side": res.direction if ready else {1: "CALL", -1: "PUT"}.get(way), "ready": ready, "pct": 100 if ready else min(95, int(100 * sum(parts) / len(parts))),
+               "why": str(res.reason)[:140], "note": "",
+               "checks": [{"name": str(f["name"])[:90], "ok": bool(way and abs(f["vote"]) >= evaluator.SIDE_THRESHOLD and f["vote"] * way > 0)} for f in res.factors[:8]]}
+        for it in (x for x in spec.get("indicators", []) if x.get("type") == "trap"):      # Trap Trading works from lines: say which, and which picture it sees
+            seen = evaluator.build_df(evaluator.tail_for(spec, rows, rows[-400:]))
+            an = traptrade.analyse(seen, **{k: v for k, v in it.items() if k in traptrade.DEFAULTS})
+            hit = next((x["why"] for x in an["signals"] if x["i"] == len(seen) - 1), None)
+            lines = [f"{float(v):.6g} {word}" for v, word in ((an["sup"][-1], "below"), (an["res"][-1], "above")) if math.isfinite(v)]
+            out["note"] = traptrade.WHY[hit] if hit else ("Nearest lines: " + ", ".join(lines) + "." if lines else "No line near price yet.")
+        return out
+
     def shift_marks(self, candles: list[list[float]], tf: int, shown: int = 160) -> dict:
         """The zones, signal candles, swings and structure breaks of Structure Shift Zones on candles the caller supplies ([t, o, h, l, c], oldest first): the chart a
         user's own tab holds, for the bot's preview overlay. Nothing is stored and nothing else looks at them."""

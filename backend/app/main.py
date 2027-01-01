@@ -1186,6 +1186,7 @@ class BotChart(BaseModel):
     tf: int = Field(ge=1, le=86400)
     candles: list[tuple[int, float, float, float, float]] = Field(max_length=1000)
     strategy: int | None = None          # given: judge this strategy on the newest candle instead of drawing the preview
+    look: bool = False                   # with strategy: the newest candle is still running, and only what the candle meter shows is wanted
 
 
 @app.post("/api/bot/chart")
@@ -1204,6 +1205,14 @@ async def bot_chart(body: BotChart, request: Request) -> dict:
     out = {"ok": True, "now": time.time(), "symbol": body.symbol, "tf": body.tf}
     if body.strategy is None:
         return {**out, **engine.shift_marks(body.candles, body.tf)}
+    if body.look:
+        if u["role"] != "admin" and not features.can(u, "cap.signals.receive"):
+            return {"ok": False, "why": "your account does not receive signals"}
+        judged = engine.judge_chart(d, body.symbol, body.tf, body.candles[:-1])           # the finished candles: the rule as it stands for the running one
+        judged.update(signal=None, wicks=None)                                            # looking is never a signal
+        if judged["supported"] and judged["watch"] is None:
+            judged["meter"] = engine.meter_chart(d, body.symbol, body.tf, body.candles)
+        return {**out, "look": True, "judged": judged}
     judged = engine.judge_chart(d, body.symbol, body.tf, body.candles)
     if judged["signal"] and not routes_auth.event_visible(u, judged["signal"], features.can, access):
         judged.update(signal=None, wicks=None, dir="SKIP", reason="your account does not receive signals")

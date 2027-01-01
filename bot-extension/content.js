@@ -644,6 +644,39 @@
       if (j.signal && !late && S.cfg.enabled && !S.killed) await handleSignal(j.signal);
     } finally { S.judging = false; render(); }
   }
+  // ------------------------------------------------------------------ the candle meter's own look at the chart
+  /** What is known about the candle running on this chart: the bot's own judgement, else the meter's look. The one with the newest candle wins, then the one with zones. */
+  function meterRead(symbol, tf, key) {
+    const k = `${symbol}|${tf}|${key}`, mine = (x) => x && x.key === k, a = mine(S.judge) ? S.judge : null, b = mine(S.look) ? S.look : null;
+    if (!a || !b) return a || b;
+    if ((a.t || 0) !== (b.t || 0)) return (a.t || 0) > (b.t || 0) ? a : b;
+    return a.watch ? a : b;
+  }
+  /** The meter is there for whatever strategy is picked, running or not. The bot judges only while it runs and only candles it could still trade, so for everything else the
+   *  server is asked for the meter alone. Nothing answered here is ever traded. Zones: once a candle. Other strategies: every 2 s, as the running candle changes their answer. */
+  async function lookChart() {
+    const key = acct().strategies[0], book = window.TZB_BOOK;
+    if (!book || !root || S.ui.min || S.ui.tab !== 'bot' || S.locked || S.looking || S.judging || document.hidden || !/^\d+$/.test(key || '') || Date.now() < (S.lookAfter || 0)) return;
+    const symbol = pageSymbol(), tf = chartNow();
+    if (!symbol || !tf) return;
+    const now = book.now(symbol), rows = book.candles(symbol, tf, 700), closed = rows.filter((c) => c.t + tf <= now), last = closed[closed.length - 1];
+    if (!last || !last.ok) return;
+    const t = last.t + tf, have = meterRead(symbol, tf, key), running = rows.find((r) => r.t === t);
+    if (!running || (have && have.t === t && have.watch)) return;
+    if (S.cfg.enabled && !S.killed && now - t < 2) return;                       // (the candle has just closed: the bot's own question is on its way)
+    const k = `${symbol}|${tf}|${key}`;
+    S.looking = true; S.lookAfter = Date.now() + 2000;
+    try {
+      const res = await send({ t: 'chart', symbol, tf, strategy: +key, look: true, candles: [...closed.slice(-649), running].map((c) => [c.t, c.o, c.h, c.l, c.c]) });
+      const j = res && res.ok && res.look ? res.judged : null;
+      if (j && j.supported) S.look = { ok: true, key: k, symbol, tf, t, dir: j.dir, trend: j.trend, range: j.range || null, watch: Array.isArray(j.watch) ? j.watch : null, wick: j.wick, meter: j.meter || null };
+      else {
+        const why = j ? 'this strategy or timeframe cannot be checked on the chart' : !res ? 'the extension did not answer' : res.ok ? 'your Tradzen server does not have the candle meter yet - deploy the latest version' : res.why || res.err || 'no answer';
+        S.look = { ok: false, key: k, symbol, tf, t, why }; S.lookAfter = Date.now() + 10000;
+      }
+    } finally { S.looking = false; }
+  }
+
   // ------------------------------------------------------------------ late entry at the open price
   /** "Late entry at the open price". A signal whose candle is already running (the bot has just come to this chart, or the last result was slow) is not chased: unless the price
    *  is still at the candle's open or on the good side of it, it waits for the price to come back there, and is placed then. It never comes back in time: no trade. */
@@ -1949,39 +1982,58 @@
 
   // ------------------------------------------------------------------ the setup meter: the running candle against the rule
   let meterHtml = '';
-  /** Written into its own box five times a second, so the panel is not rebuilt under your mouse. Only for a strategy the server sends a watch list for (Structure Shift Zones). */
+  /** Written into its own box five times a second, so the panel is not rebuilt under your mouse. It is there for every strategy, whether the bot is running or not. */
   function paintMeter() {
     if (!root || S.ui.min) return;
     const el = root.querySelector('[data-meter]'); if (!el) return;
     const h = meterNow();
     if (h !== meterHtml) { meterHtml = h; el.innerHTML = h; }
   }
-  /** The meter, with the size of the wick under it: on the candle running now and on the one before. A candle that the long-wick rule speaks for takes the meter over. */
+  /** Why a signal now would not be traded, '' = it would. */
+  const idleWhy = () => (S.killed || !S.cfg.enabled ? 'stopped' : S.ledger.some((t) => t.status === 'open' && t.expireAt > nowS()) ? 'in a trade' : paused() ? 'paused' : S.cfg.tradesPaused ? 'holding its trades' : '');
+  const waiting = (line, title = 'Candle meter') => card('', 'wait', title, line);
+  /** The meter. For zones: with the size of the wick under it, on the candle running now and on the one before (a candle the long-wick rule speaks for takes the meter over). */
   function meterNow() {
-    const html = setupMeter(), j = S.judge;
-    if (!html || !j) return html;
-    const rows = window.TZB_BOOK.candles(j.symbol, j.tf, 6), live = rows.find((r) => r.t === j.t), closed = rows.find((r) => r.t === j.t - j.tf);
-    if (!live) return html;
+    const key = acct().strategies[0], book = window.TZB_BOOK, symbol = pageSymbol(), tf = chartNow();
+    if (!key) return '';                                                        // (the panel already says no strategy is picked)
+    if (!book || !symbol || !tf) return waiting('Waiting for the chart: its pair and timeframe are not read yet.');
+    const j = meterRead(symbol, tf, key);
+    if (!j) return waiting(/^\d+$/.test(key) ? 'Reading this chart… If this stays, press F5 on this Quotex tab.' : 'Reading the strategy list…');
+    if (!j.ok) return waiting(j.why || 'This chart cannot be checked.');
+    if (book.now(symbol) >= j.t + j.tf) return waiting('Checking the candle that just closed…');
+    const rows = book.candles(symbol, tf, 6), live = rows.find((r) => r.t === j.t), closed = rows.find((r) => r.t === j.t - j.tf);
+    if (!live) return waiting('Waiting for the first price of this candle…');
+    if (j.dir === 'CALL' || j.dir === 'PUT') return tradeCard(j, live, closed);
+    if (!j.watch) return j.meter ? factorCard(j.meter, live, closed) : waiting('Reading this candle…');
+    const html = setupMeter(j, live);
     const now = C.wickRead(live, j.wick), was = closed && C.wickShape(closed);
     const line = `<div class="mt-w${now.ready ? ' ok' : ''}">Wick now: <b>${esc(now.text)}</b>${now.ready ? '' : ` · ${esc(now.why)}`}${was && was.side ? `<br>Candle before: ${was.side > 0 ? 'upper' : 'lower'} wick ${C.timesText(was.times)}` : ''}</div>`;
     return html.replace(/<\/div>$/, () => line + '</div>');
   }
-  function setupMeter() {
-    const j = S.judge, book = window.TZB_BOOK;
-    if (!S.cfg.enabled || S.killed || S.ledger.some((t) => t.status === 'open' && t.expireAt > nowS()) || !j || !j.ok || !j.watch || !book || j.symbol !== pageSymbol() || j.tf !== chartNow()) return '';
-    const rows = book.candles(j.symbol, j.tf, 6), live = rows.find((r) => r.t === j.t), closed = rows.find((r) => r.t === j.t - j.tf);
-    if (book.now(j.symbol) >= j.t + j.tf) return card('', 'wait', 'Checking the candle that just closed…', '');
-    const stop = paused();
-    if (j.dir === 'CALL' || j.dir === 'PUT') {                               // the candle before this one was the signal: this one is the trade
-      const up = j.dir === 'CALL';
-      const why = stop ? 'the bot is paused (see above).' : S.skip && S.skip.symbol === j.symbol && S.skip.t === j.t ? S.skip.why : '';
-      return card(up ? 'up' : 'dn', 'trade', `${up ? '▲ CALL' : '▼ PUT'} signal${why ? ': not traded' : ''}`, why ? 'Not traded: ' + why : 'The signal candle has closed. This is the trade candle.',
-        picture({ dir: j.dir, signal: closed, trade: live }), 100);
-    }
+  /** The candle before this one was the signal: this one is the trade. */
+  function tradeCard(j, live, closed) {
+    const up = j.dir === 'CALL', taken = S.ledger.some((t) => t.status === 'open' && t.symbol === j.symbol && t.ts >= j.t - 3), idle = taken ? '' : idleWhy();
+    const why = taken ? '' : idle ? `the bot is ${idle}.` : S.skip && S.skip.symbol === j.symbol && S.skip.t === j.t ? S.skip.why : '';
+    return card(up ? 'up' : 'dn', 'trade', `${up ? '▲ CALL' : '▼ PUT'} signal${why ? ': not traded' : ''}`, why ? 'Not traded: ' + why : 'The signal candle has closed. This is the trade candle.',
+      picture({ dir: j.dir, signal: closed, trade: live }), 100);
+  }
+  /** A strategy without zones: its factors are the rule, and the server says how many of them the running candle meets. */
+  function factorCard(m, live, closed) {
+    const up = m.side === 'CALL', idle = idleWhy();
+    const title = m.side ? `${up ? '▲ CALL' : '▼ PUT'} ${m.ready ? 'ready' : 'building'}` : 'Nothing can signal yet';
+    const line = !m.ready ? (m.why ? m.why.charAt(0).toUpperCase() + m.why.slice(1) + '.' : 'Watching this candle.')
+      : idle ? `Ready, but the bot is ${idle} and will not trade it.` : `If it closes like this, the bot ${up ? 'buys' : 'sells'} at the next open.`;
+    const chips = `<div class="mt-ch">${(m.checks || []).map((c) => `<span class="${c.ok ? 'ok' : ''}">${c.ok ? '✓' : '○'} ${esc(c.name)}</span>`).join('')}</div>`;
+    return card(m.side ? (up ? 'up' : 'dn') : '', m.ready ? 'ready' : m.side ? 'building' : 'none', title, line,
+      picture({ dir: m.side, beat: closed, beatName: 'last', signal: live }) + chips + (m.note ? `<div class="mt-f">${esc(m.note)}</div>` : '')
+      + '<div class="mt-f">How much of your rule this candle meets now. Not a chance of winning.</div>', m.pct);
+  }
+  function setupMeter(j, live) {
+    const idle = idleWhy(), stop = idle ? `Ready, but the bot is ${idle} and will not trade it.` : '';
     const wick = C.wickRead(live, j.wick);
     if (wick.ready) {                                                        // the long wick has the last word on this candle
       const call = wick.dir === 'CALL';
-      return card(call ? 'up' : 'dn', 'ready', `${call ? '▲ CALL' : '▼ PUT'} ready: long wick`, stop ? 'Ready, but the bot is paused and will not trade it.' : `If it closes like this, the bot ${call ? 'buys' : 'sells'} at the next open.`,
+      return card(call ? 'up' : 'dn', 'ready', `${call ? '▲ CALL' : '▼ PUT'} ready: long wick`, stop || `If it closes like this, the bot ${call ? 'buys' : 'sells'} at the next open.`,
         picture({ dir: wick.dir, signal: live }) + `<div class="mt-f">How much of your rule this candle meets now. Not a chance of winning.</div>`, 100);
     }
     const s = C.setupState(j.watch, live), up = s.dir === 'CALL', w = s.item;
@@ -1993,7 +2045,7 @@
     const level = price(w.level), word = up ? 'above' : 'below';
     const title = s.stage === 'both' ? 'Both sides at once: no signal' : `${up ? '▲ CALL' : '▼ PUT'} ${s.stage === 'ready' ? 'ready' : s.stage === 'building' ? 'building' : 'waiting'}`;
     const byWick = s.reach !== null && s.reach !== undefined && !s.covered ? ` Or the wick reaches ${price(s.reach)}.` : '';
-    const need = s.stage === 'ready' ? (stop ? 'Ready, but the bot is paused and will not trade it.' : `${s.solid || s.rejected ? 'If it closes like this' : `Its wick covers ${Math.floor(s.covers * 100)}%. If it closes ${up ? 'green' : 'red'}`}, the bot ${up ? 'buys' : 'sells'} at the next open.`)
+    const need = s.stage === 'ready' ? (stop || `${s.solid || s.rejected ? 'If it closes like this' : `Its wick covers ${Math.floor(s.covers * 100)}%. If it closes ${up ? 'green' : 'red'}`}, the bot ${up ? 'buys' : 'sells'} at the next open.`)
       : s.stage === 'both' ? 'Strength both ways is indecision.'
       : s.first ? (s.stage === 'waiting' ? `Needs a strong ${up ? 'green' : 'red'} candle.` : !s.checks.find((c) => c.k === 'wick').ok ? 'The wick pointing back is too long.' : 'The body is still too small.')
       : s.stage === 'waiting' ? `Needs a ${up ? 'green' : 'red'} candle that closes ${word} ${level}.${byWick}`
@@ -2009,7 +2061,7 @@
     const colour = up ? 'green' : 'red', swing = up ? 'swing high' : 'swing low';
     if (w.kind === 'edge') {
       const end = up ? 'bottom' : 'top', line = s.stage === 'both' ? 'Strength both ways is indecision.'
-        : s.stage === 'ready' ? (stop ? 'Ready, but the bot is paused and will not trade it.' : `Price is turning at the ${end} of the range. If it closes like this, the bot ${up ? 'buys' : 'sells'} at the next open.`)
+        : s.stage === 'ready' ? (stop || `Price is turning at the ${end} of the range. If it closes like this, the bot ${up ? 'buys' : 'sells'} at the next open.`)
         : !s.reached ? (w.sweep ? `Needs a break that fails: price ${up ? 'below' : 'above'} ${price(w.reach)}, then a strong ${colour} candle closing back inside.` : `Needs to come ${up ? 'down' : 'up'} to ${price(w.reach)} first, then a strong ${colour} candle.`) : !s.inside && (up ? live.c > w.room : live.c < w.room) ? `Already too far from the ${end}: the middle is not traded.`
           : `At the ${end} of the range: needs a strong ${colour} candle.`;
       return card(up ? 'up' : 'dn', s.stage, title, line,
@@ -2017,7 +2069,7 @@
         + `<div class="mt-f">How much of your rule this candle meets now. Not a chance of winning. ${esc(trend)}</div>`, s.score);
     }
     const need = s.stage === 'both' ? 'Strength both ways is indecision.'
-      : s.stage === 'ready' ? (stop ? 'Ready, but the bot is paused and will not trade it.' : `${rejected ? (up ? 'Buyers' : 'Sellers') + ' took the zone and ' + (up ? 'sellers' : 'buyers') + ' could not answer' : momentum ? (up ? 'Buyers' : 'Sellers') + ' are still in charge' : lower ? 'A new ' + (up ? 'lower low' : 'higher high') + ' in the pullback' : turn ? 'The pullback is over' : pin ? 'The pin bar wick is filled' : kept ?'The old ' + swing + ' held' : take ? (up ? 'Buyers' : 'Sellers') + ' took the whole bounce back' : brk ? 'The weak bounce is failing' : follow ? (up ? 'Buyers' : 'Sellers') + ' answered the filled pullback' : filled ? `The last ${up ? 'green' : 'red'} candle is filled to its open` : retest ? 'The old ' + swing + ' held' : `The last ${what} ${w.what === 'two' ? 'are' : 'is'} filled`}. If it closes like this, the bot ${up ? 'buys' : 'sells'} at the next open.`)
+      : s.stage === 'ready' ? (stop || `${rejected ? (up ? 'Buyers' : 'Sellers') + ' took the zone and ' + (up ? 'sellers' : 'buyers') + ' could not answer' : momentum ? (up ? 'Buyers' : 'Sellers') + ' are still in charge' : lower ? 'A new ' + (up ? 'lower low' : 'higher high') + ' in the pullback' : turn ? 'The pullback is over' : pin ? 'The pin bar wick is filled' : kept ?'The old ' + swing + ' held' : take ? (up ? 'Buyers' : 'Sellers') + ' took the whole bounce back' : brk ? 'The weak bounce is failing' : follow ? (up ? 'Buyers' : 'Sellers') + ' answered the filled pullback' : filled ? `The last ${up ? 'green' : 'red'} candle is filled to its open` : retest ? 'The old ' + swing + ' held' : `The last ${what} ${w.what === 'two' ? 'are' : 'is'} filled`}. If it closes like this, the bot ${up ? 'buys' : 'sells'} at the next open.`)
       : rejected ? `${up ? 'A green candle engulfed one at demand' : 'A red candle engulfed one at supply'}: a ${up ? 'red' : 'green'} one that stays ${up ? 'above' : 'below'} ${price(w.level)} without a new ${up ? 'low' : 'high'} ${up ? 'buys' : 'sells'}.`
       : s.wall ? `Price is in the ${up ? 'sellers\' zone at the last lower high' : 'buyers\' zone at the last higher low'}: no ${s.dir} unless it closes ${up ? 'above' : 'below'} ${price(s.wall[up ? 1 : 0])}.`
       : momentum && w.grip ? `${up ? 'Buyers' : 'Sellers'} are taking over after the ${up ? 'fall' : 'rise'}: a firm ${colour} candle closing ${up ? 'above' : 'below'} ${price(w.level)} goes with them.`
@@ -2063,7 +2115,7 @@
     }
     const tx = beat ? 200 : 170;
     if (trade) s += candle(trade, tx) + `<text x="${tx}" y="92">trade candle</text>`;
-    else s += `<rect x="${tx - 11}" width="22" y="22" height="40" rx="3" fill="none" stroke="#8a94a8" stroke-dasharray="3 3"/><text x="${tx}" y="47" class="ar" fill="${up ? '#3ddc1f' : '#ff5c64'}">${up ? '▲' : '▼'}</text><text x="${tx}" y="92">trade</text>`;
+    else s += `<rect x="${tx - 11}" width="22" y="22" height="40" rx="3" fill="none" stroke="#8a94a8" stroke-dasharray="3 3"/><text x="${tx}" y="47" class="ar" fill="${!dir ? '#8a94a8' : up ? '#3ddc1f' : '#ff5c64'}">${!dir ? '?' : up ? '▲' : '▼'}</text><text x="${tx}" y="92">trade</text>`;
     return s + '</svg>';
   }
 
@@ -2347,8 +2399,9 @@
     setInterval(() => { recoveryAtOpen().catch(() => {}); }, 100);
     setInterval(() => { tidyTabs().catch(() => {}); }, 1000);
     setInterval(() => { try { paintMeter(); } catch (_) { /* the next one */ } }, 200);
+    setInterval(() => { lookChart().catch(() => {}); }, 500);
     setInterval(() => { report().catch(() => {}); }, 4000);
-    window.__tzb = { moodNow, stopScan, scanMore, leavePair, checkAccess, earlyEntry, lateEntry, recoveryAtOpen, scanPairs, tidyTabs, paintMeter, betterPrice, judgeChart, playBeam, toast, testTap, paintLive, voice, S, decideNow, handleSignal, onHook, poll, tick, report, render, loadStrategies, kill, setEnabled, setTradesPaused, chooseAccount, fire, prepare };      // for the tests and for debugging in the console
+    window.__tzb = { lookChart, moodNow, stopScan, scanMore, leavePair, checkAccess, earlyEntry, lateEntry, recoveryAtOpen, scanPairs, tidyTabs, paintMeter, betterPrice, judgeChart, playBeam, toast, testTap, paintLive, voice, S, decideNow, handleSignal, onHook, poll, tick, report, render, loadStrategies, kill, setEnabled, setTradesPaused, chooseAccount, fire, prepare };      // for the tests and for debugging in the console
     render(true);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();

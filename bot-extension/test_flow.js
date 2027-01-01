@@ -70,6 +70,25 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     assert(!over() && p.mem.tzbPreview === false && /Show zones/.test(btn().textContent));
   }
 
+  // ---- 0c. the candle meter is there with the bot stopped, for a strategy without zones too: its own look at the chart, never a trade
+  {
+    const p = await start(), meter = () => { p.bot.paintMeter(); return p.d.getElementById('tzb-host').shadowRoot.querySelector('[data-meter]').textContent; };
+    const min = Math.floor(NOW() / 60) * 60, rows = [5, 4, 3, 2, 1].map((n) => [min - 60 * n, 1, 1.1, 1.2, 0.9, 20, min - 60 * n + 59]);
+    let asked = null, answer = { ok: true, look: true, judged: { supported: true, dir: 'SKIP', trend: null, watch: null, wick: null, signal: null, meter: { side: 'PUT', ready: true, pct: 100, why: '', note: 'Nearest lines: 1.2 above.', checks: [{ name: 'Trap at a line', ok: true }] } } };
+    p.state.judge = (m) => { if (m.look) asked = JSON.parse(JSON.stringify(m)); return answer; };
+    assert.strictEqual(p.bot.S.cfg.enabled, false);
+    p.w.TZB_BOOK.history('NZDCHF_otc', 60, rows, [[NOW(), 1.15]]);
+    Object.defineProperty(p.d, 'hidden', { configurable: true, get: () => false });
+    p.bot.render(true); p.bot.S.lookAfter = 0; await p.bot.lookChart(); await sleep(20);
+    assert(asked, 'the meter asks for itself');
+    assert.strictEqual(asked.candles.at(-1)[0], min, 'with the running candle');
+    assert(/PUT ready/.test(meter()) && /the bot is stopped/.test(meter()) && /Trap at a line/.test(meter()) && /Nearest lines/.test(meter()), meter());
+    // a server without the meter says so
+    answer = { ok: true, judged: { supported: true, dir: 'SKIP' } }; p.bot.S.look = null; p.bot.S.lookAfter = 0; await p.bot.lookChart();
+    assert(/deploy the latest version/.test(meter()), meter());
+    assert.strictEqual(p.log.buy + p.log.sell, 0, 'looking never trades');
+  }
+
   // ---- 0a. settings kept with the account: asked for when the page loads, and what comes back is shown at once
   {
     const p = await start(), shadow = () => p.d.getElementById('tzb-host').shadowRoot, c = () => shadow().getElementById('c');
@@ -1229,7 +1248,13 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     p.bot.S.judge = { ...p.bot.S.judge, wick: { ...p.bot.S.judge.wick, x: 0.1, other: 100 } };
     text = meter(); assert(/(CALL|PUT) ready: long wick/.test(text) && /Wick now: upper wick/.test(text) && /Not a chance of winning/.test(text), text);
     p.bot.S.judge = { ...p.bot.S.judge, wick: null }; text = meter(); assert(/Nothing can signal/.test(text) && /Wick now:/.test(text), text);
-    p.bot.S.judge = { ...p.bot.S.judge, dir: 'SKIP', watch: null }; assert.strictEqual(meter(), '', 'a strategy without zones has no meter');
+    // a strategy without zones: its factors are the rule, worked out by the server on the running candle
+    const factors = { side: 'CALL', ready: false, pct: 50, why: 'only 1 factor(s) agree (need 2)', note: '', checks: [{ name: 'Band re-entry', ok: true }, { name: 'RSI exit', ok: false }] };
+    p.bot.S.judge = { ...p.bot.S.judge, dir: 'SKIP', watch: null, meter: factors }; p.bot.S.look = null; text = meter();
+    assert(/CALL building/.test(text) && /50%/.test(text) && /Only 1 factor/.test(text) && /✓ Band re-entry/.test(text) && /○ RSI exit/.test(text) && /Not a chance of winning/.test(text), text);
+    p.bot.S.judge.meter = { ...factors, ready: true, pct: 100 }; text = meter(); assert(/CALL ready/.test(text) && /bot buys at the next open/.test(text), text);
+    // it stays whatever the bot is doing: stopped, it says so
+    const running = p.bot.S.cfg.enabled; p.bot.S.cfg.enabled = false; text = meter(); assert(/CALL ready/.test(text) && /the bot is stopped/.test(text), text); p.bot.S.cfg.enabled = running;
     assert.strictEqual(p.log.buy, 0, 'the meter never trades');
 
     // the wait: a tenth of the signal candle's range better than the open, else it is taken anyway

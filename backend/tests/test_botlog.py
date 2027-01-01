@@ -324,6 +324,19 @@ def _preview_route_checks():
     judged = ext.post(url, json={**body, "strategy": sid}, headers={**tok, **H}).json()
     assert judged["ok"] and judged["judged"]["supported"] and judged["judged"]["signal"] is None and "zones" not in judged, judged
     assert ext.post(url, json={**body, "strategy": 999999}, headers={**tok, **H}).json()["ok"] is False
+    # the candle meter: the newest candle is still running. Zones are read from the finished ones; any other strategy says how much of its rule the running one meets
+    long = {**body, "candles": [[1_700_000_010 + 15 * i, 1.0 + i % 7 * 0.01, 1.2, 0.9, 1.05 + i % 5 * 0.01] for i in range(90)], "look": True}
+    zones = ext.post(url, json={**long, "strategy": sid}, headers={**tok, **H}).json()
+    assert zones["look"] is True and zones["judged"]["watch"] is not None and "meter" not in zones["judged"] and zones["judged"]["signal"] is None, zones
+    assert zones["judged"]["t"] == long["candles"][-2][0], "judged on the finished candles"
+    for key in ("trap-trading", "confluence-5"):
+        other = next(s["id"] for s in adm.get("/api/strategies").json() if s["key"] == key)
+        assert adm.put(f"/api/strategies/{other}/bot", json={"on": True}, headers=H).status_code == 200
+        got = ext.post(url, json={**long, "strategy": other}, headers={**tok, **H}).json()
+        meter = got["judged"]["meter"]
+        assert got["judged"]["signal"] is None and 0 <= meter["pct"] <= 100 and meter["side"] in (None, "CALL", "PUT") and meter["checks"] and all(c["name"] for c in meter["checks"]), got
+        assert bool(meter["note"]) is (key == "trap-trading"), meter
+    assert ("NZDJPY_otc", 15) not in main.engine.series, "looking stores nothing"
     assert ("NZDJPY_otc", 15) not in main.engine.series, "the candles sent for the preview are not stored"
     assert ext.post(url, json={**body, "symbol": "bad name!"}, headers={**tok, **H}).status_code == 422
     assert ext.post(url, json={**body, "candles": [[1, 0, 1, 1, 1]]}, headers={**tok, **H}).status_code == 400
