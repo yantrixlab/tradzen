@@ -5,7 +5,7 @@ const fs = require('fs');
 const { build, JSDOM } = require('./test_fixture.js');
 if (!JSDOM) { console.log('flow tests skipped (jsdom not installed; set JSDOM_PATH)'); process.exit(0); }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const code = ['indicators-core.js', 'core.js', 'page.js', 'book.js', 'preview.js', 'content.js'].map((f) => fs.readFileSync(__dirname + '/' + f, 'utf8'));
+const code = ['face.js', 'indicators-core.js', 'core.js', 'page.js', 'book.js', 'preview.js', 'content.js'].map((f) => fs.readFileSync(__dirname + '/' + f, 'utf8'));
 
 const NOW = () => Date.now() / 1000;
 const signal = (o = {}) => ({
@@ -1570,6 +1570,23 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     assert(!/SKIPPED|NZD\/USD/.test(card()), 'not told again: ' + card());
     assert.strictEqual(p.bot.S.decisions.length, logged + 1, 'the log still has it');
     assert.strictEqual(p.log.buy + p.log.sell, 0);
+  }
+
+  // ---- 19. the face on the card: each thing the bot does has its own eyes
+  {
+    const p = await start({ cfg: { account: 'demo', demo: { mode: 'auto', proof: 'off' } } });
+    const mood = () => p.bot.moodNow();
+    assert.strictEqual(mood(), 'sleep', 'stopped'); await p.bot.setEnabled(true); assert.strictEqual(mood(), 'scan');
+    const trade = { account: 'demo', status: 'open', side: 'CALL', stake: 1, ts: NOW(), expireAt: NOW() + 40 };
+    p.bot.S.ledger.push(trade); assert.strictEqual(mood(), 'watch');
+    trade.step = 2; assert.strictEqual(mood(), 'fight'); trade.expireAt = NOW() + 5; assert.strictEqual(mood(), 'tense');
+    Object.assign(trade, { status: 'loss', net: -1 }); p.bot.S.result = { ...trade, until: Date.now() + 12000 }; assert.strictEqual(mood(), 'sad');
+    trade.status = p.bot.S.result.status = 'win'; assert.strictEqual(mood(), 'happy');
+    p.bot.S.ledger.push({ ...trade }, { ...trade }); assert.strictEqual(mood(), 'party', 'three wins in a row');
+    p.bot.render(true);
+    const canvas = p.w.document.getElementById('tzb-host').shadowRoot.querySelector('[data-face] canvas.face');
+    assert(canvas && canvas.dataset.mood === 'party', 'the face is on the card');
+    p.bot.render(true); assert.strictEqual(p.w.document.getElementById('tzb-host').shadowRoot.querySelector('[data-face] canvas.face'), canvas, 'the same canvas goes back into the redrawn card');
   }
 
   console.log('flow tests passed');

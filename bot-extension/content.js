@@ -1463,6 +1463,7 @@
   .pay{flex:none;font-size:12px;font-weight:800;color:var(--up);font-variant-numeric:tabular-nums}.pay.low{color:var(--am)}
   .meta{margin-top:3px;font-size:11px;line-height:1.6;color:var(--mut)}.meta .tr{margin-right:6px}.meta i,.sig .row i{font-style:normal;white-space:nowrap}
   .now{margin-top:9px;padding-top:9px;border-top:1px solid var(--line)}
+  .faced{display:flex;align-items:center;gap:11px}.botface{flex:none;width:100px;height:92px;margin:-4px 0 -4px -5px}.botface canvas{display:block}.fw{flex:1;min-width:0}.botface+.fw>.row{flex-direction:column;align-items:flex-start;gap:3px}
   .act{font-size:17px;font-weight:800;letter-spacing:-.015em}.act .amt{margin-left:7px;font-size:14px;font-weight:700;color:var(--tx);font-variant-numeric:tabular-nums}
   .act.st{color:#b4bccd}.act.scan{color:#a5e4ff}.act.bad{color:var(--dn)}.act.ask{color:var(--am)}.act.open{color:#6aa8ff}.act.work{color:#8fdcff}
   .tm{display:flex;align-items:baseline;gap:7px;flex:none}.tm small{font-size:10.5px;color:var(--mut)}.clock{font-size:17px;font-weight:750;letter-spacing:-.01em;font-variant-numeric:tabular-nums}
@@ -1648,11 +1649,12 @@
       snap.balance !== null ? `<span title="Balance on this page">bal ${C.money(snap.balance)}</span>` : ''].filter(Boolean).map((x) => `<i>${x}</i>`).join(' · ');
     let h = `<div class="card hero pc stg" style="--i:1"><div class="row"><div class="pn ${S.pairFresh ? 'fresh' : ''}" title="The pair open on this page">${snap.pair ? esc(snap.pair) : '<span class="mut">No pair detected</span>'}</div><span class="pay ${lowPay ? 'low' : ''}" title="${lowPay ? 'Below your lowest payout: signals on this pair are skipped' : 'Payout'}">${pay ? '+' + pay + '%' : 'payout –'}</span></div>
       <div class="meta">${snap.pair ? trendTag(readOf(snap.pair)) : ''}${bits}</div>`;
-    // ---- now: the open trade and its own clock, else what the bot is doing and the candle's clock
+    // ---- now: the robot's face, then the open trade and its own clock, else what the bot is doing and the candle's clock
+    const faced = `<div class="faced">${window.TZB_FACE ? '<span class="botface" data-face></span>' : ''}<div class="fw">`;
     if (open) {
       const up = open.side === 'CALL';
-      h += `<div class="now"><div class="row"><span class="act ${up ? 'up' : 'dn'}">${up ? '▲' : '▼'} ${esc(open.side)}<span class="amt">${C.money(open.stake)}</span></span><span class="tm"><small>${state[0]}</small><span class="clock" data-live="left" data-t1="${open.expireAt}"></span></span></div>${elsewhere(open.symbol, open.name) ? `<div class="msg">on ${esc(open.name || open.symbol)}</div>` : ''}<div class="bar tt ${up ? '' : 'd'}"><i data-live="fill" data-t0="${open.ts}" data-t1="${open.expireAt}"></i></div>`;
-    } else h += `<div class="now"><div class="row"><span class="act st ${state[1]}">${state[0]}</span><span class="tm"><small>${tfLabel(tf)} candle</small><span class="clock" data-live="cleft"></span></span></div><div class="bar"><i data-live="cfill"></i></div>`;
+      h += `<div class="now">${faced}<div class="row"><span class="act ${up ? 'up' : 'dn'}">${up ? '▲' : '▼'} ${esc(open.side)}<span class="amt">${C.money(open.stake)}</span></span><span class="tm"><small>${state[0]}</small><span class="clock" data-live="left" data-t1="${open.expireAt}"></span></span></div>${elsewhere(open.symbol, open.name) ? `<div class="msg">on ${esc(open.name || open.symbol)}</div>` : ''}<div class="bar tt ${up ? '' : 'd'}"><i data-live="fill" data-t0="${open.ts}" data-t1="${open.expireAt}"></i></div></div></div>`;
+    } else h += `<div class="now">${faced}<div class="row"><span class="act st ${state[1]}">${state[0]}</span><span class="tm"><small>${tfLabel(tf)} candle</small><span class="clock" data-live="cleft"></span></span></div><div class="bar"><i data-live="cfill"></i></div></div></div>`;
     // ---- the status words, unless the card already says them
     const cur = S.current, ex = cur && (cur.d.explain || C.explain(cur.ev, cur.ev.payout)), said = S.status.text || '', tone = S.status.tone;
     const again = /^(Waiting for a signal…|Stopped\.)$/.test(said) || (open && (tone === 'open' || tone === 'work')) || (cur && cur.d.action !== 'trade' && cur.d.why && said.endsWith(cur.d.why)) || (S.result && (tone === 'win' || tone === 'bad') && said.startsWith(S.result.status.toUpperCase()));
@@ -2098,7 +2100,38 @@
     }
   }
   /** Everything that counts with the clock is painted here, once a second, without redrawing the panel (so an open drop-down or a field you are typing in is left alone). */
+  // ------------------------------------------------------------------ the robot's face: its eyes show what the bot is doing
+  let face = null;
+  const winsInARow = () => {
+    let n = 0;
+    for (let i = S.ledger.length - 1; i >= 0; i--) { const x = S.ledger[i]; if (x.account !== S.cfg.account || x.test || x.status === 'open') continue; if (x.status !== 'win') break; n++; }
+    return n;
+  };
+  /** How the robot on the card feels. A result is shown for a moment even if the next trade is already on, and longer if nothing else is going on. */
+  function moodNow() {
+    if (S.killed) return 'sleep';
+    const t = nowS(), open = S.ledger.find((x) => x.status === 'open' && x.account === S.cfg.account && x.expireAt > t - 5);
+    const res = S.result && S.result.account === S.cfg.account && (S.result.status === 'win' || S.result.status === 'loss') ? S.result : null;
+    if (res && (!open || res.until - Date.now() > 8000)) return res.status === 'loss' ? 'sad' : winsInARow() >= 3 ? 'party' : 'happy';
+    if (open) return open.expireAt - t <= 10 ? 'tense' : open.step > 0 ? 'fight' : 'watch';
+    if (!S.cfg.enabled) return 'sleep';
+    if (S.awaiting) return 'alert';
+    if (S.busyExec) return 'watch';
+    if (paused() || S.cfg.tradesPaused) return 'rest';
+    if (S.hunt || S.switching) return 'search';
+    return ladderNow().step > 0 ? 'fight' : 'scan';
+  }
+  /** The face is one canvas that is moved into the card each time the card is drawn again, so it goes on animating. */
+  function paintFace() {
+    const slot = root && root.querySelector('[data-face]');
+    if (!slot || !window.TZB_FACE) return;
+    if (!face) face = window.TZB_FACE.create(document, { width: 100, calm: () => S.ui.motion === 'system' });
+    if (face.el.parentNode !== slot) slot.appendChild(face.el);
+    face.set(moodNow());
+  }
+
   function paintLive() {
+    paintFace();
     if (!root) return;
     const n = nowS(), tf = candleTf(), into = n % tf, rem = tf - into;
     root.querySelectorAll('[data-live]').forEach((el) => {
@@ -2289,7 +2322,7 @@
     setInterval(() => { tidyTabs().catch(() => {}); }, 1000);
     setInterval(() => { try { paintMeter(); } catch (_) { /* the next one */ } }, 200);
     setInterval(() => { report().catch(() => {}); }, 4000);
-    window.__tzb = { stopScan, scanMore, leavePair, checkAccess, earlyEntry, lateEntry, recoveryAtOpen, scanPairs, tidyTabs, paintMeter, betterPrice, judgeChart, playBeam, toast, testTap, paintLive, voice, S, decideNow, handleSignal, onHook, poll, tick, report, render, loadStrategies, kill, setEnabled, setTradesPaused, chooseAccount, fire, prepare };      // for the tests and for debugging in the console
+    window.__tzb = { moodNow, stopScan, scanMore, leavePair, checkAccess, earlyEntry, lateEntry, recoveryAtOpen, scanPairs, tidyTabs, paintMeter, betterPrice, judgeChart, playBeam, toast, testTap, paintLive, voice, S, decideNow, handleSignal, onHook, poll, tick, report, render, loadStrategies, kill, setEnabled, setTradesPaused, chooseAccount, fire, prepare };      // for the tests and for debugging in the console
     render(true);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
