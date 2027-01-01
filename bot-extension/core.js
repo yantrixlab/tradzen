@@ -23,13 +23,16 @@
   const TIME_MODES = ['auto', 'clock', 'timer'];              // Quotex's time box: as it stands / the clock time the trade ends / a duration
   const FIB = [1, 2, 3, 5];                                    // Fibonacci: times the first stake, for the first trade and steps 1 to 3
 
+  // "Auto stop", all off: run for N minutes, stop at a clock time, after wins / losses (in all or in a row) or trades, at a profit, a loss or a balance
+  const NO_STOP = { stopMinutes: 0, stopAt: '', stopWins: 0, stopLosses: 0, stopWinRow: 0, stopLossRow: 0, stopTrades: 0, stopProfit: 0, stopLoss: 0, stopBalanceHigh: 0, stopBalanceLow: 0, stopFinish: false };
+
   const DEFAULT_ACCOUNT = {
-    demo: {
+    demo: { ...NO_STOP,
       mode: 'auto', stakeKind: 'fixed', stake: 1, stakePct: 1, maxStake: 10, maxStakePct: 100, recovery: 'off', mtgSteps: 1, mtgWhen: 'next', mtgAim: 'loss', mtgAtOpen: true, mtgSwitch: false, mtgSwitchAt: 2, mtgSwitchEach: true, winSwitch: false, winSwitchAt: 1, lateEntry: true,
       timeMode: 'auto', autoSwitch: false, switchAfter: 3, winRest: true, trendOnly: true, closeTabs: true, waitPrice: false, waitSec: 3, earlyEntry: false, earlySec: 1, testing: false, proof: 'off', minSample: 30, minPayout: 70, tiers: 'AB', otc: true, live: true, allow: '', block: '', strategies: [],
       maxTrades: 50, maxLosses: 5, dailyLoss: 0, targetKind: 'amount', dailyTarget: 0, dailyTargetPct: 0, cooldown: 0, maxLate: 8, followGuard: true, followChart: true, expiry: 'candle', expirySec: 60,
     },
-    live: {
+    live: { ...NO_STOP,
       mode: 'confirm', stakeKind: 'fixed', stake: 1, stakePct: 1, maxStake: 2, maxStakePct: 2, recovery: 'off', mtgSteps: 1, mtgWhen: 'next', mtgAim: 'loss', mtgAtOpen: false, mtgSwitch: false, mtgSwitchAt: 2, mtgSwitchEach: true, winSwitch: false, winSwitchAt: 1, lateEntry: false,
       timeMode: 'auto', autoSwitch: false, switchAfter: 3, winRest: true, trendOnly: true, closeTabs: true, waitPrice: false, waitSec: 3, earlyEntry: false, earlySec: 1, testing: false, proof: 'proven', minSample: 100, minPayout: 80, tiers: 'A', otc: true, live: true, allow: '', block: '', strategies: [],
       maxTrades: 10, maxLosses: 2, dailyLoss: 5, targetKind: 'amount', dailyTarget: 0, dailyTargetPct: 0, cooldown: 60, maxLate: 6, followGuard: true, followChart: true, expiry: 'candle', expirySec: 60,
@@ -88,6 +91,10 @@
       maxTrades: Math.round(num(r.maxTrades, d.maxTrades, 0, 10000)), maxLosses: Math.round(num(r.maxLosses, d.maxLosses, 0, 1000)),
       dailyLoss: num(r.dailyLoss, d.dailyLoss, 0, 1e9), targetKind: oneOf(r.targetKind, TARGET_KINDS, d.targetKind), dailyTarget: num(r.dailyTarget, d.dailyTarget, 0, 1e9), dailyTargetPct: num(r.dailyTargetPct, d.dailyTargetPct, 0, 1000), cooldown: Math.round(num(r.cooldown, d.cooldown, 0, 86400)),
       maxLate: num(r.maxLate, d.maxLate, 1, 60), followGuard: bool(r.followGuard, d.followGuard), followChart: bool(r.followChart, d.followChart), expiry: oneOf(r.expiry, ['candle', 'fixed'], d.expiry), expirySec: Math.round(num(r.expirySec, d.expirySec, 5, 3600)),
+      stopMinutes: Math.round(num(r.stopMinutes, d.stopMinutes, 0, 10080)), stopAt: clockText(r.stopAt), stopFinish: bool(r.stopFinish, d.stopFinish),
+      stopWins: Math.round(num(r.stopWins, d.stopWins, 0, 10000)), stopLosses: Math.round(num(r.stopLosses, d.stopLosses, 0, 10000)), stopWinRow: Math.round(num(r.stopWinRow, d.stopWinRow, 0, 1000)),
+      stopLossRow: Math.round(num(r.stopLossRow, d.stopLossRow, 0, 1000)), stopTrades: Math.round(num(r.stopTrades, d.stopTrades, 0, 10000)), stopProfit: num(r.stopProfit, d.stopProfit, 0, 1e9),
+      stopLoss: num(r.stopLoss, d.stopLoss, 0, 1e9), stopBalanceHigh: num(r.stopBalanceHigh, d.stopBalanceHigh, 0, 1e12), stopBalanceLow: num(r.stopBalanceLow, d.stopBalanceLow, 0, 1e12),
     };
     if (out.mtgSteps === 0 && out.recovery === 'fib') out.mtgSteps = 3;                       // the Fibonacci sequence here ends at step 3
     if (out.maxStake < out.stake && out.stakeKind === 'fixed') out.maxStake = out.stake;      // a stake above its own cap would be silently cut: make the cap follow instead
@@ -791,6 +798,61 @@
     return z ? { stage: 'zone', dir: z.dir, score: null, item: z, checks: [] } : { stage: 'none', dir: null, score: null, item: null, checks: [] };
   }
 
+  // ------------------------------------------------------------------ "Auto stop": the running bot stops on its own
+  /** "9:30" or "21.05" as "09:30" and "21:05"; anything else is no time. */
+  function clockText(v) {
+    const m = /^\s*([01]?\d|2[0-3])\s*[:.]\s*([0-5]\d)\s*$/.exec(String(v === null || v === undefined ? '' : v));
+    return m ? `${m[1].padStart(2, '0')}:${m[2]}` : '';
+  }
+  /** The first time after `since` that this computer's clock shows `hhmm`. */
+  function clockAfter(hhmm, since) {
+    const [h, m] = hhmm.split(':').map(Number), d = new Date(since * 1000);
+    d.setHours(h, m, 0, 0);
+    if (d.getTime() / 1000 <= since) d.setDate(d.getDate() + 1);
+    return d.getTime() / 1000;
+  }
+  const many = (n, one, more) => `${n} ${n === 1 ? one : more || one + 's'}`;
+  const minutesText = (m) => (m % 60 === 0 ? many(m / 60, 'hour') : many(m, 'minute'));
+  const STOP_COUNTS = [                                         // the setting, the figure of the run it is held against, in words
+    ['stopWins', 'wins', 'wins', (n) => many(n, 'win')], ['stopLosses', 'losses', 'losses', (n) => many(n, 'loss', 'losses')], ['stopWinRow', 'winRow', 'wins in a row', (n) => many(n, 'win') + ' in a row'],
+    ['stopLossRow', 'lossRow', 'losses in a row', (n) => many(n, 'loss', 'losses') + ' in a row'], ['stopTrades', 'trades', 'trades', (n) => many(n, 'trade')],
+  ];
+  /** What a run has come to: the bot's own trades of that account, placed since Start and finished. */
+  function runStats(trades, account, since) {
+    const done = (trades || []).filter((t) => t.account === account && !t.test && t.ts >= since && ['win', 'loss', 'draw', 'unknown'].includes(t.status)).sort((a, b) => a.ts - b.ts);
+    const row = (status) => { let n = 0; for (let i = done.length - 1; i >= 0 && done[i].status === status; i--) n++; return n; };
+    return { trades: done.length, wins: done.filter((t) => t.status === 'win').length, losses: done.filter((t) => t.status === 'loss').length, winRow: row('win'), lossRow: row('loss'),
+      net: Math.round(done.reduce((s, t) => s + (t.net || 0), 0) * 100) / 100 };
+  }
+  /** When a run that started at `since` ends by the clock: the sooner of "run for" and "stop at". Null when neither is set. */
+  function stopDeadline(a, since) {
+    const list = [];
+    if (a.stopMinutes) list.push({ at: since + a.stopMinutes * 60, why: `${minutesText(a.stopMinutes)} ${a.stopMinutes === 1 || a.stopMinutes === 60 ? 'is' : 'are'} up.` });
+    if (a.stopAt) list.push({ at: clockAfter(a.stopAt, since), why: `It is ${a.stopAt}, your stop time.` });
+    return list.sort((x, y) => x.at - y.at)[0] || null;
+  }
+  /** Why the run is to stop now, or null. `recovering`: a lost stake is still being won back, which "finish a recovery run first" holds the time and trade limits for. */
+  function autoStop(a, run, trades, now, { balance = null, recovering = false } = {}) {
+    const st = runStats(trades, run.account, run.since);
+    for (const [key, of, , words] of STOP_COUNTS) if (key !== 'stopTrades' && a[key] && st[of] >= a[key]) return `${words(a[key])} reached.`;
+    if (a.stopProfit && st.net >= a.stopProfit) return `This run's profit reached +${money(st.net)}.`;
+    if (a.stopLoss && -st.net >= a.stopLoss) return `This run's loss reached ${money(-st.net)}.`;
+    if (typeof balance === 'number' && !(trades || []).some((t) => t.account === run.account && t.status === 'open')) {      // (an open stake is out of the balance: not counted then)
+      if (a.stopBalanceHigh && balance >= a.stopBalanceHigh) return `The balance reached ${money(balance)}.`;
+      if (a.stopBalanceLow && balance <= a.stopBalanceLow) return `The balance fell to ${money(balance)}.`;
+    }
+    if (a.stopFinish && recovering) return null;
+    if (a.stopTrades && st.trades >= a.stopTrades) return `${many(a.stopTrades, 'trade')} done.`;
+    const end = stopDeadline(a, run.since);
+    return end && now >= end.at ? end.why : null;
+  }
+  /** The rules that are set, in a few words each. */
+  const stopRules = (a) => [a.stopMinutes && minutesText(a.stopMinutes), a.stopAt && `at ${a.stopAt}`, ...STOP_COUNTS.filter(([key]) => a[key]).map(([key, , , words]) => words(a[key])),
+    a.stopProfit && `profit ${money(a.stopProfit)}`, a.stopLoss && `loss ${money(a.stopLoss)}`, a.stopBalanceHigh && `balance up to ${money(a.stopBalanceHigh)}`, a.stopBalanceLow && `balance down to ${money(a.stopBalanceLow)}`].filter(Boolean);
+  /** How far the run is along each counted rule. */
+  const stopProgress = (a, st) => [...STOP_COUNTS.filter(([key]) => a[key]).map(([key, of, name]) => `${name} ${st[of]}/${a[key]}`),
+    ...(a.stopProfit || a.stopLoss ? [`result ${st.net > 0 ? '+' : ''}${money(st.net)}`] : [])];
+
   /** Why the bot will place no trade for now, whatever the chart does: one of the day's limits is used up. Null when none is. */
   function pauseReason(a, today, balance) {
     const t = today || {};
@@ -803,6 +865,6 @@
     return null;
   }
 
-  const api = { restUntil, trendBroke, lateWindow, lateLimit, missedOpen, atOpen, lostOn, wonOn, leavesOnWin, rankPairs, PAIR_SORTS, KOKORO_VOICES, kokoroVoice, TARGET_KINDS, dayStart, targetOf, rankVoices, pickVoice, pauseReason, expiryPlan, setupState, wickShape, wickRead, timesText, setupStarted, switchCandidates, pairRead, noLimit, leavesPair, RECOVERY, FIB, ladderState, recoveryStake, ladderPlan, recoveryName, DEFAULT_ACCOUNT, DEFAULT_GLOBAL, PROOF, MODES, STAKE_KINDS, normalizeAccount, normalizeConfig, breakEven, wilson, recordOf, proofOf, explain, dayKey, todayStats, decide, settle, parseOrders, pct, money, norm, reportDelta, decisionKey, strategyKey, speech };
+  const api = { NO_STOP, clockText, runStats, stopDeadline, autoStop, stopRules, stopProgress, restUntil, trendBroke, lateWindow, lateLimit, missedOpen, atOpen, lostOn, wonOn, leavesOnWin, rankPairs, PAIR_SORTS, KOKORO_VOICES, kokoroVoice, TARGET_KINDS, dayStart, targetOf, rankVoices, pickVoice, pauseReason, expiryPlan, setupState, wickShape, wickRead, timesText, setupStarted, switchCandidates, pairRead, noLimit, leavesPair, RECOVERY, FIB, ladderState, recoveryStake, ladderPlan, recoveryName, DEFAULT_ACCOUNT, DEFAULT_GLOBAL, PROOF, MODES, STAKE_KINDS, normalizeAccount, normalizeConfig, breakEven, wilson, recordOf, proofOf, explain, dayKey, todayStats, decide, settle, parseOrders, pct, money, norm, reportDelta, decisionKey, strategyKey, speech };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.TZB_CORE = api;
 })(typeof window !== 'undefined' ? window : globalThis);

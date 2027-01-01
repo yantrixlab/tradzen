@@ -70,14 +70,15 @@ async function chartData(m) {
   }
 }
 
-/** May this account use the bot at all (the admin's "Bot" switch)? The server's word, from /api/me. locked: '' = yes, 'off' = switched off for this account,
+/** May this account use the bot at all (the admin's "Bot" switch), and with real money ("Bot: real-money trading")? The server's word, from /api/me. locked: '' = yes, 'off' = switched off for this account,
  *  'signin' = the access token is not accepted. known: false = no answer, so whatever was known stays. */
 async function access() {
   try {
     const j = await api('/api/me', await conn(), { timeout: 5000 });
-    return { known: true, locked: j && j.features && j.features['menu.bot'] === false ? 'off' : '' };
+    const f = (j && j.features) || {};
+    return { known: true, locked: f['menu.bot'] === false ? 'off' : '', live: f['cap.bot.real_money'] === true };         // (real money only on the server's clear yes)
   } catch (e) {
-    return /HTTP 401/.test(String((e && e.message) || e)) ? { known: true, locked: 'signin' } : { known: false, locked: '' };
+    return /HTTP 401/.test(String((e && e.message) || e)) ? { known: true, locked: 'signin', live: false } : { known: false, locked: '' };
   }
 }
 

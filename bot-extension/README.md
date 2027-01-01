@@ -85,6 +85,10 @@ The bot presses as soon as the signal candle has closed; the Log says how many s
 
 **Stop scan** (while one runs) ends it and **holds the chart** on the pair you were looking at: the bot will not change it, after a lost run either, until you press **Let the bot switch charts again** or scan. **Continue scan** then looks only at the tabs not yet read; **Scan all again** starts over. A tab that could not be read is tried once more at the end of a scan, and says why if it still fails.
 
+**Real money is the admin's switch.** The Quotex real-money account is greyed out with a lock until the admin switches it on for that user (Users page, **Real money**; or per plan on the Features page: *Bot: real-money trading*). Admin accounts always have it. Switched off while in use, the bot goes back to the demo account, stopped and disarmed (within a few seconds). It is still armed by hand. The lock is in the extension from version 0.50.0: older copies do not know it.
+
+**Auto stop** (Settings) stops the bot by itself: after a time (15 min, 1 hour, any minutes) or at a clock time; after so many wins, losses or trades, in all or in a row; at a profit or loss for the run; or when the balance reaches a figure. Each is counted from the Start press, per account, and the Bot tab shows how far along the run is. A trade already open still finishes. **Finish a recovery run first** makes the time and trade limits wait for an MTG or Fibonacci run to end. **Daily limits** are separate: they pause trading and count the whole day.
+
 **Pause trades** (Bot tab, above Start): the bot runs on, watching, scanning and moving between pairs, but places no trade; the log shows each one it held back. **Resume trades** lets it trade again. The choice is remembered until you change it.
 
 Sort buttons at the top of the list: **Strongest** (that order), **Uptrend** or **Downtrend** (those first, the rest after), **Payout** (highest first). The choice is kept, and the bot takes its charts in the same order.

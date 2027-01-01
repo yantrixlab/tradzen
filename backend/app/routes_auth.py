@@ -228,7 +228,7 @@ def bind(auth: Auth, features: Features, on_user_deleted=None) -> tuple[APIRoute
 
     @router.get("/users")
     async def users() -> list[dict]:
-        return auth.list_users()
+        return [{**u, "real_money": features.can(u, "cap.bot.real_money")} for u in auth.list_users()]     # (shown as a switch in the list)
 
     @router.post("/users")
     async def user_create(body: UserIn, request: Request) -> dict:

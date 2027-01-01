@@ -150,6 +150,14 @@ def test_the_server_enforces_features():
     assert adm.put(f"/api/users/{tr_id}/features", json={"overrides": {"cap.signals.receive": True}}, headers=H).status_code == 200
     assert len(tr.get(f"/api/events?after={after}").json()["events"]) == 1
     assert tr.get("/api/me").json()["features"]["cap.extension.connect"] is False
+    # real-money trading in the bot: off for everybody until the admin switches it on for that user; the admin has it
+    row = lambda uid: next(u for u in adm.get("/api/users").json() if u["id"] == uid)
+    assert tr.get("/api/me").json()["features"]["cap.bot.real_money"] is False and row(tr_id)["real_money"] is False and adm.get("/api/me").json()["features"]["cap.bot.real_money"] is True
+    own = adm.get(f"/api/users/{tr_id}/features").json()["overrides"]
+    assert adm.put(f"/api/users/{tr_id}/features", json={"overrides": {**own, "cap.bot.real_money": True}}, headers=H).status_code == 200
+    assert tr.get("/api/me").json()["features"]["cap.bot.real_money"] is True and row(tr_id)["real_money"] is True and row(ed_id)["real_money"] is False, "one user only"
+    assert adm.put(f"/api/users/{tr_id}/features", json={"overrides": {**own, "cap.bot.real_money": False}}, headers=H).status_code == 200 and tr.get("/api/me").json()["features"]["cap.bot.real_money"] is False
+
     acts = [a["action"] for a in adm.get("/api/audit?n=100").json()]
     assert {"plan-create", "plan-update", "plan-delete", "user-features"} <= set(acts)
 

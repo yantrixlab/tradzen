@@ -10,7 +10,7 @@ import { Badge, Card, Empty, ErrorBox, PageTitle, Spinner } from '../components/
 import type { Feature, Plan } from './Features';
 
 type Role = 'admin' | 'editor' | 'trader';
-interface User { id: number; username: string; role: Role; plan_id: number | null; plan_until: number | null; active: boolean; must_change_pw: boolean; env_admin: boolean; created: number; last_login: number | null; sessions: number; tokens: number; qx_linked: boolean; qx_hint: string | null; qx_at: number | null }
+interface User { id: number; username: string; role: Role; plan_id: number | null; plan_until: number | null; active: boolean; must_change_pw: boolean; env_admin: boolean; created: number; last_login: number | null; sessions: number; tokens: number; qx_linked: boolean; qx_hint: string | null; qx_at: number | null; real_money?: boolean }
 interface Audit { id: number; ts: number; actor: string; action: string; target: string; detail: Record<string, unknown> }
 interface Saved { user: User; generated_password: string | null }
 
@@ -98,6 +98,15 @@ export default function Users() {
   const remove = useMutation({ mutationFn: (id: number) => api(`/api/users/${id}`, { method: 'DELETE' }), onSuccess: refresh, onError: fail });
   const unlink = useMutation({ mutationFn: (id: number) => api(`/api/users/${id}/quotex`, { method: 'DELETE' }), onSuccess: refresh, onError: fail });
 
+  // "Real money": one switch per user. The other overrides of the user are kept.
+  const realMoney = useMutation({
+    mutationFn: async ({ id, on }: { id: number; on: boolean }) => {
+      const now = await api<UserFeatures>(`/api/users/${id}/features`);
+      return api(`/api/users/${id}/features`, { method: 'PUT', body: { overrides: { ...now.overrides, 'cap.bot.real_money': on } } });
+    },
+    onSuccess: (_r, v) => { setErr(null); refresh(); qc.invalidateQueries({ queryKey: ['user-features', v.id] }); }, onError: fail,
+  });
+
   const [name, setName] = useState('');
   const [role, setRole] = useState<Role>('trader');
   const [pw, setPw] = useState('');
@@ -140,7 +149,7 @@ export default function Users() {
       <Card title={`Accounts (${users.data.length})`} className="mt-4 max-md:!border-0 max-md:!bg-transparent max-md:!p-0">
         <div className="overflow-x-auto max-md:overflow-visible">
           <table className="w-full stack text-sm">
-            <thead><tr>{['User', 'Role', 'Plan', 'Status', 'Quotex account', 'Last sign-in', 'Sessions', 'Tokens', ''].map((h) => <th key={h} className="th">{h}</th>)}</tr></thead>
+            <thead><tr>{['User', 'Role', 'Plan', 'Status', 'Real money', 'Quotex account', 'Last sign-in', 'Sessions', 'Tokens', ''].map((h) => <th key={h} className="th">{h}</th>)}</tr></thead>
             <tbody>{users.data.map((u) => {
               const self = u.id === me?.id;
               const locked = u.env_admin || self;
@@ -164,6 +173,13 @@ export default function Users() {
                             onChange={(e) => patch.mutate({ id: u.id, body: { plan_until: e.target.value ? new Date(`${e.target.value}T23:59:59`).getTime() / 1000 : null } })} /></label>
                       </div>)}</td>
                   <td className="td" data-label="Status">{u.active ? <Badge tone="up">ACTIVE</Badge> : <Badge tone="down">OFF</Badge>}</td>
+                  <td className="td whitespace-nowrap" data-label="Real money">
+                    {u.role === 'admin' ? <span className="note">always on</span> : (
+                      <label className="inline-flex items-center gap-2">
+                        <input type="checkbox" aria-label={`Real-money bot trading for ${u.username}`} checked={!!u.real_money} disabled={realMoney.isPending}
+                          onChange={(e) => { const on = e.target.checked; if (!on || confirm(`Let ${u.username} trade REAL money with the bot? Their extension will allow the Quotex real-money account.`)) realMoney.mutate({ id: u.id, on }); }} />
+                        <Badge tone={u.real_money ? 'up' : 'mut'}>{u.real_money ? 'ON' : 'LOCKED'}</Badge>
+                      </label>)}</td>
                   <td className="td whitespace-nowrap" data-label="Quotex account">
                     {u.qx_linked ? (
 
@@ -182,7 +198,7 @@ export default function Users() {
                       <button className="btn btn-sm btn-danger" disabled={locked} onClick={() => { if (confirm(`Delete ${u.username}? This cannot be undone.`)) remove.mutate(u.id); }}>Delete</button>
                     </div></td>
                 </tr>
-                {open === u.id && cat.data && <tr><td className="td stack-full" colSpan={9}><Overrides user={u} features={cat.data.features} onClose={() => setOpen(null)} /></td></tr>}
+                {open === u.id && cat.data && <tr><td className="td stack-full" colSpan={10}><Overrides user={u} features={cat.data.features} onClose={() => setOpen(null)} /></td></tr>}
                 </Fragment>);
             })}</tbody>
           </table>

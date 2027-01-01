@@ -33,7 +33,7 @@ async function start({ cfg = {}, pageOpts = {} } = {}) {
     if (m.t === 'poll') return { ok: true, err: '', skew: 0, armedUntil: state.armedUntil, killed: state.killed, events: [], seq: 1, ctx: null };
     if (m.t === 'kill') { state.killed = m.why; state.armedUntil = 0; return { ok: true }; }
     if (m.t === 'resume') { state.killed = null; return { ok: true }; }
-    if (m.t === 'access') return state.access || { known: true, locked: '' };
+    if (m.t === 'access') return state.access || { known: true, locked: '', live: true };
     if (m.t === 'arm') { state.armedUntil = Math.floor(NOW()) + m.minutes * 60; return { ok: true, armedUntil: state.armedUntil }; }
     if (m.t === 'disarm') { state.armedUntil = 0; return { ok: true }; }
     return null;
@@ -78,7 +78,7 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     c().querySelector('[data-v="wicks"]').click(); await sleep(20); assert.strictEqual(p.w.TZB_IND.isOn('wicks'), false);
     p.bot.S.ui.tab = 'log'; p.bot.render(true); assert.strictEqual(p.bot.S.ui.tab, 'bot', 'a saved Log tab opens the Bot tab');
     p.bot.S.ui.tab = 'set'; p.bot.render(true); assert(/Activity log/.test(c().textContent));
-    assert.deepStrictEqual([...c().querySelectorAll('.grp > summary b')].map((b) => b.textContent), ['Trading', 'Stake & recovery', 'Pair switching', 'Signals & filters', 'Entry & timing', 'Daily limits', 'Voice & look', 'Tools']);
+    assert.deepStrictEqual([...c().querySelectorAll('.grp > summary b')].map((b) => b.textContent), ['Trading', 'Auto stop', 'Stake & recovery', 'Pair switching', 'Signals & filters', 'Entry & timing', 'Daily limits', 'Voice & look', 'Tools']);
     // a pill sets the value the way a drop-down did, and is saved
     c().querySelector('[data-k="mode"] [data-v="confirm"]').click(); await sleep(30);
     assert.strictEqual(p.mem.cfg.demo.mode, 'confirm'); assert.strictEqual(c().querySelector('[data-k="mode"] .on').dataset.v, 'confirm');
@@ -479,7 +479,7 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     assert.strictEqual(p.log.buy, 1, 'no CALL again: ' + p.bot.S.status.text);
   }
   {                                                              // the market has gone sideways since the CALL: no blind repeat, only an edge signal
-    const p = await rig({ recovery: 'mtg', mtgSteps: 2 });
+    const p = await rig({ recovery: 'mtg', mtgSteps: 2, trendOnly: false });        // (the search for a trending chart would write over the status read here)
     p.w.TZB_BOOK.candles = () => [{ t: justClosed(), o: 10, h: 10.2, l: 9.9, c: 10.1, ok: true }];
     p.w.TZB_BOOK.now = () => NOW();
     p.state.judge = () => ({ ok: true, judged: { supported: true, dir: 'SKIP', trend: 1, range: { top: 11, bottom: 10 }, watch: [] } });
@@ -959,10 +959,26 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     p.bot.S.judge = judged(); show('pairs').querySelector('[data-a="scan"]').click(); await sleep(20); await step();
     await p.bot.stopScan(); assert(/Scan all again/.test(show('pairs').textContent));
     p.bot.S.judge = judged(); show('pairs').querySelector('[data-a="scan"]').click(); await sleep(20);
-    assert.strictEqual(p.bot.S.held, null); assert.strictEqual(p.bot.S.hunt.queue.length, 2); await run();
+    assert.strictEqual(p.bot.S.held, null);
+    const again = new Set();
+    for (let i = 0; i < 300 && p.bot.S.hunt; i++) { if (p.bot.S.hunt.name) again.add(p.bot.S.hunt.name); await step(); }
+    assert.strictEqual(again.size, 2, 'every other tab once more, from the beginning: ' + [...again]);
     // the way out without scanning
     p.bot.S.held = { on: now() }; show('pairs').querySelector('[data-a="release"]').click(); await sleep(20); assert.strictEqual(p.bot.S.held, null);
     assert.strictEqual(p.log.buy + p.log.sell, 0, 'looking never trades');
+  }
+
+  // ---- 12c. Settings: one section open at a time, and it stays that way when the panel redraws
+  {
+    const p = await start({ cfg: { account: 'demo' } });
+    const show = () => { p.bot.S.ui.tab = 'set'; p.bot.render(true); return p.d.getElementById('tzb-host').shadowRoot.getElementById('c'); };
+    const open = () => [...show().querySelectorAll('details.grp')].filter((d) => d.open).map((d) => d.dataset.d).join();
+    const tap = async (key) => { show().querySelector(`details.grp[data-d="${key}"] > summary`).click(); await sleep(20); };
+    assert.strictEqual(open(), 's:trade');
+    await tap('s:stake'); assert.strictEqual(open(), 's:stake');
+    await tap('s:tools'); assert.strictEqual(open(), 's:tools');
+    await tap('s:trade'); assert.strictEqual(open(), 's:trade');
+    await tap('s:trade'); assert.strictEqual(open(), '', 'the open one can be shut');
   }
 
   // ---- 13. a pair that cannot be traded: its signal is skipped (the bot never stops for it) and its tab is closed
@@ -1312,6 +1328,38 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     assert.strictEqual(p.bot.S.ledger.at(-1).step, 1);
   }
 
+  // ---- 14b. "Auto stop": after a win, after losses (no recovery trade follows), on time; the Bot tab says why
+  {
+    const panel = (p, tab = 'bot') => { p.bot.S.ui.tab = tab; p.bot.render(true); return p.d.getElementById('tzb-host').shadowRoot.getElementById('c'); };
+    let p = await rig({ recovery: 'mtg', mtgSteps: 2, stopWins: 1 });
+    assert(/Auto stop: wins 0\/1/.test(panel(p).textContent), panel(p).textContent);
+    p.bot.handleSignal(signal({ id: 1601 })); await p.confirm(1); await p.close(true); await sleep(60);
+    assert.strictEqual(p.bot.S.cfg.enabled, false); assert(/AUTO STOPPED: 1 win reached/.test(panel(p).textContent), panel(p).textContent);
+    await p.bot.setEnabled(true); assert(/wins 0\/1/.test(panel(p).textContent) && !/AUTO STOPPED/.test(panel(p).textContent), 'Start counts afresh');
+    p = await rig({ recovery: 'mtg', mtgSteps: 2, stopLosses: 2 });
+    p.bot.handleSignal(signal({ id: 1611 })); await p.confirm(1); await p.close(false);
+    assert.strictEqual((await p.confirm(2)).step, 1); await p.close(false); await sleep(150);
+    assert.deepStrictEqual([p.log.buy, p.bot.S.cfg.enabled], [2, false], 'the second loss stops it: no third trade. ' + p.bot.S.status.text);
+    assert(/recovery run is still open/.test(panel(p).textContent), panel(p).textContent);
+    await p.bot.handleSignal(signal({ id: 1612, target_t: NOW() - 2 })); assert.strictEqual(p.log.buy, 2, 'stopped: nothing more is pressed');
+    // time: the clock of the run is what counts, and the trade that is open still finishes
+    p = await rig({ stopMinutes: 15 });
+    p.bot.handleSignal(signal({ id: 1621 })); const open = await p.confirm(1);
+    p.bot.tick(); assert.strictEqual(p.bot.S.cfg.enabled, true);
+    p.bot.S.run.since -= 900; p.bot.tick();
+    assert.strictEqual(p.bot.S.cfg.enabled, false); assert(/15 minutes are up/.test(p.bot.S.status.text), p.bot.S.status.text); assert.strictEqual(open.status, 'open');
+    await p.close(true); assert.strictEqual(open.status, 'win');
+    // recovery at the open: when a loss would stop the bot, the next trade is not pressed ahead of the result
+    const { p: q, o } = await atOpen({ stopLosses: 1 }, 1631);
+    o.clock = o.end - 3; o.price = 9.8; await sleep(250); o.clock = o.end + 0.1; await sleep(250);
+    assert.deepStrictEqual([q.log.buy, q.page.stakeNow()], [1, 100], q.bot.S.status.text);
+    // the settings: one section of its own, and a button that clears it
+    panel(q, 'set').querySelector('details.grp[data-d="s:auto"] > summary').click(); await sleep(20);
+    assert(/Stop after wins/.test(panel(q, 'set').textContent) && /1 loss/.test(panel(q, 'set').querySelector('details[data-d="s:auto"] small').textContent));
+    panel(q, 'set').querySelector('[data-a="stopclear"]').click(); await sleep(30);
+    assert.strictEqual(q.bot.S.cfg.demo.stopLosses, 0); assert.strictEqual(q.mem.cfg.demo.stopLosses, 0);
+  }
+
   // ---- 15. a run the balance cannot pay for: the meter says why the signal was not traded; while testing on demo the next signal starts again
   for (const testing of [false, true]) {
     const p = await rig({ recovery: 'mtg', mtgSteps: 0, mtgWhen: 'signal', stake: 100, maxStake: 300, maxLosses: 0, testing });
@@ -1453,9 +1501,34 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     p.state.access = { known: true, locked: 'signin' }; await p.bot.checkAccess();
     assert(host().style.display !== 'none' && /Sign in again/.test(host().shadowRoot.getElementById('c').textContent), 'a refused token says so');
     assert.strictEqual(host().shadowRoot.getElementById('tabs').style.display, 'none');
-    p.state.access = { known: true, locked: '' }; await p.bot.checkAccess();
+    p.state.access = { known: true, locked: '', live: true }; await p.bot.checkAccess();
     assert(host().style.display !== 'none' && !p.bot.S.cfg.enabled, 'back, and stopped');
     assert(/Start/.test(host().shadowRoot.getElementById('c').textContent));
+  }
+
+  // ---- 16. real money is the admin's switch: off, the choice is locked and a bot set to real money goes back to demo; on, it can be chosen and still has to be armed
+  {
+    const p = await start({ cfg: { account: 'live', live: { mode: 'auto', proof: 'off' } }, pageOpts: { path: '/en/trade', label: 'LIVE ACCOUNT' } });
+    p.w.confirm = () => true; p.w.prompt = () => 'LIVE';
+    const panel = (tab) => { p.bot.S.ui.tab = tab; p.bot.render(true); return p.d.getElementById('tzb-host').shadowRoot.getElementById('c'); };
+    const choice = () => panel('set').querySelector('[data-acct] [data-v="live"]');
+    assert(p.bot.S.liveOk && !choice().disabled && p.bot.S.cfg.account === 'live');
+    p.state.access = { known: false, locked: '' }; await p.bot.checkAccess();
+    assert.strictEqual(p.bot.S.cfg.account, 'live', 'no answer changes nothing');
+    await p.bot.setEnabled(true);
+    p.state.access = { known: true, locked: '', live: false }; await p.bot.checkAccess();
+    assert.deepStrictEqual([p.bot.S.cfg.account, p.bot.S.cfg.enabled, p.bot.S.armedUntil, p.mem.botLive], ['demo', false, 0, false], p.bot.S.status.text);
+    assert(choice().disabled && choice().querySelector('.lk') && /Real money is locked/.test(panel('set').textContent));
+    choice().click(); await sleep(30); await p.bot.chooseAccount('live');
+    assert.strictEqual(p.bot.S.cfg.account, 'demo'); assert(/locked for your account/.test(p.bot.S.status.text), p.bot.S.status.text);
+    p.bot.S.cfg.account = 'live'; await p.bot.setEnabled(true);                 // (set from outside the panel)
+    assert.strictEqual(p.bot.S.cfg.enabled, false);
+    await p.bot.checkAccess(); assert.strictEqual(p.bot.S.cfg.account, 'demo');
+    p.state.access = { known: true, locked: '', live: true }; await p.bot.checkAccess();
+    assert(!choice().disabled && p.bot.S.cfg.account === 'demo', 'unlocked, and not switched over by itself');
+    choice().click(); await sleep(40);
+    assert.deepStrictEqual([p.bot.S.cfg.account, p.bot.S.cfg.enabled, p.bot.S.armedUntil], ['live', false, 0]);
+    assert.strictEqual(p.log.buy + p.log.sell, 0);
   }
 
   console.log('flow tests passed');

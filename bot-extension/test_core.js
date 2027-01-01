@@ -161,6 +161,27 @@ assert.deepStrictEqual(C.parseOrders('balance/update', { liveBalance: 5 }), []);
 {
   const withStrat = (list) => cfgOf('demo', { strategies: list });
   assert.deepStrictEqual(C.normalizeAccount({ strategies: [3, '4', ' ', null, '4'] }, 'demo').strategies, ['3'], 'ids are cleaned, and only one strategy is followed at a time');
+  { // "Auto stop"
+    const off = C.normalizeAccount(null, 'demo'), set = (o) => C.normalizeAccount(o, 'demo');
+    assert.deepStrictEqual(C.stopRules(off), []); assert.strictEqual(off.stopMinutes, 0);
+    assert.strictEqual(set({ stopAt: '9.05' }).stopAt, '09:05'); assert.strictEqual(set({ stopAt: '25:00' }).stopAt, '');
+    assert.deepStrictEqual(C.stopRules(set({ stopMinutes: '60', stopWins: 1, stopLossRow: '2' })), ['1 hour', '1 win', '2 losses in a row']);
+    const run = { since: 1000, account: 'demo' }, t = (ts, status, net = 0) => ({ account: 'demo', ts, status, net });
+    const led = [t(900, 'loss', -9), t(1001, 'loss', -10), t(1002, 'win', 8), t(1003, 'loss', -10), t(1004, 'loss', -10), { ...t(1005, 'win', 5), account: 'live' }];
+    assert.deepStrictEqual(C.runStats(led, 'demo', 1000), { trades: 4, wins: 1, losses: 3, winRow: 0, lossRow: 2, net: -22 }, 'what ran before Start is not counted');
+    const why = (o, more, now = 1100) => C.autoStop(set(o), run, led, now, more);
+    assert.strictEqual(why({}), null);
+    assert.strictEqual(why({ stopWins: 1 }), '1 win reached.'); assert.strictEqual(why({ stopWins: 2 }), null);
+    assert.strictEqual(why({ stopLosses: 3 }), '3 losses reached.'); assert.strictEqual(why({ stopLosses: 4 }), null);
+    assert.strictEqual(why({ stopLossRow: 2 }), '2 losses in a row reached.'); assert.strictEqual(why({ stopWinRow: 1 }), null);
+    assert.strictEqual(why({ stopTrades: 4 }), '4 trades done.'); assert.strictEqual(why({ stopLoss: 22 }), "This run's loss reached 22.00."); assert.strictEqual(why({ stopProfit: 1 }), null);
+    assert.strictEqual(why({ stopBalanceHigh: 500 }, { balance: 500 }), 'The balance reached 500.00.'); assert.strictEqual(why({ stopBalanceLow: 100 }, { balance: 90 }), 'The balance fell to 90.00.'); assert.strictEqual(why({ stopBalanceLow: 100 }), null, 'no balance known');
+    assert.strictEqual(why({ stopMinutes: 15 }, {}, 1000 + 899), null); assert.strictEqual(why({ stopMinutes: 15 }, {}, 1000 + 900), '15 minutes are up.');
+    assert.strictEqual(why({ stopMinutes: 15, stopFinish: true }, { recovering: true }, 5000), null, 'a recovery run is finished first'); assert.strictEqual(why({ stopLosses: 1, stopFinish: true }, { recovering: true }), '1 loss reached.', 'a loss limit never waits');
+    const end = C.stopDeadline(set({ stopAt: '10:30' }), run.since), d = new Date(end.at * 1000);
+    assert(d.getHours() === 10 && d.getMinutes() === 30 && end.at > run.since && end.at - run.since <= 86400);
+    assert.strictEqual(why({ stopAt: '10:30' }, {}, end.at), 'It is 10:30, your stop time.');
+  }
   assert.deepStrictEqual(C.normalizeAccount({ strategies: 'zone' }, 'demo').strategies, [], 'a wrong type falls back to none ticked');
   assert.deepStrictEqual(C.normalizeAccount(C.normalizeAccount({ strategies: ['9'] }, 'live'), 'live').strategies, ['9'], 'normalizing twice changes nothing');
   assert.strictEqual(C.strategyKey({ strategy_id: 7, strategy: 'Zone' }), '7'); assert.strictEqual(C.strategyKey({ strategy: 'Zone X' }), 'zonex');

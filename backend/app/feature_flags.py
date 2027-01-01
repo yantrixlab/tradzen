@@ -74,6 +74,7 @@ REGISTRY: list[F] = [
     F("cap.charts.all_pairs", "Open every pair", "Signals & alerts", "Open every market on the chart platform. Without it an account opens only the free pairs the admin chose (when locking is on).", default=False),
     F("cap.sessions.premium", "Premium sessions", "Signals & alerts", "See the signals and alerts of sessions the admin marks premium (free sessions are open to everybody with the Live sessions menu).", default=False),
     F("cap.trades.track", "Record own trades", "Signals & alerts", "Store the user's orders and balance sent by their extension (needed for My trades, Guard and My style).", min_role="trader"),
+    F("cap.bot.real_money", "Bot: real-money trading", "Signals & alerts", "The user may choose the Quotex real-money account in the Tradzen Bot extension and arm it. Off unless you switch it on: the bot then works on the demo account only.", default=False),
     F("cap.extension.connect", "Connect the Chrome extension", "Signals & alerts", "Create access tokens to link a browser to the account."),
     F("cap.candles.contribute", "Share candles", "Signals & alerts", "The extension adds the chart history its Quotex page loads to the shared candle store (a candle the server already has is never changed)."),
     F("cap.ticks.feed", "Share live prices", "Signals & alerts", "The extension may stream live prices of the pairs open in its Quotex tab when nobody else does (one account per pair at a time; the admin's price feed always has priority)."),

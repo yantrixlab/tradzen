@@ -19,7 +19,7 @@
   const S = {
     cfg: C.normalizeConfig(null), ledger: [], decisions: [], ui: { x: 24, y: 150, min: false, tab: 'bot' },
     conn: { ok: null, err: '' }, skew: 0, armedUntil: 0, killed: null, bal: { live: null, demo: null }, early: {}, shot: null,
-    locked: '', status: { tone: 'idle', text: 'Loading…' }, current: null, awaiting: null, pending: null, busyExec: false, result: null, check: null, ctx: { guard: null, advice: null, chart: null }, open: {}, feedAge: undefined, rx: { n: 0, mine: 0, last: 0 }, activity: {}, probe: {}, activityAt: 0,
+    locked: '', liveOk: false, status: { tone: 'idle', text: 'Loading…' }, current: null, awaiting: null, pending: null, busyExec: false, result: null, check: null, ctx: { guard: null, advice: null, chart: null }, open: {}, feedAge: undefined, rx: { n: 0, mine: 0, last: 0 }, activity: {}, probe: {}, activityAt: 0,
     seen: new Set(), lastSeq: null, known: {}, knownAt: 0, tidy: { since: {}, failed: {}, mutedAt: 0, screen: null, last: 0, shutUsed: false },
   };
   let page = PG.create(document, window, S.cfg.selectors);
@@ -133,6 +133,43 @@
   const ladderNow = () => C.ladderState(S.ledger, S.cfg.account, acct(), nowS(), S.ui.ladderFrom);
   const todayNow = () => C.todayStats(S.ledger.filter((t) => t.status !== 'unknown'), S.cfg.account, nowS());
   const paused = () => C.pauseReason(acct(), todayNow(), snapshot(false).balance);
+  // ------------------------------------------------------------------ "Auto stop"
+  /** The run under way, counted from the Start press. Null while the bot is stopped. */
+  function runNow() {
+    if (!S.cfg.enabled) return null;
+    if (!S.run || S.run.account !== S.cfg.account) S.run = { since: nowS(), account: S.cfg.account };
+    return S.run;
+  }
+  const recoveringIn = (ledger) => acct().recovery !== 'off' && C.ladderState(ledger, S.cfg.account, acct(), nowS(), S.ui.ladderFrom).step > 0;
+  /** Why the run is to stop, as the given trades stand. */
+  function autoReason(ledger = S.ledger) {
+    const run = runNow();
+    if (!run) return null;
+    const s = snapshot(false);
+    return C.autoStop(acct(), run, ledger, nowS(), { balance: s.account === S.cfg.account ? s.balance : null, recovering: recoveringIn(ledger) });
+  }
+  /** Stops the bot when one of the rules is met. A trade already open still finishes. */
+  function autoCheck() {
+    const why = autoReason();
+    if (!why) return false;
+    const owed = recoveringIn(S.ledger);
+    S.autoStopped = { why, owed };
+    S.cfg.enabled = false; S.awaiting = null; S.lateWait = null; S.current = null; setAside(); S.scan = null; S.held = null; saveCfg();
+    toast('draw', 'Bot stopped', why);
+    setStatus('idle', `Auto stop: ${why}${owed ? ' The recovery run is still open: Start carries it on.' : ''}`);
+    voice.sayKind('stop', { why });
+    return true;
+  }
+  /** On the Bot tab: why it stopped, else what it is waiting for. */
+  function autoHtml(a) {
+    if (!S.cfg.enabled && S.autoStopped) return `<div class="banner warn">AUTO STOPPED: ${esc(S.autoStopped.why)}${S.autoStopped.owed ? ' The recovery run is still open: Start carries it on.' : ''}</div>`;
+    const rules = C.stopRules(a), run = runNow();
+    if (!rules.length) return '';
+    if (!run) return `<div class="mut sm" style="margin-bottom:6px">Auto stop: ${esc(rules.join(' · '))}</div>`;
+    const end = C.stopDeadline(a, run.since), parts = C.stopProgress(a, C.runStats(S.ledger, run.account, run.since));
+    if (end) parts.unshift(end.at > nowS() ? 'time' : 'time is up, finishing the recovery run');
+    return `<div class="mut sm" style="margin-bottom:6px">Auto stop: ${end && end.at > nowS() ? `<b class="mono" data-live="left" data-t1="${end.at}"></b> left${parts.length > 1 ? ' · ' : ''}${esc(parts.slice(1).join(' · '))}` : esc(parts.join(' · '))}</div>`;
+  }
   /** Quotex's own ceiling on one trade, once this tab has run into it (kept until the page is reloaded). */
   const ceiling = () => (S.ceiling && S.ceiling.account === S.cfg.account ? S.ceiling.max : null);
   const learnCeiling = (max) => { S.ceiling = { account: S.cfg.account, max }; };
@@ -152,6 +189,7 @@
   async function handleSignal(ev) {
     if (S.locked) return;
     if (!ev || ev.kind !== 'signal' || (!ev.late && S.seen.has(String(ev.id)))) return;      // (ev.late: the one that was waiting for its price)
+    if (autoCheck()) return;
     if (!ev.mtg && !ev.late) {                                                                   // one signal per candle: the server's own and the chart's answer are the same trade
       const twin = `${ev.symbol}|${ev.tf}|${ev.target_t}|${C.strategyKey(ev)}`;
       if (S.seen.has(twin) || (!ev.chart && chartCovers(ev))) { S.seen.add(String(ev.id)); return; }
@@ -164,6 +202,8 @@
       S.seen.add(String(ev.id)); logDecision(ev, { action: 'skip', code: 'moved', why: 'Just lost on this pair: the bot is moving to another one.' }); return;
     }
     const snap = snapshot();
+    const over = as && autoReason(as.ledger);            // (only read off the candle: nothing is placed, and Quotex's own result is what stops the bot)
+    if (over) { S.seen.add(String(ev.id)); logDecision(ev, { action: 'skip', code: 'auto-stop', why: `Auto stop: ${over}` }); return; }
     if (S.busyExec || S.awaiting) { S.seen.add(String(ev.id)); logDecision(ev, { action: 'skip', code: 'busy', why: 'Still working on the previous signal.' }); return; }
     const d = decideNow(ev, snap, !ev.late, as);
     if (waitForOpen(ev, d, snap)) { S.seen.add(String(ev.id)); render(); return; }
@@ -408,6 +448,9 @@
     if (!btn) return fail(ev, { step: 'button', why: `The ${side === 'CALL' ? 'Buy' : 'Sell'} button was not found.` });
     if (S.locked) return;                                                           // switched off while the page was being set
     if (S.cfg.tradesPaused) return fail(ev, { step: 'decision', why: 'You paused trades while it was being set up.' });
+    autoCheck();
+    if (S.autoStopped) return fail(ev, { step: 'decision', why: `Auto stop: ${S.autoStopped.why}` });
+    if (S.cfg.account === 'live' && !S.liveOk) return fail(ev, { step: 'decision', why: LIVE_LOCKED });
     if (plan.clock) plan.sec = Math.max(1, Math.round(plan.until - nowS()));       // what is left of the candle at the press
     const entry = { id: 'p' + ev.id, ts: nowS(), account: S.cfg.account, symbol: ev.symbol, name: ev.name, side, stake: plan.stake, payout: plan.d.payout, status: 'open', net: null, sig: ev.id, strategy: ev.strategy, bal: snapshot(false).balance,
                     why: plan.d.explain.short + (plan.d.step ? ` · ${C.recoveryName(acct())} step ${plan.d.step}` : ''), expireAt: plan.until || nowS() + plan.sec, confirmed: false, price: priceNow(ev.symbol, ev.tf) };
@@ -536,6 +579,7 @@
           toast(o.status === 'win' ? 'up' : o.status === 'loss' ? 'loss' : 'draw', o.status === 'win' ? 'Win ' + (o.net >= 0 ? '+' : '') + C.money(o.net || 0) : o.status === 'loss' ? 'Loss ' + C.money(o.net || 0) : 'Draw: stake returned', e.name || '', 4200);
           voice.sayKind('result', { status: o.status, net: o.net, name: e.name, today: todayNow().net });
           setStatus(o.status === 'win' ? 'win' : o.status === 'loss' ? 'bad' : 'idle', `${o.status.toUpperCase()} ${o.net >= 0 ? '+' : ''}${C.money(o.net || 0)} on ${e.name}`);
+          autoCheck();                                                        // before anything follows this result
           afterSettle(e).catch(() => {});
         }
       }
@@ -1077,6 +1121,7 @@
     const e = S.ledger.find((t) => t.status === 'open' && t.account === S.cfg.account && !t.test && t.confirmed && t.step !== undefined && String(t.sig) === String(from.sig));
     if (!e || (C.noLimit(a) && from.ev.mtg) || e.symbol !== pageSymbol()) return;       // (with no step limit: once at once, then a new signal)
     if (C.leavesPair(a, lostFor(e, asLost(e)))) return;                                 // (if this one loses, the run leaves the pair: nothing to make ready here)
+    if (autoReason(asLost(e))) return;                                                  // (if this one loses, the bot stops: no recovery trade ahead of the result)
     const tf = from.ev.tf || 60, end = Math.round(e.expireAt / tf) * tf, now = book.clockNow(e.symbol);
     if (!now || Math.abs(e.expireAt - end) > 1.5 || end - now > SHOT_READY || now - end > 3) return;           // a trade that ends inside a candle has no open to hit
     const q = S.shot && S.shot.sig === e.sig ? S.shot : (S.shot = { sig: e.sig, entry: e, end });
@@ -1180,7 +1225,20 @@
   const ACCESS_EVERY = 5000;                                  // how often the server is asked whether this account may still use the bot
   async function checkAccess() {
     const r = await send({ t: 'access' });
-    if (r && r.known && r.locked !== S.locked) await applyLock(r.locked);
+    if (!r || !r.known) return;
+    if (r.locked !== S.locked) await applyLock(r.locked);
+    await applyLive(!r.locked && r.live === true);
+  }
+  // ------------------------------------------------------------------ the admin's "real-money trading" switch
+  const LIVE_LOCKED = 'Real-money trading is locked for your account: your admin has to switch it on.';
+  /** Without it the bot is on the demo account only: one set to real money is put back on demo, stopped and disarmed. */
+  async function applyLive(ok) {
+    const changed = ok !== S.liveOk, stray = !ok && S.cfg.account === 'live';
+    if (!changed && !stray) return;
+    S.liveOk = ok; store.set({ botLive: ok });
+    if (stray) { await chooseAccount('demo'); setStatus('bad', LIVE_LOCKED + ' The bot is back on the demo account, stopped.'); }
+    else if (!S.cfg.enabled && ok) setStatus('idle', 'Real-money trading is switched on for your account. Choose it in Settings; it still has to be armed.');
+    S.settingsDirty = true; render(true);
   }
   /** Switched off for this account ('off'): the bot stops, the window goes and nothing is pressed, switched or closed any more. A refused sign-in ('signin') does the same but leaves
    *  the window up to say so. Switched on again, it comes back stopped: you press Start. */
@@ -1196,11 +1254,13 @@
 
   async function setEnabled(on) {
     if (on && S.locked) return;
+    if (on && S.cfg.account === 'live' && !S.liveOk) return setStatus('bad', LIVE_LOCKED);
     if (on) {
       if (S.killed) return setStatus('bad', 'Press "Resume" first, after checking why the bot was stopped.');
       const s = snapshot();
       if (s.account !== S.cfg.account) return setStatus('bad', `Cannot start: this page is on the ${(s.account || 'unknown').toUpperCase()} account but the bot is set to ${S.cfg.account.toUpperCase()}.`);
     }
+    if (on) { if (!S.cfg.enabled) S.run = { since: nowS(), account: S.cfg.account }; S.autoStopped = null; }
     S.cfg.enabled = on; if (on) { playBeam(); S.judgedStamp = ''; } else { setAside(); S.scan = null; S.held = null; } await saveCfg();
     setStatus('idle', !on ? 'Stopped.' : S.cfg.tradesPaused ? `Running on the ${S.cfg.account.toUpperCase()} account with trades paused: it watches and scans, and places nothing.` : `Running on the ${S.cfg.account.toUpperCase()} account. Waiting for a signal…`);
   }
@@ -1216,13 +1276,15 @@
   }
   async function chooseAccount(kind) {
     if (kind === S.cfg.account) return;
-    S.cfg.account = kind; S.cfg.enabled = false; S.armedUntil = 0; await saveCfg(); await send({ t: 'disarm' });      // switching accounts always stops the bot and re-locks live
+    if (kind === 'live' && !S.liveOk) return setStatus('bad', LIVE_LOCKED);
+    S.cfg.account = kind; S.cfg.enabled = false; S.armedUntil = 0; S.autoStopped = null; await saveCfg(); await send({ t: 'disarm' });      // switching accounts always stops the bot and re-locks live
     S.settingsDirty = true; setStatus('idle', `Set to the ${kind.toUpperCase()} account. Stopped: press Start when the page is on it too.`);
   }
   async function arm() {
     const test = page.selfTest(), bad = test.filter((r) => ['account', 'pair', 'payout', 'stake', 'time', 'buy', 'sell'].includes(r.id) && !r.ok);
     S.check = test;
     if (S.cfg.account !== 'live') return;
+    if (!S.liveOk) return setStatus('bad', LIVE_LOCKED);
     if (snapshot().account !== 'live') return setStatus('bad', 'The page must be on the real account before live trading can be armed.');
     if (bad.length) return setStatus('bad', 'Page check failed (' + bad.map((r) => r.label).join(', ') + '). Fix it before arming live.');
     const a = S.cfg.live, minutes = S.cfg.armMinutes;
@@ -1273,6 +1335,7 @@
     const t = nowS();
     if (S.awaiting && t > S.awaiting.until) { const ev = S.awaiting.ev; S.awaiting = null; logDecision(ev, { action: 'skip', code: 'unconfirmed-by-user', why: 'You did not press Take trade in time.' }); setStatus('skip', 'Not taken: the entry moment passed.'); }
     for (const e of S.ledger) if (e.status === 'open' && t > (e.expireAt || 0) + 120) { e.status = 'unknown'; saveLedger(); }
+    autoCheck();
     // a skipped signal is news for a minute: left up, "a trade is still open" reads as if it still were
     if (S.status.tone === 'skip' && t - (S.status.at || t) > 60) setStatus('idle', S.cfg.enabled ? 'Waiting for a signal…' : 'Stopped.');
     if (S.cfg.enabled && S.cfg.account === 'live' && !(S.armedUntil + S.skew > t)) { S.cfg.enabled = false; saveCfg(); setStatus('bad', 'Live arming ran out: the bot stopped. Arm again to continue.'); }
@@ -1419,6 +1482,7 @@
   .pick button{all:unset;box-sizing:border-box;flex:1 1 auto;min-width:44px;text-align:center;cursor:pointer;padding:5px 9px;border-radius:8px;font-size:11px;font-weight:650;line-height:1.25;color:#aab3c5;background:rgba(255,255,255,.04);border:1px solid var(--line);transition:background .2s,color .2s,border-color .2s,transform .15s}
   .pick button:hover{color:#fff;border-color:rgba(139,123,255,.55)}.pick button:active{transform:scale(.97)}.pick button:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
   .pick button.on{color:#fff;background:rgba(139,123,255,.24);border-color:var(--acc)}
+  .pick{padding-top:3px}.pick button:disabled,.pick button:disabled:hover{position:relative;cursor:not-allowed;color:#5c6477;background:rgba(255,255,255,.02);border-color:var(--line);transform:none}.pick .lk{position:absolute;top:-7px;right:8px;font-style:normal;font-size:12px}
   .fr{display:grid;grid-template-columns:minmax(0,1fr) 124px;align-items:center;gap:8px;padding:5px 0;border-top:1px solid var(--line)}.fr:first-child{border-top:0}
   .fr>span{color:#c3cbda;font-size:11.5px;font-weight:600;line-height:1.25}.fr>span small{display:block;color:var(--mut);font-weight:500;font-size:10px}
   .fr select,.fr input:not([type=checkbox]){width:100%}.fr input[type=checkbox]{justify-self:end}
@@ -1471,6 +1535,14 @@
     root.getElementById('tabs').addEventListener('click', onClick);
     bodyEl.addEventListener('change', onChange);
     bodyEl.addEventListener('toggle', (e) => { const d = e.target; if (d && d.dataset && d.dataset.d) { S.open[d.dataset.d] = d.open; const ks = Object.keys(S.open); if (ks.length > 300) delete S.open[ks[0]]; } }, true);   // a section you opened stays open when the panel redraws
+    bodyEl.addEventListener('click', (e) => {                        // Settings: one section open at a time (on your tap: a redraw also says "toggle")
+      const head = e.target.closest('details.grp > summary'), d = head && head.parentElement;
+      if (!d || d.open) return;                                      // (d.open: this tap shuts it)
+      const others = [...bodyEl.querySelectorAll('details.grp[open]')];
+      others.forEach((o) => { o.open = false; S.open[o.dataset.d] = false; });
+      S.open[d.dataset.d] = true;
+      if (others.length && head.scrollIntoView) setTimeout(() => head.scrollIntoView({ block: 'nearest' }), 0);     // (the one above has folded: this heading stays in sight)
+    });
   }
 
   // Sections of the settings: a heading starts a section; the first one is open, the others fold away.
@@ -1549,8 +1621,14 @@
   function stripHtml(a, snap) {
     const tf = candleTf(), open = [...S.ledger].reverse().find((t) => t.status === 'open' && t.expireAt), sname = a.strategies[0] && S.known[a.strategies[0]] ? S.known[a.strategies[0]].name : null;
     let h = `<div class="card strip stg" style="--i:4"><div class="row"><span class="lbl">Candle closes in <span class="mut">· ${tfLabel(tf)}</span></span><span class="mono" data-live="cleft"></span></div><div class="bar"><i data-live="cfill"></i></div>`;
-    h += `<div class="watch">${sname ? `Watching <b>${esc(snap.pair || 'the chart')}</b> with <b>${esc(sname)}</b>. ${S.rx.n} signal${S.rx.n === 1 ? '' : 's'} so far${S.rx.n ? ` (${S.rx.mine} yours)` : ''}.` : 'No strategy picked, so nothing is watched. <button class="lnk" data-a="tab" data-v="set">Choose one in Settings</button>'}${sname ? judgeText() : ''}</div>`;
-    if (open) { const up = open.side === 'CALL'; h += `<div class="trk"><div class="row"><span><span class="side ${up ? 'up' : 'dn'}">${up ? '▲' : '▼'} ${esc(open.side)}</span> <span class="mut sm">${esc(open.name || '')} · ${C.money(open.stake)}</span></span><span class="mono" data-live="left" data-t1="${open.expireAt}"></span></div><div class="bar tr ${up ? '' : 'd'}"><i data-live="fill" data-t0="${open.ts}" data-t1="${open.expireAt}"></i></div><div class="mut sm" style="margin-top:3px">${open.confirmed ? 'Open: the broker confirmed it.' : 'Placed: waiting for the broker to confirm.'}</div></div>`; }
+    // the words are folded away until asked for; what stops the bot from reading the chart (or from watching anything) stays in sight
+    if (!sname) h += '<div class="watch">No strategy picked, so nothing is watched. <button class="lnk" data-a="tab" data-v="set">Choose one in Settings</button></div>';
+    else {
+      const blind = S.cfg.enabled && S.judge && !S.judge.ok;
+      h += det('strip', `<span>Watching <b>${esc(snap.pair || 'the chart')}</b></span>`, `With <b>${esc(sname)}</b>. ${S.rx.n} signal${S.rx.n === 1 ? '' : 's'} so far${S.rx.n ? ` (${S.rx.mine} yours)` : ''}.${blind ? '' : judgeText()}${open && open.confirmed ? '<div>Open trade: the broker confirmed it.</div>' : ''}`, false, 'watch');
+      if (blind) h += `<div class="watch">${judgeText()}</div>`;
+    }
+    if (open) { const up = open.side === 'CALL'; h += `<div class="trk"><div class="row"><span><span class="side ${up ? 'up' : 'dn'}">${up ? '▲' : '▼'} ${esc(open.side)}</span> <span class="mut sm">${esc(open.name || '')} · ${C.money(open.stake)}</span></span><span class="mono" data-live="left" data-t1="${open.expireAt}"></span></div><div class="bar tr ${up ? '' : 'd'}"><i data-live="fill" data-t0="${open.ts}" data-t1="${open.expireAt}"></i></div>${open.confirmed ? '' : '<div class="mut sm" style="margin-top:3px">Placed: waiting for the broker to confirm.</div>'}</div>`; }
     return h + '</div>';
   }
 
@@ -1589,7 +1667,7 @@
     if (document.hidden) h += '<div class="banner warn">This tab is in the background. The bot may be late; keep Quotex in front.</div>';
     const pa = snap.account;
     if (pa !== kind) {
-      h += `<div class="acc no stg" style="--i:1">${pa ? `✗ This page is on the ${pa.toUpperCase()} account` : '✗ Cannot tell which account this page is on'}</div>`;
+      h += `<div class="acc no stg" style="--i:1">${pa ? `✗ This page is on the ${pa.toUpperCase()} account` : '✗ Cannot tell which account this page is on'}</div>${!pa && snap.accountWhy ? `<div class="mut sm" style="margin:-3px 0 7px">${esc(snap.accountWhy)}</div>` : ''}`;
       const u = page.otherAccountUrl(kind); if (u) h += `<button class="btn stop" style="margin-bottom:7px" data-a="goto" data-v="${esc(u)}">Open the ${kind.toUpperCase()} account page</button>`;
     }
     // the pair on the page, with what a trade would use
@@ -1628,6 +1706,7 @@
     }
     if (PV) h += `<button class="btn stop" data-a="preview" style="margin-bottom:6px" title="Our chart with demand / supply zones and signal candles, laid over the Quotex chart">${previewOn() ? 'Hide zone preview' : 'Show zone preview on chart'}</button>`;
     h += `<button class="btn ${S.cfg.tradesPaused ? 'warn' : 'stop'}" data-a="trades" style="margin-bottom:6px" aria-pressed="${!!S.cfg.tradesPaused}" title="${S.cfg.tradesPaused ? 'Let the bot place trades again' : 'Keep watching and scanning, place no trade'}">${S.cfg.tradesPaused ? '▶ Resume trades' : '⏸ Pause trades'}</button>`;
+    h += autoHtml(a);
     h += `<div class="row stg" style="gap:6px;--i:6"><button class="btn ${S.cfg.enabled ? 'stop' : 'go'}" data-a="toggle" ${live && !armed && !S.cfg.enabled ? 'disabled' : ''}>${S.cfg.enabled ? 'Stop bot' : 'Start bot'}</button><button class="btn dang" style="width:auto;padding:8px 11px" data-a="kill" title="Stops everything immediately">KILL</button></div>`;
     h += `<div class="foot"><button class="lnk" data-a="resetstats" title="Restarts the counter on screen. The daily limits still count the whole day.">Reset win rate</button>${diagHtml(a)}</div>`;
     return h;
@@ -1716,7 +1795,8 @@
     const kind = S.cfg.account, a = S.cfg[kind];
     const fr = (label, ctl, sub) => `<div class="fr"><span>${label}${sub ? `<small>${sub}</small>` : ''}</span>${ctl}</div>`;
     // a choice shown as pills: the box holds the value and sends the same "change" a drop-down would (onClick, 'opt')
-    const pick = (label, attr, opts, v, sub) => `<div class="fr col"><span>${label}${sub ? `<small>${sub}</small>` : ''}</span><div class="pick" role="radiogroup" aria-label="${esc(label)}" ${attr}>${opts.map(([val, t]) => { const on = String(val) === String(v); return `<button type="button" role="radio" aria-checked="${on}" class="${on ? 'on' : ''}" data-a="opt" data-v="${val}">${t}</button>`; }).join('')}</div></div>`;
+    // (a third part of a choice says why it is locked: greyed, with a lock, and it cannot be picked)
+    const pick = (label, attr, opts, v, sub) => `<div class="fr col"><span>${label}${sub ? `<small>${sub}</small>` : ''}</span><div class="pick" role="radiogroup" aria-label="${esc(label)}" ${attr}>${opts.map(([val, t, lock]) => { const on = String(val) === String(v); return `<button type="button" role="radio" aria-checked="${on}" class="${on ? 'on' : ''}" data-a="opt" data-v="${val}"${lock ? ` disabled title="${esc(lock)}"` : ''}>${lock ? '<i class="lk" aria-hidden="true">🔒</i>' : ''}${t}</button>`; }).join('')}</div></div>`;
     const sel = (label, k, opts, v, sub) => pick(label, `data-k="${k}"`, opts, v, sub);
     const num = (k, v) => `<input data-k="${k}" inputmode="decimal" value="${esc(v)}">`;
     const chk = (k, v) => `<input type="checkbox" data-k="${k}" ${v ? 'checked' : ''}>`;
@@ -1728,7 +1808,8 @@
     const name = a.recovery === 'off' ? '' : C.recoveryName(a);
 
     // ---- trading
-    let trade = pick('Trade on', 'data-acct', [['demo', 'Quotex demo'], ['live', 'Quotex real money']], kind)
+    let trade = pick('Trade on', 'data-acct', [['demo', 'Quotex demo'], ['live', 'Quotex real money', S.liveOk ? '' : LIVE_LOCKED]], kind)
+      + (S.liveOk ? '' : '<div class="mut sm" style="margin:-3px 0 7px">🔒 Real money is locked. Ask your admin to switch it on for your account.</div>')
       + `<div class="fr col"><span>Strategy<small>one at a time</small></span>${stratSelect(a, '').html}</div>`
       + sel('Mode', 'mode', [['confirm', 'Ask me each trade'], ['auto', 'Fully automatic']], a.mode)
       + `<button class="btn stop wide" data-a="strategies">Refresh the strategy list</button>`;
@@ -1792,6 +1873,18 @@
     if (kind === 'demo') limits += fr('Keep trading past limits', chk('testing', a.testing), a.testing ? 'on: losses, daily limits, trade count and Trading guard do not pause the bot' : 'for testing on demo');
     limits += sub('Real money') + fr('Stay armed (minutes)', `<input data-g="armMinutes" value="${S.cfg.armMinutes}">`);
 
+    // ---- auto stop
+    let auto = '<div class="mut sm">The bot stops itself when any one of these happens. All are counted from the moment you press Start; 0 or empty means off. A trade already open still finishes.</div>'
+      + sub('By time') + sel('Run for', 'stopMinutes', [[0, 'No limit'], [15, '15 min'], [30, '30 min'], [60, '1 hour'], [120, '2 hours']], a.stopMinutes)
+      + fr('Or any minutes', num('stopMinutes', a.stopMinutes)) + fr('Stop at clock time', `<input data-k="stopAt" placeholder="HH:MM" value="${esc(a.stopAt)}">`, '24-hour, e.g. 21:30')
+      + sub('By wins and losses') + fr('Stop after wins', num('stopWins', a.stopWins), 'in all') + fr('Stop after losses', num('stopLosses', a.stopLosses), 'in all')
+      + fr('Wins in a row', num('stopWinRow', a.stopWinRow)) + fr('Losses in a row', num('stopLossRow', a.stopLossRow)) + fr('Stop after trades', num('stopTrades', a.stopTrades), 'recovery trades count too')
+      + sub('By money') + fr('Profit reaches', num('stopProfit', a.stopProfit), 'won in this run') + fr('Loss reaches', num('stopLoss', a.stopLoss), 'lost in this run')
+      + fr('Balance rises to', num('stopBalanceHigh', a.stopBalanceHigh)) + fr('Balance falls to', num('stopBalanceLow', a.stopBalanceLow))
+      + sub('How it stops') + fr('Finish a recovery run first', chk('stopFinish', a.stopFinish), a.stopFinish ? 'the time and trade limits wait until the run is won back or its steps are used up' : 'off: stops at once');
+    if (a.maxLosses && a.stopLossRow > a.maxLosses && !(a.testing && kind === 'demo')) auto += `<div class="banner warn">Daily limits pause trading at ${a.maxLosses} losses in a row, before your ${a.stopLossRow}. Raise "Pause after losses" or set it to 0.</div>`;
+    auto += '<button class="btn stop wide" data-a="stopclear">Clear all auto stop rules</button>';
+
     // ---- voice and look
     const look = pick('Voice explanation', 'data-g="voice"', [['trades', 'Trades and stops'], ['all', 'Also skips'], ['off', 'Off']], S.cfg.voice)
       + pick('Language', 'data-g="voiceLang"', [['en', 'English'], ['hi', 'हिन्दी (Hindi)']], S.cfg.voiceLang)
@@ -1813,6 +1906,7 @@
     const strategy = a.strategies.length ? ((S.known[a.strategies[0]] || {}).name || a.strategies[0]) : 'no strategy';
     return `<div class="mut sm" style="margin-bottom:6px">Settings for the <b>${kind.toUpperCase()}</b> account (the other one has its own). Live defaults are strict on purpose.</div><div class="stg" style="--i:0">`
       + group('s:trade', '▶', 'Trading', `${a.mode === 'auto' ? 'Automatic' : 'Asks first'} · ${esc(strategy)}`, trade, true)
+      + group('s:auto', '■', 'Auto stop', C.stopRules(a).join(' · ') || 'off', auto, false)
       + group('s:stake', '₹', 'Stake &amp; recovery', `${stakeNow} · ${a.recovery === 'off' ? 'no recovery' : name}`, stake, false)
       + group('s:pairs', '⇄', 'Pair switching', moves.length ? moves.join(', ') : 'stays on the pair', pairs, false)
       + group('s:signals', '◎', 'Signals &amp; filters', `payout ${a.minPayout}%+ · tiers ${a.tiers}`, signals, false)
@@ -2102,6 +2196,12 @@
       if (lad.step && S.cfg.enabled) await showNextStake({ step: 0 }, lad.base);
       setStatus('idle', 'Recovery started over: the next trade uses the first stake.'); render(true);
     }
+    else if (a === 'stopclear') {
+      const kind = S.cfg.account;
+      S.cfg[kind] = C.normalizeAccount({ ...S.cfg[kind], ...C.NO_STOP }, kind);
+      if (kind === 'live' && S.cfg.enabled) { S.cfg.enabled = false; setStatus('idle', 'Live settings changed: the bot stopped. Press Start to continue.'); }
+      await saveCfg(); S.settingsDirty = true; render(true);
+    }
     else if (a === 'fitcap') {
       const kind = S.cfg.account, s = snapshot(), w = worstRun(S.cfg[kind], s);
       if (!w) return;
@@ -2143,8 +2243,9 @@
 
   // ------------------------------------------------------------------ start
   async function init() {
-    const v = await store.get(['cfg', 'ledger', 'decisions', 'ui', 'known', 'tzbPreview', 'botLock']);
+    const v = await store.get(['cfg', 'ledger', 'decisions', 'ui', 'known', 'tzbPreview', 'botLock', 'botLive']);
     S.locked = v.botLock === 'off' || v.botLock === 'signin' ? v.botLock : '';       // (a reload does not bring a switched-off bot back)
+    S.liveOk = v.botLive === true;
     S.known = v.known && typeof v.known === 'object' ? v.known : {};
     S.cfg = C.normalizeConfig(v.cfg); S.ledger = Array.isArray(v.ledger) ? v.ledger : []; S.decisions = Array.isArray(v.decisions) ? v.decisions : []; S.ui = { ...S.ui, ...(v.ui || {}) };
     if (S.cfg.enabled) { S.cfg.enabled = false; await saveCfg(); }                   // a page load never resumes trading by itself: you press Start
