@@ -15,6 +15,10 @@ const signal = (o = {}) => ({
 });
 
 /** a page with the bot loaded; `cfg` is what is in storage when the page loads */
+// An assignment without let / const throws in Chrome ('use strict') but quietly makes a global inside jsdom: so no test below may leave a new global behind.
+const pages = [];
+const leaked = () => [...new Set(pages.flatMap(({ w, names }) => Object.getOwnPropertyNames(w).filter((n) => !names.has(n) && !/^(__|TZB_|speechSynthesis$|SpeechSynthesisUtterance$)/.test(n))))];
+
 async function start({ cfg = {}, pageOpts = {} } = {}) {
   const { w, d, log, page } = build({ chartLabels: [], ...pageOpts });
   const mem = { cfg: cfg.__raw || { account: 'demo', demo: { mode: 'auto', proof: 'off', maxLate: 8 }, ...cfg } }, sent = [];
@@ -41,6 +45,7 @@ async function start({ cfg = {}, pageOpts = {} } = {}) {
   };
   for (const c of code) w.eval(c);
   await sleep(60);
+  pages.push({ w, names: new Set(Object.getOwnPropertyNames(w)) });
   /** what sync.js does when the account's settings come in: writes them to storage, and Chrome tells the page */
   const arrive = (values) => { const ch = {}; for (const [k, v] of Object.entries(values)) { mem[k] = v; ch[k] = { newValue: JSON.parse(JSON.stringify(v)) }; } watchers.forEach((f) => f(ch, 'local')); };
   return { w, d, log, page, bot: w.__tzb, mem, sent, state, arrive };
@@ -976,6 +981,16 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     assert.strictEqual(p.log.buy + p.log.sell, 0);
   }
 
+  // ---- 11e. if checking the chart ever crashes, the panel says so instead of "its prices did not arrive"
+  {
+    const p = await start(), said = [];
+    p.w.console.error = (...a) => said.push(a.join(' '));
+    p.w.TZB_BOOK.candles = () => { throw new Error('boom'); };
+    await p.bot.setEnabled(true); await sleep(350);
+    assert(/the bot hit an error \(boom\)/.test((p.bot.S.judge || {}).why), JSON.stringify(p.bot.S.judge));
+    assert.strictEqual(said.filter((s) => /checking the chart failed/.test(s)).length, 1, 'said once, not ten times a second');
+  }
+
   // ---- 11c. the Pairs tab: "Scan all pairs now" reads every tab, lists them strongest trend first, and a row opens its chart; the top card says which way the market goes
   {
     const p = await start({ cfg: { account: 'demo', demo: { mode: 'auto', proof: 'off', trendOnly: false } }, pageOpts: { chartLabels: ['15s'], openTabs: ['USD/DZD (OTC)', 'NZD/CHF (OTC)', 'GBP/JPY (OTC)'] } });
@@ -1711,6 +1726,7 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     p.bot.render(true); assert.strictEqual(p.w.document.getElementById('tzb-host').shadowRoot.querySelector('[data-face] canvas.face'), canvas, 'the same canvas goes back into the redrawn card');
   }
 
+  assert.deepStrictEqual(leaked(), [], 'a variable used without being declared (this crashes in Chrome)');
   console.log('flow tests passed');
   process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });

@@ -665,7 +665,7 @@
     if (!symbol || !tf) return;
     const now = book.now(symbol), rows = book.candles(symbol, tf, 700).filter((c) => c.t + tf <= now), last = rows[rows.length - 1];
     if (!last || !last.ok) return;
-    have = C.unbroken(rows, tf), stamp = `${symbol}|${tf}|${key}|${last.t}${have < C.ENOUGH ? '|short' : ''}`, late = nowS() - (last.t + tf) > C.lateLimit(acct(), { tf, late: true }), visit = S.hunt && S.hunt.name ? S.hunt : null;
+    const have = C.unbroken(rows, tf), stamp = `${symbol}|${tf}|${key}|${last.t}${have < C.ENOUGH ? '|short' : ''}`, late = nowS() - (last.t + tf) > C.lateLimit(acct(), { tf, late: true }), visit = S.hunt && S.hunt.name ? S.hunt : null;
     if (stamp === S.judgedStamp || (late && !visit)) return;               // (an old candle could not be traded: it is only asked about to rank a tab the scan is looking at)
     if (visit && book.heard(symbol) * 1000 < visit.since - 1500) return;   // (wait for this tab's own prices: what the book holds from the last visit is stale)
     if (visit && have < C.ENOUGH && Date.now() - visit.since < CHART_WAIT) return;      // (and a moment for its older candles, from Quotex or from the chart itself)
@@ -690,6 +690,15 @@
       if (j.signal && !late && S.cfg.enabled && !S.killed) await handleSignal(j.signal);
     } finally { S.judging = false; render(); }
   }
+  /** A crash in the check above must be seen, not swallowed: without the check nothing is read or traded. */
+  function judgeFailed(e) {
+    const why = `the bot hit an error (${String((e && e.message) || e).slice(0, 100)})`;
+    if (!S.judge || S.judge.why !== why) console.error('Tradzen Bot: checking the chart failed', e);
+    S.judge = { ok: false, why }; S.judgeRetry = Date.now() + 700;
+    setStatus('skip', `The chart could not be checked: ${why}.`);
+    render();
+  }
+
   // ------------------------------------------------------------------ the candle meter's own look at the chart
   /** What is known about the candle running on this chart: the bot's own judgement, else the meter's look. The one with the newest candle wins, then the one with zones. */
   function meterRead(symbol, tf, key) {
@@ -2465,7 +2474,7 @@
     (async () => { for (;;) { const t0 = Date.now(); try { await poll(); } catch (_) { /* keep going */ } await new Promise((r) => setTimeout(r, S.cfg.enabled ? Math.max(40, 400 - (Date.now() - t0)) : 1500)); } })();      // one poll after another: while the bot runs the server holds each one until a signal exists
     setInterval(tick, 1000);
     setInterval(mirrorInd, 2000);
-    setInterval(() => { judgeChart().catch(() => {}).then(scanPairs).catch(() => {}); }, 100);      // often: the trade has to go in as the candle opens
+    setInterval(() => { judgeChart().catch(judgeFailed).then(scanPairs).catch(() => {}); }, 100);      // often: the trade has to go in as the candle opens
     setInterval(() => { earlyEntry().catch(() => {}); }, 100);
     setInterval(() => { lateEntry().catch(() => {}); }, 100);
     setInterval(() => { recoveryAtOpen().catch(() => {}); }, 100);
