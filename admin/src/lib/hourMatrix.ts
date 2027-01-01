@@ -48,7 +48,7 @@ export function metricOf(s: HourStat | null | undefined, metric: Metric): number
   return s.win_rate === null ? null : s.win_rate * 100;
 }
 
-const GREEN = '34,197,94', GREEN2 = '16,185,129', RED = '239,68,68', RED2 = '244,63,94', VIOLET = '139,92,246', CYAN = '56,189,248', SLATE = '148,163,184';
+const GREEN = '61,220,31', GREEN2 = '16,185,129', RED = '239,68,68', RED2 = '244,63,94', BLUE = '23,168,255', TEAL = '94,234,212', SLATE = '148,163,184';
 const rgba = (rgb: string, a: number) => `rgba(${rgb},${a.toFixed(2)})`;
 const glow = (from: string, to: string, t: number) => {          // t 0..1: a glossy two-colour wash, deeper the bigger t is
   const a = 0.2 + 0.62 * Math.sqrt(Math.max(0, Math.min(1, t)));
@@ -62,10 +62,10 @@ export function scaleOf(m: Matrix, metric: Metric): number {
   return mx;
 }
 
-/** The fill of one slot: violet to cyan for how many trades; green or red for profit or loss; green above and red below break-even for the win rate. Empty slots get none. */
+/** The fill of one slot: blue to teal for how many trades; green or red for profit or loss; green above and red below break-even for the win rate. Empty slots get none. */
 export function cellBackground(s: HourStat | null | undefined, metric: Metric, scale: number, breakEven: number | null): string | undefined {
   if (!s || !s.n) return undefined;
-  if (metric === 'trades') return glow(VIOLET, CYAN, scale ? s.n / scale : 0);
+  if (metric === 'trades') return glow(BLUE, TEAL, scale ? s.n / scale : 0);
   if (metric === 'net') {
     if (!s.net) return `linear-gradient(145deg, ${rgba(SLATE, 0.22)}, ${rgba(SLATE, 0.1)})`;
     return s.net > 0 ? glow(GREEN, GREEN2, scale ? s.net / scale : 0) : glow(RED, RED2, scale ? -s.net / scale : 0);

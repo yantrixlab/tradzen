@@ -17,7 +17,7 @@ const stakes = (v: number) => `${v > 0 ? '+' : ''}${v.toFixed(2)}`;
 interface Mtg { mult: number; lost: number; n: number; wins: number; losses: number; pending: number; acc: number | null; cycles: number; net_flat: number; net_mtg: number }
 interface Status { settings: { enabled: boolean; alert: 'earned' | 'all' | 'off'; min_payout: number }; profile: Profile; record: SigRecord; mtg: Mtg; recent: Sig[]; alerting: boolean; alert_note: string; now: number; streaming: string[] }
 
-const UP = '#22c55e', DOWN = '#ef4444', WARN = '#f59e0b', ACC = '#8b5cf6', MUT = '#8a93b2';
+const UP = '#3ddc1f', DOWN = '#ef4444', WARN = '#c2f23a', ACC = '#17a8ff', MUT = '#8697ac';
 const VERDICT: Record<string, [string, string, string]> = {
   proven: ['up', 'PROVEN', UP], promising: ['acc', 'PROMISING', ACC], weak: ['mut', 'WEAK', MUT], against: ['down', 'AGAINST', DOWN], few: ['warn', 'TOO FEW', WARN],
 };
@@ -60,7 +60,7 @@ export default function MyStyle() {
 
       {/* ---- the evidence ---- */}
       <section className="grid gap-4 lg:grid-cols-5">
-        <div className="rounded-2xl border border-line p-5 lg:col-span-2" style={{ background: 'radial-gradient(600px 220px at 10% -20%, rgba(139,92,246,.16), transparent 60%), #111830' }}>
+        <div className="rounded-2xl border border-line p-5 lg:col-span-2" style={{ background: 'radial-gradient(600px 220px at 10% -20%, rgba(23,168,255,.16), transparent 60%), #0c1420' }}>
           <div className="text-[10.5px] font-semibold uppercase tracking-wider text-mut">Your first trades</div>
           {p.n === 0 ? <Empty>No finished first trades with stored candles yet.</Empty> : (
             <>

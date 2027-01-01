@@ -64,7 +64,7 @@ export function weekTotal(week: (string | null)[], days: Record<string, DayStat>
 export function shade(net: number, maxAbs: number): string {
   if (!net || !maxAbs) return 'rgba(148,163,184,0.16)';
   const a = 0.2 + 0.6 * Math.sqrt(Math.min(1, Math.abs(net) / maxAbs));
-  return net > 0 ? `rgba(34,197,94,${a.toFixed(2)})` : `rgba(239,68,68,${a.toFixed(2)})`;
+  return net > 0 ? `rgba(61,220,31,${a.toFixed(2)})` : `rgba(239,68,68,${a.toFixed(2)})`;
 }
 
 export const longDate = (key: string): string => {

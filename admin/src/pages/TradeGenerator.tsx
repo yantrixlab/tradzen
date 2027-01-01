@@ -124,7 +124,7 @@ function Seg<T extends string | number>({ value, onChange, options }: { value: T
     <div className="inline-flex w-full rounded-lg border border-line bg-panel2 text-sm font-semibold">
       {options.map((o) => (
         <button key={String(o.v)} onClick={() => onChange(o.v)}
-          className={`relative flex-1 border-r border-line px-3 py-2 transition first:rounded-l-lg last:rounded-r-lg last:border-r-0 ${value === o.v ? 'bg-acc text-white' : 'text-mut hover:text-fg'}`}>{o.label}</button>
+          className={`relative flex-1 border-r border-line px-3 py-2 transition first:rounded-l-lg last:rounded-r-lg last:border-r-0 ${value === o.v ? 'bg-acc2 text-white' : 'text-mut hover:text-fg'}`}>{o.label}</button>
       ))}
     </div>
   );
@@ -349,8 +349,8 @@ export default function TradeGenerator() {
               <div className="grid max-h-52 grid-cols-2 gap-1.5 overflow-y-auto pr-1">
                 {list.map((s) => (
                   <button key={s.symbol} onClick={() => setSym(s.symbol)}
-                    className={`flex items-center gap-2 rounded-lg border px-2 py-2 text-left text-xs ${s.symbol === sym ? 'border-acc bg-acc/20 text-[#c4b5fd]' : 'border-line bg-bg/40 hover:border-acc/60'} ${s.streaming ? '' : 'opacity-60'}`}>
-                    <span className={`h-2 w-2 shrink-0 rounded-full ${s.streaming ? 'bg-up shadow-[0_0_6px_#22c55e]' : 'bg-[#475069]'}`} />
+                    className={`flex items-center gap-2 rounded-lg border px-2 py-2 text-left text-xs ${s.symbol === sym ? 'border-acc bg-acc/20 text-[#8fdcff]' : 'border-line bg-bg/40 hover:border-acc/60'} ${s.streaming ? '' : 'opacity-60'}`}>
+                    <span className={`h-2 w-2 shrink-0 rounded-full ${s.streaming ? 'bg-up shadow-[0_0_6px_#3ddc1f]' : 'bg-[#475069]'}`} />
                     <span className="min-w-0 flex-1 truncate font-mono">{s.name.replace(' (OTC)', '')}</span>
                     <span className={`shrink-0 font-semibold tabular-nums ${s.payout == null ? 'text-mut' : s.payout >= 90 ? 'text-up' : s.payout >= 80 ? 'text-fg' : 'text-warn'}`} title="Return if the trade wins (payout)">{s.payout == null ? '–' : `${s.payout}%`}</span>
                   </button>))}
@@ -383,7 +383,7 @@ export default function TradeGenerator() {
               {scope === 'pick' && (
                 <div className="mt-2 max-h-40 space-y-1 overflow-y-auto rounded-lg border border-line bg-bg/40 p-2">
                   {usable.map((s) => (
-                    <label key={s.id} className="flex items-center gap-2 text-sm"><input type="checkbox" className="accent-[#8b5cf6]" checked={picked.includes(s.id)}
+                    <label key={s.id} className="flex items-center gap-2 text-sm"><input type="checkbox" className="accent-[#17a8ff]" checked={picked.includes(s.id)}
                       onChange={(e) => setPicked(e.target.checked ? [...picked, s.id] : picked.filter((x) => x !== s.id))} />{s.name}</label>))}
                 </div>
               )}

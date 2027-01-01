@@ -1,7 +1,7 @@
 import { usePref } from '../../prefs';
 import type { FlowReading } from './types';
 
-const UP = '#22c55e', DOWN = '#ef4444', AMBER = '#fbbf24';
+const UP = '#3ddc1f', DOWN = '#ef4444', AMBER = '#d4f75e';
 const price = (p: number) => p.toFixed(p >= 1000 ? 1 : p >= 100 ? 2 : p >= 10 ? 3 : p >= 1 ? 4 : 5);
 
 /** One reading in a bar from the middle: green to the right = buyers, red to the left = sellers. */

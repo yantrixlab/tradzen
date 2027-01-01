@@ -12,13 +12,13 @@ import type { BtTrade, ChartBreak, ChartHighlight, ChartCandle, ChartSwing, Char
  *  - the live forming candle with a last-price line, a crosshair with price tag, a hover tooltip, and a full-screen view
  * Data comes in through props (see types.ts); `SmartChart` adds loading, strategy picking and history on top of it.
  */
-const UP = '#22c55e', DOWN = '#ef4444', ACC = '#8b5cf6', GRID = '#1e2747', MUTED = '#8a93b2', AMBER = '#f59e0b', SKY = '#38bdf8', BG = '#0b1126';
+const UP = '#3ddc1f', DOWN = '#ef4444', ACC = '#17a8ff', GRID = '#18283a', MUTED = '#8697ac', AMBER = '#c2f23a', SKY = '#38bdf8', BG = '#0b1126';
 const RESULT: Record<string, { fill: string; text: string; label: string }> = {
-  win: { fill: 'rgba(34,197,94,0.20)', text: '#4ade80', label: 'WIN' },
-  loss: { fill: 'rgba(245,158,11,0.22)', text: '#fbbf24', label: 'LOSS' },
+  win: { fill: 'rgba(61,220,31,0.20)', text: '#4ade80', label: 'WIN' },
+  loss: { fill: 'rgba(194,242,58,0.22)', text: '#d4f75e', label: 'LOSS' },
   draw: { fill: 'rgba(148,163,184,0.16)', text: '#94a3b8', label: 'DRAW' },
 };
-const DEMAND = '#22c55e', SUPPLY = '#ef4444';                                  // zone colours: demand = green (buyers), supply = red (sellers)
+const DEMAND = '#3ddc1f', SUPPLY = '#ef4444';                                  // zone colours: demand = green (buyers), supply = red (sellers)
 const zoneColor = (z: ChartZone) => (z.kind === 'demand' ? DEMAND : SUPPLY);
 const zoneName = (z: ChartZone) => `${z.kind === 'demand' ? 'Demand' : 'Supply'} zone${z.tag ? ` (${z.tag}${z.origin_of ? `, where the ${z.origin_of} started` : ''})` : ''}${z.flip ? ' (flipped: it was the opposite kind before it broke)' : ''}`;
 /** A zone lives until a candle CLOSES through it (above a supply zone, below a demand zone): that is `closed`. The strategy's own rules (used after one visit, expiry) only change the wording. */
@@ -34,7 +34,7 @@ const depTag = (z: ChartZone) => (isEng(z) ? (z.kind === 'demand' ? '▲ ENGULF'
 const NO_HID: Record<string, boolean> = {};
 const NONE: never[] = [];                                                              // a stable empty list, so memoised layers are not rebuilt on every render
 const SWING_COLOR: Record<string, string> = { HH: '#4ade80', HL: '#4ade80', LH: '#f87171', LL: '#f87171', EH: '#94a3b8', EL: '#94a3b8', '': '#94a3b8' };
-const MTG_FILL: Record<string, string> = { win: 'rgba(34,197,94,0.30)', loss: 'rgba(245,158,11,0.26)', draw: 'rgba(148,163,184,0.20)' };
+const MTG_FILL: Record<string, string> = { win: 'rgba(61,220,31,0.30)', loss: 'rgba(194,242,58,0.26)', draw: 'rgba(148,163,184,0.20)' };
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const MIN_VISIBLE = 12, MAP_H = 46, PAD_L = 8, PAD_R = 68, AXIS_H = 22, PANE_H = 92, PANE_GAP = 8;
 
@@ -386,9 +386,9 @@ export function PriceChart(props: PriceChartProps) {
         const txt = `${b.type} ${b.dir > 0 ? '▲' : '▼'}${b.strong ? ' ✓' : ''}`;
         return (
           <g key={`bk${k}`} opacity={b.strong ? 1 : 0.6}>
-            <line x1={x0} x2={x1} y1={yy} y2={yy} stroke={choch ? '#fbbf24' : col} strokeWidth={choch ? 1.6 : 1.1} strokeDasharray={choch ? '7 3' : '3 4'} />
-            <circle cx={x1} cy={yy} r={choch ? 3.6 : 2.6} fill={choch ? '#fbbf24' : col} stroke={BG} strokeWidth={1} />
-            {x1 - x0 > 34 && <text x={(Math.max(x0, PAD_L) + x1) / 2} y={b.dir > 0 ? yy - 4 : yy + 11} fontSize="9" fontWeight={800} textAnchor="middle" fill={choch ? '#fbbf24' : col} stroke={BG} strokeWidth={3} paintOrder="stroke">{txt}</text>}
+            <line x1={x0} x2={x1} y1={yy} y2={yy} stroke={choch ? '#d4f75e' : col} strokeWidth={choch ? 1.6 : 1.1} strokeDasharray={choch ? '7 3' : '3 4'} />
+            <circle cx={x1} cy={yy} r={choch ? 3.6 : 2.6} fill={choch ? '#d4f75e' : col} stroke={BG} strokeWidth={1} />
+            {x1 - x0 > 34 && <text x={(Math.max(x0, PAD_L) + x1) / 2} y={b.dir > 0 ? yy - 4 : yy + 11} fontSize="9" fontWeight={800} textAnchor="middle" fill={choch ? '#d4f75e' : col} stroke={BG} strokeWidth={3} paintOrder="stroke">{txt}</text>}
           </g>);
       })}
     </g>
@@ -533,7 +533,7 @@ export function PriceChart(props: PriceChartProps) {
   const priceNow = lastPrice ?? (forming ? forming.c : null);
   const rangeBtn = (label: string, count: number) => {
     const active = Math.abs(view.count - Math.min(count, n)) < 1;
-    return <button key={label} className={`btn btn-sm !px-2.5 ${active ? '!bg-acc/25 text-[#c4b5fd]' : ''}`} onClick={() => show(count)}>{label}</button>;
+    return <button key={label} className={`btn btn-sm !px-2.5 ${active ? '!bg-acc/25 text-[#8fdcff]' : ''}`} onClick={() => show(count)}>{label}</button>;
   };
   const groupValue = (g: SeriesGroup, i: number) => g.lines.map((l) => fmt(l.values[i], l.values[i] ?? 1)).join(' / ');
   const chip = (g: SeriesGroup) => (
@@ -565,7 +565,7 @@ export function PriceChart(props: PriceChartProps) {
     const seenZ = new Set<string>();
     for (const { z, closed } of hZones) { const t = `${z.kind === 'supply' ? 'Supply' : 'Demand'} zone${closed ? ' (old)' : ''}`; if (!seenZ.has(t)) { seenZ.add(t); chips.push({ text: t, color: zoneColor(z) }); } }
     if (hSwing) chips.push({ text: `${hSwing.label || 'Swing'} ${hSwing.kind}`, color: SWING_COLOR[hSwing.label] ?? MUTED });
-    if (hBreak) chips.push({ text: `${hBreak.type} ${hBreak.dir > 0 ? '↑' : '↓'}${hBreak.strong ? ' ✓' : ''}`, color: hBreak.type === 'CHoCH' ? '#fbbf24' : hBreak.dir > 0 ? '#4ade80' : '#f87171' });
+    if (hBreak) chips.push({ text: `${hBreak.type} ${hBreak.dir > 0 ? '↑' : '↓'}${hBreak.strong ? ' ✓' : ''}`, color: hBreak.type === 'CHoCH' ? '#d4f75e' : hBreak.dir > 0 ? '#4ade80' : '#f87171' });
     if (hMarker) chips.push({ text: hMarker.dir > 0 ? '▲ BUY' : '▼ SELL', color: hMarker.dir > 0 ? UP : DOWN });
     if (hTrade) chips.push({ text: `${hTrade.dir > 0 ? '▲' : '▼'} ${(RESULT[hTrade.result] ?? RESULT.draw).label} ${signed(hTrade.profit, 2)}`, color: (RESULT[hTrade.result] ?? RESULT.draw).text });
     if (hMtg) chips.push({ text: `MTG-${hMtg.st.k}`, color: SKY });
@@ -588,7 +588,7 @@ export function PriceChart(props: PriceChartProps) {
             <Seg>
               <button className="btn btn-sm !px-2.5" title="Stretch the candles taller (↑, Alt+wheel, or drag the price axis up)" onClick={() => zoomY(0.74)}>↕ +</button>
               <button className="btn btn-sm !px-2.5" title="Squash the candles (↓, Alt+wheel, or drag the price axis down)" onClick={() => zoomY(1.35)}>↕ −</button>
-              <button className={`btn btn-sm !px-2.5 ${yr ? '' : '!bg-acc/25 text-[#c4b5fd]'}`} title="Fit the price range to the visible candles again (A, or double-click the price axis)" onClick={() => setYr(null)}>Auto</button>
+              <button className={`btn btn-sm !px-2.5 ${yr ? '' : '!bg-acc/25 text-[#8fdcff]'}`} title="Fit the price range to the visible candles again (A, or double-click the price axis)" onClick={() => setYr(null)}>Auto</button>
             </Seg>
             {!compact && <Seg>{rangeBtn('50', 50)}{rangeBtn('100', 100)}{rangeBtn('250', 250)}{rangeBtn('500', 500)}{rangeBtn('All', n)}</Seg>}
             <button className="btn btn-sm" title="Jump to the newest candles" onClick={() => show(Math.min(view.count, most))}>Latest</button>
@@ -611,12 +611,12 @@ export function PriceChart(props: PriceChartProps) {
                 <Pill on={showZones} set={setShowZones} color={DEMAND} title="Supply (red) and demand (green) zones. A zone stays on the chart until a candle CLOSES through it: above a supply zone, below a demand zone">Demand / Supply zones</Pill>
                 {showZones && <>
                   {pastCount > 0 && <Pill on={showBroken} set={setShowBroken} color={MUTED} title={`Zones a candle already closed through, drawn up to that candle (${pastCount}). Off = only the ${standing} still standing`}>Past zones · {pastCount}</Pill>}
-                  <Pill on={fade} set={setFade} color="#a78bfa" title="Fade a zone with every touch (price coming back into it): fresh 100%, then 80, 60, 40, and 25% at 4 or more touches. Bold = still strong, light = worn out">Fade by touches</Pill>
+                  <Pill on={fade} set={setFade} color="#4cc2ff" title="Fade a zone with every touch (price coming back into it): fresh 100%, then 80, 60, 40, and 25% at 4 or more touches. Bold = still strong, light = worn out">Fade by touches</Pill>
                   <Pill on={showZoneText} set={setShowZoneText} color={SKY} title="The text on each zone: SUPPLY · fresh · 1.5 ATR">Zone text</Pill>
                   <Pill on={showTags} set={setShowTags} color={AMBER} title="The tags on the candles that formed a zone: ENGULFED, ENGULF, BASE, DEP">Candle tags</Pill></>}</>}
               {swings.length > 0 && <Pill on={showSwings} set={setShowSwings} color="#4ade80" title="Swing highs and lows labelled higher-high / lower-high / higher-low / lower-low">HH/HL · LH/LL structure</Pill>}
               {showSwings && swings.some((s) => s.major === false) && <Pill on={showMinor} set={setShowMinor} color="#86efac" title="The small swings: a single candle that turns (a one-candle pull-back inside a move). Off = only the major swings (the extreme of 3 candles on each side)">Minor swings</Pill>}
-              {breaks.length > 0 && <Pill on={showBreaks} set={setShowBreaks} color="#fbbf24" title="BOS = a candle closed beyond the last swing: the trend goes on. CHoCH = it closed beyond the swing that protected the trend: the trend changed. ✓ = a strong, confirmed close; a faint line = a weak close, not confirmed">BOS / CHoCH</Pill>}
+              {breaks.length > 0 && <Pill on={showBreaks} set={setShowBreaks} color="#d4f75e" title="BOS = a candle closed beyond the last swing: the trend goes on. CHoCH = it closed beyond the swing that protected the trend: the trend changed. ✓ = a strong, confirmed close; a faint line = a weak close, not confirmed">BOS / CHoCH</Pill>}
               {highlights.length > 0 && <Pill on={showPatterns} set={setShowPatterns} color="#38bdf8" title="The candlestick and chart patterns you picked in the Patterns dialog: a box round the candles, with its short name">Patterns · {highlights.length}</Pill>}
               {hasMtg && <Pill on={showMtg} set={setShowMtg} color={SKY} title="Martingale re-entries after a losing trade">MTG candles</Pill>}
             </div>)}
@@ -641,7 +641,7 @@ export function PriceChart(props: PriceChartProps) {
                 if (si >= n) return null;
                 const x0 = Math.max(PAD_L, x(si) - step / 2);
                 return <g><rect x={x0} y={0} width={Math.max(0, w - PAD_R - x0)} height={mainH} fill={ACC} opacity={0.07} /><line x1={x0} x2={x0} y1={0} y2={mainH} stroke={ACC} strokeDasharray="4 4" />
-                  <text x={x0 + 6} y={14} fontSize="10.5" fontWeight={700} fill="#c4b5fd">VALIDATION PERIOD →</text></g>;
+                  <text x={x0 + 6} y={14} fontSize="10.5" fontWeight={700} fill="#8fdcff">VALIDATION PERIOD →</text></g>;
               })()}
 
               {gaps.filter((i) => i >= i0 && i <= i1).map((i) => <g key={i}><line x1={x(i) - step / 2} x2={x(i) - step / 2} y1={0} y2={mainH} stroke={AMBER} strokeDasharray="2 4" opacity={0.7} />
@@ -652,7 +652,7 @@ export function PriceChart(props: PriceChartProps) {
                 if (z < a || z < i0 - 1 || a > i1 + 1) return null;
                 const bx = x(a) - step / 2;
                 return <g key={k}><rect x={bx} y={0} width={Math.max(2, step * (z - a + 1))} height={H - AXIS_H} fill={b.color} opacity={b.opacity ?? 0.22} />
-                  {b.label && <text x={bx + Math.max(2, step * (z - a + 1)) / 2} y={mainH - 6} fontSize="10" textAnchor="middle" fill="#e6e8f2">{b.label}</text>}</g>;
+                  {b.label && <text x={bx + Math.max(2, step * (z - a + 1)) / 2} y={mainH - 6} fontSize="10" textAnchor="middle" fill="#e6eef7">{b.label}</text>}</g>;
               })}
 
               {boxes.map((b, k) => {
@@ -663,7 +663,7 @@ export function PriceChart(props: PriceChartProps) {
                 top -= 5; bot += 5;
                 const bx = x(a) - step / 2 + 1, bw = step * (z - a + 1) - 2;
                 return <g key={k}><rect x={bx} y={top} width={bw} height={bot - top} fill={b.color} opacity={0.14} rx={3} /><rect x={bx} y={top} width={bw} height={bot - top} fill="none" stroke={b.color} strokeWidth={1.2} rx={3} />
-                  <circle cx={bx + Math.min(9, bw / 2)} cy={top - 8} r={7} fill={b.color} /><text x={bx + Math.min(9, bw / 2)} y={top - 4.5} fontSize="10" fontWeight={700} textAnchor="middle" fill="#0a0e1f">{b.label}</text></g>;
+                  <circle cx={bx + Math.min(9, bw / 2)} cy={top - 8} r={7} fill={b.color} /><text x={bx + Math.min(9, bw / 2)} y={top - 4.5} fontSize="10" fontWeight={700} textAnchor="middle" fill="#060a10">{b.label}</text></g>;
               })}
 
               {/* supply (red) and demand (green) zones: a shaded rectangle with solid edge lines from the base to where it ended */}
@@ -702,7 +702,7 @@ export function PriceChart(props: PriceChartProps) {
                 return (
                   <g key={`g${i}`}>
                     <rect x={x(i) - Math.max(2.5, step * 0.5)} y={y(c2.h) - 9} width={bw} height={y(c2.l) - y(c2.h) + 18} rx={3} fill={MTG_FILL[st.result] ?? MTG_FILL.draw} stroke={SKY} strokeWidth={1.6} strokeDasharray="4 2" />
-                    {step >= 8 && <text x={x(i)} y={y(c2.h) - 13} fontSize="10" fontWeight={800} textAnchor="middle" fill={SKY}>M{st.k}<tspan fill={ok ? '#4ade80' : bad ? '#fbbf24' : '#94a3b8'}>{ok ? ' ✓' : bad ? ' ✗' : ' ='}</tspan></text>}
+                    {step >= 8 && <text x={x(i)} y={y(c2.h) - 13} fontSize="10" fontWeight={800} textAnchor="middle" fill={SKY}>M{st.k}<tspan fill={ok ? '#4ade80' : bad ? '#d4f75e' : '#94a3b8'}>{ok ? ' ✓' : bad ? ' ✗' : ' ='}</tspan></text>}
                   </g>);
               })}
 
@@ -733,7 +733,7 @@ export function PriceChart(props: PriceChartProps) {
                         {(h.lines ?? []).map((l, k) => <line key={k} x1={px(l.t0)} y1={y(l.p0)} x2={px(l.t1)} y2={y(l.p1)} stroke={h.color} strokeWidth={l.dash ? 1 : 1.8} strokeDasharray={l.dash ? '3 4' : undefined} opacity={l.dash ? 0.7 : 0.95} />)}
                         {(!dense || h.chart) && <g>
                           <rect x={bx} y={below ? by + 2 : ty - 14} width={Math.max(18, h.label.length * 6 + 8)} height={12} rx={6} fill={h.color} />
-                          <text x={bx + Math.max(18, h.label.length * 6 + 8) / 2} y={below ? by + 11 : ty - 5} fontSize="9" fontWeight={800} textAnchor="middle" fill="#0a0e1f">{h.label}</text></g>}
+                          <text x={bx + Math.max(18, h.label.length * 6 + 8) / 2} y={below ? by + 11 : ty - 5} fontSize="9" fontWeight={800} textAnchor="middle" fill="#060a10">{h.label}</text></g>}
                       </g>);
                   })}
                 </g>)}
@@ -781,9 +781,9 @@ export function PriceChart(props: PriceChartProps) {
                 const shown = hover ? hover.i : lastIdx;
                 return (
                   <g key={g.id}>
-                    <rect x={PAD_L} y={top} width={innerW} height={PANE_H} fill="#0d1328" stroke={GRID} rx={4} />
+                    <rect x={PAD_L} y={top} width={innerW} height={PANE_H} fill="#09101a" stroke={GRID} rx={4} />
                     <text x={PAD_L + 6} y={top + 12} fontSize="10.5" fontWeight={700} fill={g.color}>{g.label}<tspan fill={MUTED} fontWeight={400}>  {groupValue(g, shown)}</tspan></text>
-                    {(g.levels ?? []).map((lv) => <g key={lv}><line x1={PAD_L} x2={w - PAD_R} y1={sy(lv)} y2={sy(lv)} stroke="#2a3358" strokeDasharray="3 3" /><text x={w - PAD_R + 5} y={sy(lv) + 3} fontSize="9.5" fill={MUTED}>{lv}</text></g>)}
+                    {(g.levels ?? []).map((lv) => <g key={lv}><line x1={PAD_L} x2={w - PAD_R} y1={sy(lv)} y2={sy(lv)} stroke="#223a52" strokeDasharray="3 3" /><text x={w - PAD_R + 5} y={sy(lv) + 3} fontSize="9.5" fill={MUTED}>{lv}</text></g>)}
                     {g.lines.map((l, k) => (l.style === 'bars'
                       ? l.values.slice(Math.max(0, i0 - 1), i1 + 2).map((v, j) => { const i = Math.max(0, i0 - 1) + j; return v === null || v === undefined ? null : <rect key={`${k}${i}`} x={x(i) - step * 0.3} width={Math.max(1, step * 0.6)} y={Math.min(sy(v), sy(0))} height={Math.abs(sy(v) - sy(0))} fill={v >= 0 ? UP : DOWN} opacity={0.55} />; })
                       : <path key={k} d={linePath(l.values, i0, i1, x, sy)} fill="none" stroke={g.color} strokeWidth={1.5} strokeDasharray={l.style === 'dash' ? '5 4' : undefined} opacity={k === 0 || l.style === 'dash' ? 0.95 : 0.7} />))}
@@ -797,8 +797,8 @@ export function PriceChart(props: PriceChartProps) {
             {ticks.map((i) => { const newDay = i > 0 && dayOf(all[i].t) !== dayOf(all[i - 1].t); return <text key={i} x={x(i)} y={H - AXIS_H + 15} fontSize="10" textAnchor="middle" fill={newDay ? '#cbd5e1' : MUTED} fontWeight={newDay ? 700 : 400}>{newDay ? dayLabel(all[i].t) : hhmm(all[i].t)}</text>; })}
             {priceNow !== null && priceNow >= lo && priceNow <= hi && <g><rect x={w - PAD_R + 1} y={y(priceNow) - 9} width={PAD_R - 2} height={18} rx={3} fill={ACC} /><text x={w - PAD_R + 5} y={y(priceNow) + 4} fontSize="10.5" fontWeight={700} fill="#fff">{fmt(priceNow, hi)}</text></g>}
             <rect x={w - PAD_R} y={0} width={PAD_R} height={mainH} fill="transparent" style={{ cursor: 'ns-resize' }} />   {/* the price axis: drag / wheel = stretch vertically, double-click = auto-fit */}
-            {hover && hover.y >= 0 && hover.y <= mainH && <g><rect x={w - PAD_R + 1} y={hover.y - 8} width={PAD_R - 2} height={16} rx={3} fill="#2a3358" /><text x={w - PAD_R + 5} y={hover.y + 4} fontSize="10" fill="#e5e9ff">{fmt(yInv(hover.y), hi)}</text></g>}
-            {hover && <g><rect x={Math.min(w - PAD_R - 46, Math.max(PAD_L, x(hover.i) - 23))} y={H - AXIS_H + 2} width={46} height={16} rx={3} fill="#2a3358" /><text x={Math.min(w - PAD_R - 23, Math.max(PAD_L + 23, x(hover.i)))} y={H - AXIS_H + 14} fontSize="10" textAnchor="middle" fill="#e5e9ff">{hhmm(all[hover.i].t)}</text></g>}
+            {hover && hover.y >= 0 && hover.y <= mainH && <g><rect x={w - PAD_R + 1} y={hover.y - 8} width={PAD_R - 2} height={16} rx={3} fill="#223a52" /><text x={w - PAD_R + 5} y={hover.y + 4} fontSize="10" fill="#e5e9ff">{fmt(yInv(hover.y), hi)}</text></g>}
+            {hover && <g><rect x={Math.min(w - PAD_R - 46, Math.max(PAD_L, x(hover.i) - 23))} y={H - AXIS_H + 2} width={46} height={16} rx={3} fill="#223a52" /><text x={Math.min(w - PAD_R - 23, Math.max(PAD_L + 23, x(hover.i)))} y={H - AXIS_H + 14} fontSize="10" textAnchor="middle" fill="#e5e9ff">{hhmm(all[hover.i].t)}</text></g>}
           </svg>
 
           {(() => {
@@ -816,7 +816,7 @@ export function PriceChart(props: PriceChartProps) {
 
           {!compact && w >= 360 && (
             <button type="button" aria-pressed={infoOpen} aria-label="What is under the pointer: details" title="Details about the candle you point at: zones, swings, breaks of structure, signals"
-              onClick={() => setInfoOpen(!infoOpen)} className={`absolute top-2 z-[7] grid h-7 w-7 place-items-center rounded-full border text-xs font-bold italic transition ${infoOpen ? 'border-acc bg-acc text-white' : 'border-line bg-panel2/90 text-mut hover:text-fg'}`} style={{ right: PAD_R + 8 }}>i</button>)}
+              onClick={() => setInfoOpen(!infoOpen)} className={`absolute top-2 z-[7] grid h-7 w-7 place-items-center rounded-full border text-xs font-bold italic transition ${infoOpen ? 'border-acc bg-acc2 text-white' : 'border-line bg-panel2/90 text-mut hover:text-fg'}`} style={{ right: PAD_R + 8 }}>i</button>)}
           {hover && !drag && !infoOpen && chips.length > 0 && (
             <div className="pointer-events-none absolute left-3 top-[34px] z-[5] flex max-w-[70%] flex-wrap gap-1">
               {chips.slice(0, 6).map((c, k) => <span key={k} className="rounded-full border px-1.5 py-px text-[10px] font-semibold leading-4 backdrop-blur-sm" style={{ color: c.color, borderColor: c.color + '66', background: '#0b1126cc' }}>{c.text}</span>)}
@@ -835,7 +835,7 @@ export function PriceChart(props: PriceChartProps) {
               {hZones.map(({ z, what, closed }, k) => <div key={`hz${k}`} className="mt-1 border-t border-line pt-1" style={{ color: zoneColor(z) }}>
                 <b>This is {what}.</b><div className="text-mut">{zoneName(z)} {fmt(z.lo, hi)} – {fmt(z.hi, hi)} · {zoneState(z, closed)}{!closed && ` · strength ${Math.round(zoneStrength(z) * 100)}%`} · departure {z.move.toFixed(1)} ATR</div></div>)}
               {hSwing && <div className="mt-1 font-semibold" style={{ color: SWING_COLOR[hSwing.label] }}>{hSwing.major === false ? 'Minor swing' : 'Swing'} {hSwing.kind} {hSwing.label && `(${hSwing.label})`} at {fmt(hSwing.price, hi)}</div>}
-              {hBreak && <div className="mt-1 font-semibold" style={{ color: hBreak.type === 'CHoCH' ? '#fbbf24' : hBreak.dir > 0 ? '#4ade80' : '#f87171' }}>
+              {hBreak && <div className="mt-1 font-semibold" style={{ color: hBreak.type === 'CHoCH' ? '#d4f75e' : hBreak.dir > 0 ? '#4ade80' : '#f87171' }}>
                 {hBreak.type === 'CHoCH' ? `CHANGE of direction (CHoCH) ${hBreak.dir > 0 ? 'up' : 'down'}` : `Break of structure (BOS) ${hBreak.dir > 0 ? 'up' : 'down'}: the trend goes on`}: closed {hBreak.dir > 0 ? 'above' : 'below'} {fmt(hBreak.price, hi)}
                 <div className="font-normal text-mut">{hBreak.strong ? 'Confirmed: a strong close beyond the level.' : 'Not confirmed: a weak close beyond the level - it can still fail.'}</div></div>}
               {hMarker && <div className={`mt-1 font-bold ${hMarker.dir > 0 ? 'text-up' : 'text-down'}`}>{hMarker.tip ?? (hMarker.dir > 0 ? '▲ CALL signal' : '▼ PUT signal')}</div>}

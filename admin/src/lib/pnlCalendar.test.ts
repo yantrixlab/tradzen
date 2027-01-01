@@ -47,7 +47,7 @@ describe('totals and colours', () => {
     expect(weekTotal([null, null, null, null, null, null, null], days)).toEqual({ net: 0, n: 0, days: 0 });
   });
   it('shades green for profit, red for loss, grey for flat and stronger for bigger days', () => {
-    expect(shade(5, 5)).toMatch(/^rgba\(34,197,94,/);
+    expect(shade(5, 5)).toMatch(/^rgba\(61,220,31,/);
     expect(shade(-5, 5)).toMatch(/^rgba\(239,68,68,/);
     expect(shade(0, 5)).toMatch(/^rgba\(148,163,184,/);
     const alpha = (s: string) => parseFloat(s.split(',')[3]);

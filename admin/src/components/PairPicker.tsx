@@ -61,7 +61,7 @@ export function PairPicker({ coverage, live, tfs, picked, onChange }: { coverage
   const toggle = (s: string) => onChange(set.has(s) ? picked.filter((x) => x !== s) : [...picked, s]);
   const selectShown = () => onChange([...new Set([...picked, ...shown.map((r) => r.symbol)])]);
   const clickSort = (key: SortKey) => setSort(sort.key === key ? { key, dir: sort.dir === 1 ? -1 : 1 } : { key, dir: key === 'pair' ? 1 : -1 });
-  const chip = (on: boolean) => `rounded-full border px-2 py-0.5 text-[11px] ${on ? 'border-acc bg-acc/20 text-[#c4b5fd]' : 'border-line text-mut hover:text-fg'}`;
+  const chip = (on: boolean) => `rounded-full border px-2 py-0.5 text-[11px] ${on ? 'border-acc bg-acc/20 text-[#8fdcff]' : 'border-line text-mut hover:text-fg'}`;
   const selectedCandles = rows.filter((r) => (picked.length ? set.has(r.symbol) : true)).reduce((a, r) => a + r.candles, 0);
 
   return (
@@ -87,7 +87,7 @@ export function PairPicker({ coverage, live, tfs, picked, onChange }: { coverage
               <th className="w-6 px-1.5 py-1.5"><input type="checkbox" checked={allShown} onChange={() => (allShown ? onChange(picked.filter((s) => !shown.some((r) => r.symbol === s))) : selectShown())} title="Tick / untick everything listed" /></th>
               {COLS.map((c) => (
                 <th key={c.key} className={`px-1.5 py-1.5 font-semibold ${c.align ?? 'text-left'}`} title={c.title}>
-                  <button className={`whitespace-nowrap hover:text-fg ${sort.key === c.key ? 'text-[#c4b5fd]' : 'text-mut'}`} onClick={() => clickSort(c.key)}>
+                  <button className={`whitespace-nowrap hover:text-fg ${sort.key === c.key ? 'text-[#8fdcff]' : 'text-mut'}`} onClick={() => clickSort(c.key)}>
                     {c.label}{sort.key === c.key ? (sort.dir === 1 ? ' ▲' : ' ▼') : ''}</button></th>))}
             </tr>
           </thead>

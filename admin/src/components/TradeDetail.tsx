@@ -139,9 +139,9 @@ export default function TradeDetail({ id, onClose, onSelect, index, total, onPre
                 trade={{ open_t: t.open_t, end_t: end, open_price: t.open_price, close_price: t.close_price, direction: t.direction, status: t.status }} others={others} />
               <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-mut">
                 <span><i className="mr-1 inline-block h-2 w-2 rounded-full border-2 border-white bg-panel2" />entry</span>
-                <span><i className="mr-1 inline-block h-2 w-2 rounded-full" style={{ background: t.status === 'win' ? '#22c55e' : t.status === 'loss' ? '#ef4444' : '#f59e0b' }} />exit / result</span>
-                <span><i className="mr-1 inline-block h-2.5 w-3 rounded-sm opacity-60" style={{ background: d.facts.move_favours_you === false ? '#ef4444' : '#22c55e' }} />price move against / for you</span>
-                <span><i className="mr-1 inline-block h-2.5 w-2.5 rounded-sm border border-dashed" style={{ borderColor: stTone === 'up' ? '#22c55e' : stTone === 'down' ? '#ef4444' : '#f59e0b' }} />trade window (highlighted candle)</span>
+                <span><i className="mr-1 inline-block h-2 w-2 rounded-full" style={{ background: t.status === 'win' ? '#3ddc1f' : t.status === 'loss' ? '#ef4444' : '#c2f23a' }} />exit / result</span>
+                <span><i className="mr-1 inline-block h-2.5 w-3 rounded-sm opacity-60" style={{ background: d.facts.move_favours_you === false ? '#ef4444' : '#3ddc1f' }} />price move against / for you</span>
+                <span><i className="mr-1 inline-block h-2.5 w-2.5 rounded-sm border border-dashed" style={{ borderColor: stTone === 'up' ? '#3ddc1f' : stTone === 'down' ? '#ef4444' : '#c2f23a' }} />trade window (highlighted candle)</span>
                 {t.signal && <span><i className="mr-1 inline-block h-2.5 w-0.5 bg-acc" />signal</span>}
               </div>
             </section>

@@ -83,19 +83,19 @@ export function BacktestCharts({ symbols, tfs, strategyId, runId }: { symbols: s
     <div>
       <div className="mb-3 flex flex-wrap items-center gap-3">
         {tfs.length > 1 && <div className="flex overflow-hidden rounded-lg border border-line">{tfs.map((t) => (
-          <button key={t} className={`px-3 py-1 text-xs ${t === tf ? 'bg-acc text-white' : 'bg-panel2 text-mut hover:text-fg'}`} onClick={() => setTf(t)}>{tfName(t)}</button>))}</div>}
+          <button key={t} className={`px-3 py-1 text-xs ${t === tf ? 'bg-acc2 text-white' : 'bg-panel2 text-mut hover:text-fg'}`} onClick={() => setTf(t)}>{tfName(t)}</button>))}</div>}
         <span className="note">{list.length} {list.length === 1 ? 'pair' : 'pairs'} {all ? '(all pairs with stored candles)' : 'selected'}{list.length > shown ? ` · showing ${shown}` : ''}</span>
         <div className="ml-auto flex flex-wrap items-center gap-2">
           {(strategyId || runId) && <div className="flex items-center gap-1.5 text-xs" title="Martingale: after a losing trade, re-enter the same direction on the next candle with a bigger stake. The chart boxes those candles and the panel under it shows what it really did to the account.">
             <span style={{ color: '#38bdf8' }} className="font-semibold">MTG</span>
             <div className="flex overflow-hidden rounded-lg border border-line">{[0, 1, 2, 3].map((s) => (
-              <button key={s} className={`px-2 py-1 ${s === mtgSteps ? 'bg-acc text-white' : 'bg-panel2 text-mut hover:text-fg'}`} onClick={() => setMtgSteps(s)}>{s === 0 ? 'off' : s}</button>))}</div>
+              <button key={s} className={`px-2 py-1 ${s === mtgSteps ? 'bg-acc2 text-white' : 'bg-panel2 text-mut hover:text-fg'}`} onClick={() => setMtgSteps(s)}>{s === 0 ? 'off' : s}</button>))}</div>
             {mtgSteps > 0 && <label className="flex items-center gap-1 text-mut">×<input className="input !w-14 !py-1 text-xs" type="number" min={1} max={10} step={0.1} value={mtgMult} onChange={(e) => setMtgMult(Math.min(10, Math.max(1, Number(e.target.value) || 2.2)))} /></label>}
           </div>}
           {(all || symbols.length > 4) && <input className="input !w-40 !py-1 text-xs" placeholder="Find a pair…" value={q} onChange={(e) => setQ(e.target.value)} />}
           <div className="flex overflow-hidden rounded-lg border border-line text-xs">
-            <button className={`px-2.5 py-1 ${cols === 1 ? 'bg-acc text-white' : 'bg-panel2 text-mut'}`} onClick={() => setCols(1)} title="One chart per row">▭ 1 per row</button>
-            <button className={`px-2.5 py-1 ${cols === 2 ? 'bg-acc text-white' : 'bg-panel2 text-mut'}`} onClick={() => setCols(2)} title="Two charts per row">▭▭ 2 per row</button></div>
+            <button className={`px-2.5 py-1 ${cols === 1 ? 'bg-acc2 text-white' : 'bg-panel2 text-mut'}`} onClick={() => setCols(1)} title="One chart per row">▭ 1 per row</button>
+            <button className={`px-2.5 py-1 ${cols === 2 ? 'bg-acc2 text-white' : 'bg-panel2 text-mut'}`} onClick={() => setCols(2)} title="Two charts per row">▭▭ 2 per row</button></div>
           <button className="btn btn-sm" onClick={() => setTall(!tall)}>{tall ? 'Shorter charts' : 'Taller charts'}</button>
         </div>
       </div>

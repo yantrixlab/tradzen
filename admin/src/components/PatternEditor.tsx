@@ -93,7 +93,7 @@ export function PatternEditor({ value, onChange, side, prefix, title, onPattern,
         <span className="ml-auto flex items-center gap-1">
           {m?.error ? <span className="chip border-down/40 text-down" title={m.error}>error</span>
             : hits !== null && steps.length ? <span className="chip border-line text-mut" title={`This pattern ended on ${hits} of the ${n} charted candles`}>found {hits}× in {n}</span> : null}
-          <button className={`btn btn-sm ${pinnedKey === prefix ? 'border-acc text-[#c4b5fd]' : ''}`} disabled={!steps.length} title="Show where this pattern occurs on the chart (click to keep it shown)" onClick={() => pin(mine)}>👁</button>
+          <button className={`btn btn-sm ${pinnedKey === prefix ? 'border-acc text-[#8fdcff]' : ''}`} disabled={!steps.length} title="Show where this pattern occurs on the chart (click to keep it shown)" onClick={() => pin(mine)}>👁</button>
         </span>
       </div>
 

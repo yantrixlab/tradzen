@@ -9,7 +9,7 @@
   if (!I || window.__tzbIndicators) return;
   window.__tzbIndicators = true;
 
-  const RED = '#ff5c7a', GREEN = '#2fe38a', YELLOW = '#ffc861', GREY = '#8a94a8';
+  const RED = '#ff5c7a', GREEN = '#4be82f', YELLOW = '#c2f23a', GREY = '#8a94a8';
   const AXIS = 62;                                   // px at the chart's right edge taken by Quotex's price labels
   const locked = () => { try { return localStorage.getItem('tzb.ind.locked') === '1'; } catch (_) { return false; } };       // the bot is switched off for this user
   const active = () => (locked() ? [] : I.LIST.filter((d) => I.isOn(d.id)).map((d) => d.id));

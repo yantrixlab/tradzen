@@ -43,7 +43,7 @@ function Body({ d }: { d: TradeChartData }) {
   const controls = (
     <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Replay">
       <button type="button" className="btn btn-sm" title="One candle back" onClick={() => r.step(-1)}>⏮ Back</button>
-      <button type="button" className="btn btn-sm !bg-acc/25 text-[#c4b5fd]" onClick={r.playing ? r.pause : r.play}>{r.playing ? '⏸ Pause' : r.at === null ? '▶ Replay' : '▶ Play'}</button>
+      <button type="button" className="btn btn-sm !bg-acc/25 text-[#8fdcff]" onClick={r.playing ? r.pause : r.play}>{r.playing ? '⏸ Pause' : r.at === null ? '▶ Replay' : '▶ Play'}</button>
       <button type="button" className="btn btn-sm" title="One candle forward" disabled={r.at === null} onClick={() => r.step(1)}>Forward ⏭</button>
       {r.at !== null && <><button type="button" className="btn btn-sm" title="Play again from where the replay started" onClick={r.restart}>↺ Restart</button>
         <button type="button" className="btn btn-sm" title="Leave the replay and show every candle" onClick={r.showAll}>Show all</button></>}

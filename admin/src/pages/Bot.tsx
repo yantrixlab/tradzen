@@ -137,7 +137,7 @@ function MyBot() {
 
       <section className={`bot-rise rounded-2xl border p-4 sm:p-5 ${st.tone === 'down' ? 'border-down/40 bg-down/5' : st.tone === 'up' ? 'border-up/30 bg-up/5' : 'border-line bg-panel'}`} aria-live="polite">
         <div className="flex flex-wrap items-center gap-2">
-          {st.label.startsWith('RUNNING') && <span className="bot-dot" style={{ background: st.tone === 'down' ? '#ef4444' : '#22c55e', '--ping': st.tone === 'down' ? 'rgba(239,68,68,.6)' : 'rgba(34,197,94,.6)' } as CSSProperties} aria-hidden="true" />}
+          {st.label.startsWith('RUNNING') && <span className="bot-dot" style={{ background: st.tone === 'down' ? '#ef4444' : '#3ddc1f', '--ping': st.tone === 'down' ? 'rgba(239,68,68,.6)' : 'rgba(61,220,31,.6)' } as CSSProperties} aria-hidden="true" />}
           <Badge tone={st.tone}>{st.label}</Badge>
           <span className="text-sm font-semibold">{st.detail}</span>
         </div>

@@ -19,7 +19,7 @@ function Sketch({ def }: { def: PatternDef }) {
     return (
       <svg viewBox={`0 0 ${W} ${H}`} className="h-[52px] w-[72px]" aria-hidden="true">
         {cs.map(([o, c, h, l], k) => {
-          const cx = pad + gap * (k + 0.5), up = c > o, flat = Math.abs(c - o) < 0.15, color = flat ? '#94a3b8' : up ? '#22c55e' : '#ef4444';
+          const cx = pad + gap * (k + 0.5), up = c > o, flat = Math.abs(c - o) < 0.15, color = flat ? '#94a3b8' : up ? '#3ddc1f' : '#ef4444';
           return <g key={k}><line x1={cx} x2={cx} y1={sy(h)} y2={sy(l)} stroke={color} strokeWidth={1.4} /><rect x={cx - bw / 2} y={sy(Math.max(o, c))} width={bw} height={Math.max(1.6, sy(Math.min(o, c)) - sy(Math.max(o, c)))} rx={1} fill={color} /></g>;
         })}
       </svg>);
@@ -36,8 +36,8 @@ function Card({ def, on, found, onToggle }: { def: PatternDef; on: boolean; foun
   const col = BIAS_COLOR[def.bias];
   return (
     <button type="button" role="checkbox" aria-checked={on} onClick={onToggle} title={def.about}
-      className={`group relative flex min-h-[132px] flex-col items-center rounded-xl border p-2.5 text-center transition ${on ? 'border-acc bg-acc/15 shadow-[0_0_0_1px_rgba(124,92,255,.5)]' : 'border-line bg-panel2/60 hover:border-mut/60 hover:bg-panel2'}`}>
-      <span className={`absolute right-2 top-2 grid h-4 w-4 place-items-center rounded border text-[10px] ${on ? 'border-acc bg-acc text-white' : 'border-line text-transparent'}`} aria-hidden="true">✓</span>
+      className={`group relative flex min-h-[132px] flex-col items-center rounded-xl border p-2.5 text-center transition ${on ? 'border-acc bg-acc/15 shadow-[0_0_0_1px_rgba(23,168,255,.5)]' : 'border-line bg-panel2/60 hover:border-mut/60 hover:bg-panel2'}`}>
+      <span className={`absolute right-2 top-2 grid h-4 w-4 place-items-center rounded border text-[10px] ${on ? 'border-acc bg-acc2 text-white' : 'border-line text-transparent'}`} aria-hidden="true">✓</span>
       <span className="mt-1 grid place-items-center rounded-lg bg-bg/60 px-1 py-0.5"><Sketch def={def} /></span>
       <span className="mt-1.5 text-xs font-semibold leading-tight">{def.name}</span>
       <span className="mt-1 flex flex-wrap items-center justify-center gap-1">
@@ -101,7 +101,7 @@ export function PatternMenu({ picked, onChange, alerts, onAlerts, sound, onSound
       <button ref={opener} type="button" className={`btn btn-sm ${picked.length ? '!border-acc/70 !bg-acc/15' : ''}`} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}
         title="Candlestick and chart patterns: pick the ones to highlight on the chart, and switch alerts on">
         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M6 4v16M6 8h0M12 7v12M18 3v14" /><rect x="4" y="9" width="4" height="6" rx="1" /><rect x="10" y="10" width="4" height="6" rx="1" /><rect x="16" y="6" width="4" height="7" rx="1" /></svg>
-        Patterns{picked.length > 0 && <span className="rounded-full bg-acc px-1.5 text-[10px] font-bold leading-4 text-white">{picked.length}</span>}
+        Patterns{picked.length > 0 && <span className="rounded-full bg-acc2 px-1.5 text-[10px] font-bold leading-4 text-white">{picked.length}</span>}
         {alerts && picked.length > 0 && <span className="text-[11px]" title="Alerts are on" aria-label="alerts on">🔔</span>}
       </button>
 
@@ -121,7 +121,7 @@ export function PatternMenu({ picked, onChange, alerts, onAlerts, sound, onSound
               <div role="tablist" aria-label="Pattern type" className="flex gap-1">
                 {TABS.map((t) => (
                   <button key={t.group} type="button" role="tab" aria-selected={tab === t.group} title={t.hint} onClick={() => setTab(t.group)}
-                    className={`min-h-[36px] rounded-lg px-3 text-sm font-semibold transition ${tab === t.group ? 'bg-acc text-white' : 'bg-panel2 text-mut hover:text-fg'}`}>
+                    className={`min-h-[36px] rounded-lg px-3 text-sm font-semibold transition ${tab === t.group ? 'bg-acc2 text-white' : 'bg-panel2 text-mut hover:text-fg'}`}>
                     {t.label}{countIn(t.group) > 0 && <span className={`ml-1.5 rounded-full px-1.5 text-[10px] font-bold leading-4 ${tab === t.group ? 'bg-white/25' : 'bg-acc/30 text-fg'}`}>{countIn(t.group)}</span>}
                   </button>))}
               </div>

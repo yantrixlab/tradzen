@@ -37,6 +37,13 @@ const signal = (x = {}) => ({ kind: 'signal', id: 1, t: now(), name: 'EUR/USD (O
   b = boot({ tiers: 'A', guard: false, sessions: false });
   await b.ctx.alertsHandle([signal({ tier: 'B' }), { kind: 'guard', t: now(), level: 'warn' }, signal({ session_id: 3 }), signal({ t: now() - 60 })], 7, 0);
   assert.strictEqual(b.cards.length, 0);
+  // a pair under the bot's lowest payout: one brief card, then quiet; its result shows nothing
+  b = boot({ cfg: { account: 'demo', demo: { minPayout: 70 } } }, { front: true });
+  await b.ctx.alertsHandle([signal({ id: 5, symbol: 'NZDUSD_otc', payout: 58 })], 7, 0);
+  await b.ctx.alertsHandle([signal({ id: 6, symbol: 'NZDUSD_otc', payout: 58 }), { kind: 'result', id: 5, t: now(), status: 'win' }, { kind: 'result', id: 6, t: now(), status: 'loss' }], 7, 0);
+  assert.deepStrictEqual([b.cards.length, b.sounds.length, b.cards[0][1].__qxsNotify.brief], [1, 1, true]);
+  await b.ctx.alertsHandle([signal({ id: 7, symbol: 'EURUSD_otc', payout: 90 })], 7, 0);
+  assert.deepStrictEqual([b.cards.length, b.cards[1][1].__qxsNotify.brief], [2, undefined], 'a pair that pays enough is shown as before');
   b = boot({ sound: false }); await b.ctx.alertsHandle([signal()], 7, 0); assert.deepStrictEqual([b.cards.length, b.sounds.length], [1, 0]);
   // a guard stop stays on screen; a result only sounds when asked to
   b = boot(); await b.ctx.alertsHandle([{ kind: 'guard', id: 2, t: now(), level: 'danger', title: 'Stop', message: 'Loss limit reached' }], 7, 0);

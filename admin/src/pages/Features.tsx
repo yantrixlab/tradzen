@@ -19,7 +19,7 @@ function Cell({ f, plan, onSet }: { f: Feature; plan: Plan; onSet: (value: boole
   if (f.kind === 'toggle') {
     return (
       <label className="inline-flex cursor-pointer items-center gap-2" title={own ? 'set in this plan' : 'the feature\'s default'}>
-        <input type="checkbox" className="h-4 w-4 accent-[#8b5cf6]" checked={Boolean(value)} onChange={(e) => onSet(e.target.checked)} aria-label={`${f.label} in ${plan.name}`} />
+        <input type="checkbox" className="h-4 w-4 accent-[#17a8ff]" checked={Boolean(value)} onChange={(e) => onSet(e.target.checked)} aria-label={`${f.label} in ${plan.name}`} />
         {!own && <span className="note">default</span>}
       </label>
     );

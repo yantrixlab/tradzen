@@ -274,7 +274,7 @@ function Guide({ steps }: { steps: { title: string; body: string; done: boolean 
           {steps.map((s, i) => (
             <li key={s.title} className={`rounded-lg border p-2.5 ${s.done ? 'border-up/40 bg-up/5' : i === current ? 'border-acc bg-acc/10' : 'border-line bg-panel2'}`}>
               <div className="flex items-center gap-2 text-sm font-semibold">
-                <span className={`grid h-5 w-5 place-items-center rounded-full text-[11px] ${s.done ? 'bg-up text-black' : i === current ? 'bg-acc text-white' : 'bg-line text-mut'}`}>{s.done ? '✓' : i + 1}</span>{s.title}
+                <span className={`grid h-5 w-5 place-items-center rounded-full text-[11px] ${s.done ? 'bg-up text-black' : i === current ? 'bg-acc2 text-white' : 'bg-line text-mut'}`}>{s.done ? '✓' : i + 1}</span>{s.title}
               </div>
               <p className="mt-1 text-[11px] leading-snug text-mut">{s.body}</p>
             </li>))}

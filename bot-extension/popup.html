@@ -5,8 +5,8 @@
 <title>Tradzen Bot</title>
 <style>
   :root {
-    --bg:#0a0e1f; --panel:#111830; --panel2:#0d1328; --line:#1f2848; --fg:#e8eaf6; --mut:#8a93b5; --acc:#8b5cf6; --acc2:#6d3fe0;
-    --ok:#22c55e; --bad:#f43f5e; --warn:#f59e0b; --r:12px;
+    --bg:#060a10; --panel:#0c1420; --panel2:#09101a; --line:#1f2848; --fg:#e8eaf6; --mut:#8a93b5; --acc:#17a8ff; --acc2:#0a74d9;
+    --ok:#3ddc1f; --bad:#f43f5e; --warn:#c2f23a; --r:12px;
   }
   * { box-sizing:border-box; }
   [hidden] { display:none !important; }
@@ -15,13 +15,13 @@
   b { font-weight:600; }
 
   header { display:flex; align-items:center; gap:10px; padding:14px 16px 10px; }
-  .logo { width:30px; height:30px; border-radius:9px; background:linear-gradient(135deg,var(--acc),var(--acc2)); display:grid; place-items:center; box-shadow:0 4px 14px #8b5cf655; }
-  .logo svg { width:16px; height:16px; fill:#fff; }
+  .logo { width:34px; height:34px; border-radius:9px; display:block; }
+  h1 em { font-style:normal; color:#3ddc1f; }
   header h1 { font-size:15px; margin:0; letter-spacing:.2px; }
   header .ver { font-size:11px; color:var(--mut); }
   .pill { margin-left:auto; display:inline-flex; align-items:center; gap:6px; font-size:11px; font-weight:600; padding:4px 10px; border-radius:999px; background:#ffffff0d; border:1px solid var(--line); }
   .pill i { width:7px; height:7px; border-radius:50%; background:var(--mut); display:block; }
-  .pill.live { color:var(--ok); border-color:#22c55e55; background:#22c55e14; } .pill.live i { background:var(--ok); box-shadow:0 0 8px var(--ok); }
+  .pill.live { color:var(--ok); border-color:#3ddc1f55; background:#3ddc1f14; } .pill.live i { background:var(--ok); box-shadow:0 0 8px var(--ok); }
   .pill.off { color:var(--bad); border-color:#f43f5e55; background:#f43f5e14; } .pill.off i { background:var(--bad); }
 
   nav { display:flex; gap:2px; padding:0 12px; border-bottom:1px solid var(--line); }
@@ -33,13 +33,13 @@
   .card { background:var(--panel); border:1px solid var(--line); border-radius:var(--r); padding:12px 14px; margin-bottom:10px; }
   .card h2 { margin:0 0 8px; font-size:10.5px; font-weight:700; text-transform:uppercase; letter-spacing:.08em; color:var(--mut); }
   .stat { display:flex; align-items:center; gap:12px; }
-  .stat .ic { width:34px; height:34px; border-radius:10px; background:#8b5cf622; display:grid; place-items:center; flex:none; font-size:16px; }
-  .stat .ic.ok { background:#22c55e22; } .stat .ic.bad { background:#f43f5e22; } .stat .ic.warn { background:#f59e0b22; }
+  .stat .ic { width:34px; height:34px; border-radius:10px; background:#17a8ff22; display:grid; place-items:center; flex:none; font-size:16px; }
+  .stat .ic.ok { background:#3ddc1f22; } .stat .ic.bad { background:#f43f5e22; } .stat .ic.warn { background:#c2f23a22; }
   .stat .t { font-weight:600; } .stat .s { color:var(--mut); font-size:12px; word-break:break-all; }
   .stat + .stat { margin-top:12px; padding-top:12px; border-top:1px solid var(--line); }
 
   .banner { border-radius:var(--r); padding:10px 12px; margin-bottom:10px; font-size:12.5px; border:1px solid; }
-  .banner.bad { background:#f43f5e14; border-color:#f43f5e66; color:#fda4af; } .banner.warn { background:#f59e0b14; border-color:#f59e0b66; color:#fcd34d; }
+  .banner.bad { background:#f43f5e14; border-color:#f43f5e66; color:#fda4af; } .banner.warn { background:#c2f23a14; border-color:#c2f23a66; color:#e2fa96; }
   .banner b { color:var(--fg); }
 
   .row { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:7px 0; }
@@ -48,21 +48,21 @@
   .row small { display:block; color:var(--mut); font-size:11.5px; }
 
   /* switch */
-  input.sw { appearance:none; -webkit-appearance:none; width:34px; height:20px; border-radius:999px; background:#2a3358; position:relative; cursor:pointer; flex:none; transition:.15s; margin:0; }
+  input.sw { appearance:none; -webkit-appearance:none; width:34px; height:20px; border-radius:999px; background:#223a52; position:relative; cursor:pointer; flex:none; transition:.15s; margin:0; }
   input.sw::after { content:""; position:absolute; top:2px; left:2px; width:16px; height:16px; border-radius:50%; background:#fff; transition:.15s; }
   input.sw:checked { background:var(--acc); } input.sw:checked::after { left:16px; }
 
   input[type=text], input[type=password], select { width:100%; background:var(--panel2); color:var(--fg); border:1px solid var(--line); border-radius:9px; padding:8px 10px; font:inherit; outline:none; }
-  input[type=text]:focus, input[type=password]:focus, select:focus { border-color:var(--acc); box-shadow:0 0 0 3px #8b5cf633; }
+  input[type=text]:focus, input[type=password]:focus, select:focus { border-color:var(--acc); box-shadow:0 0 0 3px #17a8ff33; }
   select { width:auto; max-width:200px; padding:6px 8px; }
   input[type=range] { accent-color:var(--acc); width:150px; }
   .field { margin-bottom:9px; } .field > span { display:block; font-size:11.5px; color:var(--mut); margin-bottom:4px; }
 
-  button.btn { background:var(--acc); color:#fff; border:0; border-radius:9px; padding:8px 14px; font:inherit; font-weight:600; cursor:pointer; transition:.12s; }
+  button.btn { background:var(--acc2); color:#fff; border:0; border-radius:9px; padding:8px 14px; font:inherit; font-weight:600; cursor:pointer; transition:.12s; }
   button.btn:hover { background:var(--acc2); } button.btn:disabled { opacity:.5; cursor:default; }
   button.btn.sec { background:#1b2444; color:var(--fg); border:1px solid var(--line); } button.btn.sec:hover { background:#232d54; }
   button.btn.block { width:100%; } .btns { display:flex; gap:8px; flex-wrap:wrap; margin-top:10px; }
-  a.link, button.link { background:none; border:0; color:#a78bfa; cursor:pointer; padding:0; font:inherit; text-decoration:underline; }
+  a.link, button.link { background:none; border:0; color:#4cc2ff; cursor:pointer; padding:0; font:inherit; text-decoration:underline; }
   .msg { margin-top:8px; font-size:12px; min-height:16px; }
 
   table { width:100%; border-collapse:collapse; font-size:11.5px; }
@@ -74,8 +74,8 @@
 </head>
 <body>
 <header>
-  <div class="logo"><svg viewBox="0 0 24 24"><path d="M13 2 4 14h6l-1 8 9-12h-6z"/></svg></div>
-  <div><h1>Tradzen Bot</h1><div class="ver" id="ver"></div></div>
+  <img class="logo" src="icons/icon128.png" alt="">
+  <div><h1>Trad<em>z</em>en Bot</h1><div class="ver" id="ver"></div></div>
   <span id="status" class="pill"><i></i><span>waiting…</span></span>
 </header>
 

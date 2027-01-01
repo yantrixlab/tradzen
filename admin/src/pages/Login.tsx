@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api';
 import { useLast } from '../lib/useLast';
 import { AcceptTerms, LegalSections, useLegal } from '../components/LegalText';
+import logo from '../assets/logo.webp';
 
 interface PublicPlans { plans: { id: number; name: string; description: string; prices: { method: string; currency: string; amount: number; days: number }[] }[] }
 const price = (p: { currency: string; amount: number }) => `${p.currency === 'INR' ? '₹' : p.currency === 'USD' || p.currency === 'USDT' ? '$' : ''}${p.amount % 1 ? p.amount.toFixed(2) : p.amount}${p.currency === 'USDT' ? ' USDT' : p.currency === 'INR' || p.currency === 'USD' ? '' : ` ${p.currency}`}`;
@@ -48,17 +49,17 @@ export default function Login() {
     <div className="grid min-h-full place-items-center overflow-y-auto bg-bg p-4">
       <div className="w-full max-w-sm space-y-4 py-4">
         <form onSubmit={submit} className="card space-y-4 p-6" aria-labelledby="login-title">
-          <div className="flex items-center gap-3">
-            <div className="grid h-11 w-11 place-items-center rounded-xl bg-gradient-to-br from-acc to-acc2 text-xl">⚡</div>
+          <div className="text-center">
+            <img src={logo} alt="" className="mx-auto w-56" />
             <div>
-              <h1 id="login-title" className="text-lg font-bold leading-tight">Tradzen</h1>
+              <h1 id="login-title" className="sr-only">Tradzen</h1>
               <p className="note">{up ? 'Create your account' : 'Sign in to continue'}</p>
             </div>
           </div>
           {signup && (
             <div className="grid grid-cols-2 gap-1 rounded-lg border border-line p-1 text-sm font-semibold" role="tablist">
               {([['in', 'Sign in'], ['up', 'Create account']] as const).map(([k, l]) => (
-                <button key={k} type="button" role="tab" aria-selected={mode === k} onClick={() => { setMode(k); setError(null); }} className={`rounded-md py-1.5 ${mode === k ? 'bg-acc text-white' : 'text-mut hover:text-fg'}`}>{l}</button>))}
+                <button key={k} type="button" role="tab" aria-selected={mode === k} onClick={() => { setMode(k); setError(null); }} className={`rounded-md py-1.5 ${mode === k ? 'bg-acc2 text-white' : 'text-mut hover:text-fg'}`}>{l}</button>))}
             </div>)}
           <div>
             <label className="label" htmlFor="u">Username</label>

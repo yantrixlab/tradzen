@@ -6,7 +6,7 @@ import { Badge, Card, Empty, ErrorBox, PageTitle, Spinner } from '../components/
 import { useCheckout } from '../components/CheckoutHost';
 import { STATUS_TONE, daysLeft, money, type Catalog, type Order } from '../lib/pay';
 
-const kindTone = (label: string) => (/usdt|crypto|btc|eth/i.test(label) ? 'bg-amber-500/15 text-amber-300' : /upi|inr|bank/i.test(label) ? 'bg-sky-500/15 text-sky-300' : 'bg-slate-500/20 text-slate-300');
+const kindTone = (label: string) => (/usdt|crypto|btc|eth/i.test(label) ? 'bg-lime-500/15 text-lime-300' : /upi|inr|bank/i.test(label) ? 'bg-sky-500/15 text-sky-300' : 'bg-slate-500/20 text-slate-300');
 
 /** Buy a plan: the plan cards show what each costs with each way of paying; "Get ..." opens the checkout window (components/CheckoutModal.tsx), where the person pays outside the app
  *  (UPI, USDT ...) and sends the payment's reference. The admin checks it and switches the plan on. */
@@ -38,17 +38,17 @@ export default function Plans() {
 
       {/* your plan now */}
       <section className="relative mb-6 overflow-hidden rounded-2xl border border-white/10 bg-gradient-to-r from-[#1b2540] via-[#10172e] to-[#0a0f20] p-5 sm:p-6">
-        <div className="pointer-events-none absolute -right-16 -top-20 h-56 w-56 rounded-full bg-amber-400/10 blur-3xl" />
+        <div className="pointer-events-none absolute -right-16 -top-20 h-56 w-56 rounded-full bg-lime-400/10 blur-3xl" />
         <div className="relative flex flex-wrap items-center gap-4">
-          <div className="grid h-14 w-14 shrink-0 place-items-center rounded-2xl bg-gradient-to-br from-amber-300 to-orange-500 text-white shadow-[0_10px_28px_rgba(249,115,22,.4),inset_0_1px_0_rgba(255,255,255,.5)]">
+          <div className="grid h-14 w-14 shrink-0 place-items-center rounded-2xl bg-gradient-to-br from-lime-300 to-green-500 text-white shadow-[0_10px_28px_rgba(0,213,192,.4),inset_0_1px_0_rgba(255,255,255,.5)]">
             <svg viewBox="0 0 24 24" className="h-7 w-7" fill="currentColor" aria-hidden="true"><path d="M3 8l4.5 4L12 5l4.5 7L21 8l-2 10H5L3 8zm2.6 12h12.8v2H5.6z" /></svg></div>
           <div className="min-w-0 flex-1">
             <div className="text-[10px] font-bold uppercase tracking-[.14em] text-slate-400">Your plan now</div>
             <div className="flex flex-wrap items-center gap-2"><span className="text-2xl font-extrabold tracking-tight text-white">{cur.name}</span>{cur.paid ? <Badge tone="up">PAID</Badge> : <Badge>FREE</Badge>}</div>
             <div className="mt-0.5 text-sm text-slate-400">{cur.paid && cur.until ? `Active until ${dateTime(cur.until)} · ${left} day${left === 1 ? '' : 's'} left. Paying again adds the days to the end of this period.` : 'Not a paid plan. Pick one below to unlock more.'}</div>
-            {cur.paid && left !== null && <div className="mt-3 h-1.5 max-w-sm overflow-hidden rounded-full bg-white/10" role="presentation"><div className="h-full rounded-full bg-gradient-to-r from-amber-300 to-orange-500" style={{ width: `${Math.max(4, Math.min(100, (left / 30) * 100))}%` }} /></div>}
+            {cur.paid && left !== null && <div className="mt-3 h-1.5 max-w-sm overflow-hidden rounded-full bg-white/10" role="presentation"><div className="h-full rounded-full bg-gradient-to-r from-lime-300 to-green-500" style={{ width: `${Math.max(4, Math.min(100, (left / 30) * 100))}%` }} /></div>}
           </div>
-          {pending && <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-2.5 text-sm text-amber-200">A payment of <b>{money(pending.amount, pending.currency)}</b> is waiting to be checked ({ago(pending.created)}).</div>}
+          {pending && <div className="rounded-xl border border-lime-500/40 bg-lime-500/10 px-3.5 py-2.5 text-sm text-lime-200">A payment of <b>{money(pending.amount, pending.currency)}</b> is waiting to be checked ({ago(pending.created)}).</div>}
         </div>
       </section>
 

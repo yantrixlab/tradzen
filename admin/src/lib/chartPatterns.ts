@@ -21,7 +21,7 @@ export interface Detection {
   lines: { t0: number; p0: number; t1: number; p1: number; dash?: boolean }[];
 }
 
-export const BIAS_COLOR: Record<Bias, string> = { bull: '#22c55e', bear: '#ef4444', neutral: '#a78bfa' };
+export const BIAS_COLOR: Record<Bias, string> = { bull: '#3ddc1f', bear: '#ef4444', neutral: '#4cc2ff' };
 export const BIAS_WORD: Record<Bias, string> = { bull: 'Bullish', bear: 'Bearish', neutral: 'Neutral' };
 
 /** What the market structure around a pattern says about it, in a few words: a bullish pattern at the low of a downtrend is a possible reversal, in an uptrend it goes with the trend, in a range it is weaker. */

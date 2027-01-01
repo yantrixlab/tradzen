@@ -56,19 +56,19 @@ describe('cellBackground', () => {
   it('is green for a profit and red for a loss, deeper the bigger it is', () => {
     const scale = scaleOf(m, 'net');
     expect(scale).toBe(4);
-    expect(cellBackground(m.rows[9][0], 'net', scale, null)).toContain('34,197,94');
+    expect(cellBackground(m.rows[9][0], 'net', scale, null)).toContain('61,220,31');
     expect(cellBackground(m.rows[10][0], 'net', scale, null)).toContain('239,68,68');
     const strong = cellBackground(cell(1, 1, 1, 0, 4), 'net', 4, null)!, weak = cellBackground(cell(1, 1, 1, 0, 0.4), 'net', 4, null)!;
-    const alpha = (css: string) => Number(/rgba\(34,197,94,([\d.]+)\)/.exec(css)![1]);
+    const alpha = (css: string) => Number(/rgba\(61,220,31,([\d.]+)\)/.exec(css)![1]);
     expect(alpha(strong)).toBeGreaterThan(alpha(weak));
   });
   it('measures the win rate against break-even', () => {
     const win60 = cell(1, 1, 6, 4, 1);                               // 60 %
-    expect(cellBackground(win60, 'rate', 0, 0.534)).toContain('34,197,94');
+    expect(cellBackground(win60, 'rate', 0, 0.534)).toContain('61,220,31');
     expect(cellBackground(win60, 'rate', 0, 0.7)).toContain('239,68,68');
   });
   it('uses violet for the number of trades and nothing for an empty slot', () => {
-    expect(cellBackground(cell(1, 1, 2, 2, 0), 'trades', 4, null)).toContain('139,92,246');
+    expect(cellBackground(cell(1, 1, 2, 2, 0), 'trades', 4, null)).toContain('23,168,255');
     expect(cellBackground(null, 'trades', 4, null)).toBeUndefined();
   });
 });

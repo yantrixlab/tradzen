@@ -18,12 +18,12 @@ function AucBar({ m, minAuc }: { m: ResearchModel; minAuc: number }) {
   const lo = 0.46, hi = 0.6, W = 190, x = (v: number) => ((Math.min(hi, Math.max(lo, v)) - lo) / (hi - lo)) * W;
   return (
     <svg width={W} height={22} className="block" role="img" aria-label={`AUC ${m.auc_test.toFixed(3)}`}>
-      <rect x={0} y={9} width={W} height={4} rx={2} fill="#1e2747" />
-      <rect x={x(0.5 - m.band)} y={5} width={x(0.5 + m.band) - x(0.5 - m.band)} height={12} rx={2} fill="#8a93b2" opacity={0.28} />
-      <line x1={x(0.5)} x2={x(0.5)} y1={3} y2={19} stroke="#8a93b2" />
-      <line x1={x(minAuc)} x2={x(minAuc)} y1={3} y2={19} stroke="#22c55e" strokeDasharray="3 2" />
-      <line x1={x(m.ci_low)} x2={x(m.ci_high)} y1={11} y2={11} stroke="#c4b5fd" strokeWidth={2} />
-      <circle cx={x(m.auc_test)} cy={11} r={4.5} fill={m.verdict === 'signal' ? '#22c55e' : '#c4b5fd'} stroke="#0b1126" />
+      <rect x={0} y={9} width={W} height={4} rx={2} fill="#18283a" />
+      <rect x={x(0.5 - m.band)} y={5} width={x(0.5 + m.band) - x(0.5 - m.band)} height={12} rx={2} fill="#8697ac" opacity={0.28} />
+      <line x1={x(0.5)} x2={x(0.5)} y1={3} y2={19} stroke="#8697ac" />
+      <line x1={x(minAuc)} x2={x(minAuc)} y1={3} y2={19} stroke="#3ddc1f" strokeDasharray="3 2" />
+      <line x1={x(m.ci_low)} x2={x(m.ci_high)} y1={11} y2={11} stroke="#8fdcff" strokeWidth={2} />
+      <circle cx={x(m.auc_test)} cy={11} r={4.5} fill={m.verdict === 'signal' ? '#3ddc1f' : '#8fdcff'} stroke="#0b1126" />
     </svg>
   );
 }

@@ -24,7 +24,7 @@ export const PROPS: { v: Prop; label: string; price: boolean }[] = [
 ];
 export const CMPS: { v: Cmp; label: string }[] = [{ v: '>', label: 'is higher than' }, { v: '<', label: 'is lower than' }, { v: '>=', label: 'is at or above' }, { v: '<=', label: 'is at or below' }];
 export const SCOPES: { v: Scope; label: string }[] = [{ v: 'each', label: 'on every candle of the step' }, { v: 'any', label: 'on at least one candle' }, { v: 'last', label: 'on the last candle only' }];
-export const STEP_COLORS = ['#38bdf8', '#f59e0b', '#e879f9', '#34d399', '#fb7185', '#a3e635', '#f97316', '#22d3ee'];
+export const STEP_COLORS = ['#38bdf8', '#d4f75e', '#e879f9', '#34d399', '#fb7185', '#a3e635', '#60a5fa', '#22d3ee'];
 
 export const rel = (prop: Prop, op: Cmp, ref: 'prev' | number, refprop: Prop, scope: Scope = 'each'): PatRel => ({ prop, op, ref, refprop, scope });
 export const step = (label: string, color: Color, shape: Shape, min = 1, max = min, rels: PatRel[] = []): PatStep => ({ label, color, shape, min, max, rels });

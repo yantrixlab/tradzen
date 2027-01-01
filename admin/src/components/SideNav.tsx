@@ -56,7 +56,7 @@ export default function SideNav({ items, live, rail }: Props) {
     return (
       <div key={key} className="group/row relative flex items-center">
         <NavLink to={it.to} end={it.to === '/'} title={rail ? it.label : undefined}
-          className={({ isActive }) => `flex min-h-[44px] min-w-0 flex-1 items-center gap-2.5 rounded-lg px-3 py-2 text-[15px] transition lg:min-h-0 lg:text-sm ${rail ? 'lg:justify-center lg:px-0' : ''} ${isLive ? `live-nav border border-rose-500/50 bg-rose-500/10 font-semibold ${isActive ? 'text-rose-100' : 'text-rose-200 hover:text-white'}` : isActive ? 'bg-acc/15 text-[#c4b5fd]' : 'text-mut hover:bg-panel hover:text-fg'}`}>
+          className={({ isActive }) => `flex min-h-[44px] min-w-0 flex-1 items-center gap-2.5 rounded-lg px-3 py-2 text-[15px] transition lg:min-h-0 lg:text-sm ${rail ? 'lg:justify-center lg:px-0' : ''} ${isLive ? `live-nav border border-rose-500/50 bg-rose-500/10 font-semibold ${isActive ? 'text-rose-100' : 'text-rose-200 hover:text-white'}` : isActive ? 'bg-acc/15 text-[#8fdcff]' : 'text-mut hover:bg-panel hover:text-fg'}`}>
           {isLive ? <span className="grid w-4 place-items-center"><span className="live-dot h-2.5 w-2.5 rounded-full bg-rose-500" /></span> : <span className="w-4 text-center">{it.icon}</span>}
           <span className={`min-w-0 flex-1 truncate ${rail ? 'lg:hidden' : ''}`}>{it.label}</span>
           {isLive && <span className={`live-blink rounded bg-rose-500 px-1.5 py-px text-[9px] font-extrabold tracking-widest text-white ${rail ? 'lg:hidden' : ''}`}>LIVE</span>}

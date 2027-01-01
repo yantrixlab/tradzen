@@ -52,7 +52,7 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     const min = Math.floor(NOW() / 60) * 60, rows = [5, 4, 3, 2, 1].map((n) => [min - 60 * n, 1, 1.1, 1.2, 0.9, 20, min - 60 * n + 59]);
     p.w.TZB_BOOK.history('NZDCHF_otc', 60, rows, [[NOW(), 1.15]]);
     const shadow = () => p.d.getElementById('tzb-host').shadowRoot, btn = () => shadow().querySelector('[data-a="preview"]'), over = () => p.d.getElementById('tzb-preview');
-    assert(btn() && /Show zone preview/.test(btn().textContent) && !over());
+    assert(btn() && /Show zones/.test(btn().textContent) && !over());
     btn().click(); await sleep(40);
     assert(over(), 'the overlay is on the page');
     const asked = p.sent.filter((m) => m.t === 'chart').at(-1);
@@ -60,11 +60,11 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     const given = JSON.parse(JSON.stringify(asked.candles));              // a plain copy: the page runs in another realm
     assert.deepStrictEqual(given.map((c) => c[0]), rows.map((r) => r[0]), 'the finished candles, not the running one');
     assert.deepStrictEqual(given[0].slice(1), [1, 1.2, 0.9, 1.1], 'open, high, low, close');
-    assert.strictEqual(p.mem.tzbPreview, true); assert(/Hide zone preview/.test(btn().textContent));
+    assert.strictEqual(p.mem.tzbPreview, true); assert(/Hide zones/.test(btn().textContent));
     assert(/NZDCHF OTC · 1 min/.test(over().shadowRoot.querySelector('.t').textContent), over().shadowRoot.querySelector('.t').textContent);
     assert.strictEqual(p.log.buy + p.log.sell, 0, 'looking never trades');
     over().shadowRoot.querySelector('.x').click(); await sleep(20);
-    assert(!over() && p.mem.tzbPreview === false && /Show zone preview/.test(btn().textContent));
+    assert(!over() && p.mem.tzbPreview === false && /Show zones/.test(btn().textContent));
   }
 
   // ---- 0b. the Indicators tab (where the Log tab was): lists every indicator, switches it for this page; the log is under Settings
@@ -193,11 +193,11 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     assert.strictEqual(c2.querySelector('[data-strat]'), before, 'the strategy list is not redrawn while it has focus'); before.blur(); t.bot.S.ui.tab = 'bot'; t.bot.render(true); }
 
   { const keep = t.bot.S.ctx; t.bot.S.ctx = { ...keep, chart: { tf: 15, age: 2 } }; t.bot.render(true); const c = root1().getElementById('c');
-    assert(/Candle closes in · 15 s/.test(c.textContent), 'a 15 second chart shows a 15 second candle: ' + c.textContent.slice(0, 200)); t.bot.paintLive(); assert(/^0:\d\d$/.test(c.querySelector('[data-live="cleft"]').textContent) && +c.querySelector('[data-live="cleft"]').textContent.slice(2) <= 15, 'time left is within the 15 s candle'); t.bot.S.ctx = keep; t.bot.render(true);
+    assert(/15 s candle/.test(c.textContent), 'a 15 second chart shows a 15 second candle: ' + c.textContent.slice(0, 200)); t.bot.paintLive(); assert(/^0:\d\d$/.test(c.querySelector('[data-live="cleft"]').textContent) && +c.querySelector('[data-live="cleft"]').textContent.slice(2) <= 15, 'time left is within the 15 s candle'); t.bot.S.ctx = keep; t.bot.render(true);
     // the page's own toolbar label wins over what the server saw (the Sniffer may be late or silent)
     const tfl = t.w.document.createElement('div'); tfl.setAttribute('data-r', '12,520,40,30'); tfl.innerHTML = '<span data-r="12,520,40,30">5m</span>'; t.w.document.body.appendChild(tfl);
     t.bot.S.ctx = { ...keep, chart: { tf: 15, age: 2 } }; await sleep(1100); t.bot.render(true);
-    assert(/Candle closes in · 5 min/.test(root1().getElementById('c').textContent), 'the chart label on the page (5m) beats the server reading (15 s): ' + root1().getElementById('c').textContent.slice(0, 160));
+    assert(/5 min candle/.test(root1().getElementById('c').textContent), 'the chart label on the page (5m) beats the server reading (15 s): ' + root1().getElementById('c').textContent.slice(0, 160));
     tfl.remove(); t.bot.S.ctx = keep; await sleep(1100); t.bot.render(true); }
 
   // ---- 1d. the timeframe follows the chart the trader has open
@@ -260,29 +260,37 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
   t = await start({ cfg: { account: 'live' }, pageOpts: { path: '/en/trade', label: 'LIVE ACCOUNT' } }); t.w.confirm = () => true;
   assert.strictEqual(await t.bot.testTap('CALL'), false); assert.strictEqual(t.log.buy, 0, 'never on the real account'); assert(/DEMO account only/.test(t.bot.S.status.text), t.bot.S.status.text);
 
-  // ---- 6c. the look: a toast when a trade is placed (and it goes away by itself), the scan beam while scanning, the ring, the signal's delay
+  // ---- 6c. the look: a toast when a trade is placed (and it goes away by itself), the scan beam while scanning, the candle bar, the signal's delay
   t = await start(); await t.bot.setEnabled(true); t.bot.S.ui.tab = 'bot'; t.bot.render(true);
   { const r = t.w.document.getElementById('tzb-host').shadowRoot;
-    assert(r.getElementById('beam').classList.contains('sweep'), 'starting the bot sweeps the beam over the chart'); assert(!/\.scan\{position/.test(r.querySelector('style').textContent), 'the beam does not share a class with the ring (that hid the ring)'); { const b = r.getElementById('beam'); const css = r.querySelector('style').textContent; for (const cl of b.classList) { if (cl === 'beam' || cl === 'sweep') assert(!new RegExp('(^|[}\\s,])\\.' + cl + '\\{').test(css.replace(/\.beam\.sweep/g, '')) || cl === 'beam', 'a beam class that other panel parts also use: ' + cl); } assert(!/(^|[}\s,])\.sweep\{/.test(css), 'sweep is used by the beam only'); } assert(/\bscan\b/.test(r.querySelector('.bd').className) && !r.querySelector('.bd').classList.contains('beam'), 'the ring is shown while scanning'); assert(r.getElementById('w').classList.contains('scanning'));
-    const ring = r.querySelector('[data-live="ring"]'); assert(ring, 'a circular progress ring'); t.bot.paintLive(); assert(/^\d/.test(ring.style.strokeDashoffset), 'the ring is set: ' + ring.style.strokeDashoffset);
+    assert(r.getElementById('beam').classList.contains('sweep'), 'starting the bot sweeps the beam over the chart'); assert(!/\.scan\{position/.test(r.querySelector('style').textContent), 'the beam does not share a class with another part'); { const b = r.getElementById('beam'); const css = r.querySelector('style').textContent; for (const cl of b.classList) { if (cl === 'beam' || cl === 'sweep') assert(!new RegExp('(^|[}\\s,])\\.' + cl + '\\{').test(css.replace(/\.beam\.sweep/g, '')) || cl === 'beam', 'a beam class that other panel parts also use: ' + cl); } assert(!/(^|[}\s,])\.sweep\{/.test(css), 'sweep is used by the beam only'); } assert.strictEqual(r.querySelector('.hero .act').textContent, 'Scanning'); assert(r.getElementById('w').classList.contains('scanning'));
+    t.bot.paintLive(); assert(/%$/.test(r.querySelector('.hero [data-live="cfill"]').style.width), 'the candle bar is painted');
     const before = t.bot.S.rx.n; await t.bot.handleSignal(signal({ id: 901, t: NOW() - 0.5 })); assert.strictEqual(t.bot.S.rx.n, before + 1); assert(t.bot.S.rx.lag >= 0.4 && t.bot.S.rx.lag < 5, 'how long the signal took to reach the bot: ' + t.bot.S.rx.lag);
     assert.strictEqual(t.log.buy, 1, 'the trade was placed');
     const toastEl = r.querySelector('.toast'); assert(toastEl && /Call placed on Quotex demo/.test(toastEl.textContent) && /ends in \d+ sec/.test(toastEl.textContent), toastEl && toastEl.textContent);
     await sleep(5600); assert(!r.querySelector('.toast'), 'the toast dismisses itself');
     await sleep(3500); assert(!r.getElementById('beam').classList.contains('sweep'), 'the beam goes away by itself'); t.bot.playBeam(); assert(r.getElementById('beam').classList.contains('sweep'), 'and comes back for a new pair or chart'); t.bot.setEnabled(false); t.bot.render(true); }
 
-  // ---- 6d. the ring shows the direction of the signal (it said "put" for a CALL), and not a signal of another strategy
+  // ---- 6d. the card names the side of the last signal once, and the pair and stake once
   t = await start(); await t.bot.setEnabled(true); t.bot.S.ui.tab = 'bot';
   await t.page.selectPair('USD/DZD (OTC)', { add: false }); await sleep(1100);             // the pair these signals are for (the panel reads the page once a second)
   { const r = t.w.document.getElementById('tzb-host').shadowRoot;
-    t.bot.S.current = { ev: signal({ id: 949, symbol: 'NZDCHF_otc', direction: 'PUT', strength: 100 }), d: { action: 'skip', code: 'busy', why: 'x' }, at: NOW() }; t.bot.render(true);
-    assert(/setup/.test(r.querySelector('.bd .bt').textContent) && !r.querySelector('.bd').classList.contains('dn'), 'another pair\'s signal is not shown beside this one: ' + r.querySelector('.bd .bt').textContent);
+    t.bot.S.current = { ev: signal({ id: 949, symbol: 'NZDCHF_otc', name: 'NZD/CHF (OTC)', direction: 'PUT', strength: 100 }), d: { action: 'skip', code: 'busy', why: 'x' }, at: NOW() }; t.bot.render(true);
+    const sig = () => r.querySelector('.hero .sig').textContent, count = (word) => shown().split(word).length - 1;
+    const shown = () => { const c = r.querySelector('.hero').cloneNode(true); c.querySelectorAll('details').forEach((d) => d.remove()); return c.textContent; };      // (what is in sight)
+    assert(sig().includes('NZD/CHF (OTC)'), 'a signal on another pair names it, so it is not taken for the pair at the top: ' + sig());
     t.bot.S.current = { ev: signal({ id: 950, direction: 'CALL', strength: 62 }), d: { action: 'skip', code: 'payout', why: 'x' }, at: NOW() }; t.bot.render(true);
-    assert(r.querySelector('.bd').classList.contains('up') && /call/.test(r.querySelector('.bd .bt').textContent) && /62/.test(r.querySelector('.bd .bt').textContent), 'a CALL signal makes a green ring that says call: ' + r.querySelector('.bd').outerHTML.slice(0, 300));
-    t.bot.S.current = { ev: signal({ id: 951, direction: 'PUT', strength: 40 }), d: { action: 'skip', code: 'payout', why: 'x' }, at: NOW() }; t.bot.render(true);
-    assert(r.querySelector('.bd').classList.contains('dn') && /put/.test(r.querySelector('.bd .bt').textContent));
-    t.bot.S.current = { ev: signal({ id: 952, direction: 'CALL', strength: 55 }), d: { action: 'skip', code: 'strategy', why: 'not followed' }, at: NOW() }; t.bot.render(true);
-    assert(!r.querySelector('.bd').classList.contains('up') && /setup/.test(r.querySelector('.bd .bt').textContent), 'a signal of a strategy this bot does not follow is not shown in the ring'); }
+    assert(/▲ CALL/.test(sig()) && /strength 62/.test(sig()) && /SKIPPED/.test(sig()) && !sig().includes('USD/DZD'), sig());
+    assert.strictEqual(count('USD/DZD (OTC)'), 1, 'the pair is named once: ' + shown());
+    // an open trade: its side and stake once, one clock, and the signal behind it says neither again
+    t.bot.S.current = { ev: signal({ id: 951, direction: 'PUT', strength: 40 }), d: { action: 'trade', why: '' }, at: NOW() };
+    const held = t.bot.S.ledger;
+    t.bot.S.ledger = [{ account: 'demo', status: 'open', side: 'PUT', stake: 100, symbol: 'USDDZD_otc', name: 'USD/DZD (OTC)', sig: 951, ts: NOW(), expireAt: NOW() + 30, confirmed: true }];
+    t.bot.S.status = { tone: 'open', text: 'Trade open: PUT USD/DZD (OTC), 100.00', at: NOW() }; t.bot.render(true);
+    assert.strictEqual(shown().split('PUT').length - 1, 1, shown()); assert.strictEqual(shown().split('USD/DZD').length - 1, 1, shown()); assert.strictEqual(shown().split('100.00').length - 1, 1, shown());
+    assert.strictEqual(r.querySelectorAll('#c .clock').length, 1); assert(!r.querySelector('#c [data-live="cleft"]'), 'the trade has the clock');
+    assert(/In trade/.test(shown()) && /strength 40/.test(shown()), shown());
+    t.bot.S.ledger = held; }
 
   // ---- 6e. Diagnostics: which conditions held on the last candle, and the zones the server saw
   t = await start({ cfg: { account: 'demo', demo: { strategies: ['7'] } } }); t.bot.S.activityAt = Date.now() / 1000;
@@ -912,7 +920,7 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     assert.strictEqual(p.bot.S.cfg.tradesPaused, true);
     await p.bot.setEnabled(true);
     assert(/trades paused/i.test(p.bot.S.status.text), p.bot.S.status.text);
-    assert(/TRADES PAUSED/.test(show('bot').textContent) && /Resume trades/.test(show('bot').textContent));
+    assert(/Trades paused/.test(show('bot').textContent) && /Resume trades/.test(show('bot').textContent));
     p.bot.S.judge = null;                  // (the scan's reading of this chart would stand in for the signal)
     await p.bot.handleSignal(signal({ id: 9901, symbol: symbol(), name: now(), tf: 15, target_t: NOW() - 1, expire_t: NOW() + 14 }));
     assert.strictEqual(p.log.buy + p.log.sell, 0, 'paused: nothing is pressed');
@@ -992,9 +1000,12 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     const after = async (p, key) => { p.bot.S.tidy.since[key] = NOW() - 1000; await p.bot.tidyTabs(); };
     const silent = async (p) => { await p.bot.tidyTabs(); if (p.bot.S.tidy.screen) p.bot.S.tidy.screen.at = NOW() - 1000; await p.bot.tidyTabs(); };       // the chart has been on screen a long while
     const p = await rig13({ pays: { 'USD/DZD (OTC)': 65, 'GBP/JPY (OTC)': 88 } });
-    for (let n = 0; n < 4; n++) await p.bot.handleSignal(signal({ id: 8800 + n, symbol: 'EURAUD_otc', name: 'EUR/AUD (OTC)', target_t: NOW() - 1 - n / 100 }));
+    const gone = (n) => p.bot.handleSignal(signal({ id: 8800 + n, symbol: 'EURAUD_otc', name: 'EUR/AUD (OTC)', target_t: NOW() - 1 - n / 100 }));
+    await gone(0);
+    assert(/Skipped EUR\/AUD \(OTC\): EUR\/AUD \(OTC\) is not open in a tab/.test(p.bot.S.status.text), p.bot.S.status.text);
+    for (let n = 1; n < 4; n++) await gone(n);
     assert.strictEqual(p.bot.S.killed, null, 'four signals on a pair that is not open do not stop the bot'); assert.strictEqual(p.bot.S.cfg.enabled, true);
-    assert(/Skipped EUR\/AUD \(OTC\): EUR\/AUD \(OTC\) is not open in a tab/.test(p.bot.S.status.text), p.bot.S.status.text); assert.strictEqual(p.log.buy + p.log.sell, 0);
+    assert(!/EUR\/AUD/.test(p.bot.S.status.text) && p.bot.S.current === null, 'told once: ' + p.bot.S.status.text); assert.strictEqual(p.log.buy + p.log.sell, 0);
     await p.bot.tidyTabs(); assert.strictEqual(names(p), three.join(', '), 'a low payout is given a few seconds to recover');
     p.bot.S.ledger.push({ account: 'demo', status: 'open', expireAt: NOW() + 30, ts: NOW(), stake: 1 });
     await after(p, 'low:USD/DZD (OTC)'); assert.strictEqual(names(p), three.join(', '), 'nothing is closed while a trade is open');
@@ -1176,7 +1187,7 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     const watch = [{ dir: 'CALL', lo: 1.0, hi: 1.03, level: 1.11, ref: [open - tf, 1.10, 1.11, 1.00, 1.02], left: 3, min_body: 0.4, max_wick: 0.45 }];
     p.bot.S.judge = { ok: true, key: `${sym}|15|7`, at: Date.now(), t: open, tf, symbol: sym, dir: 'SKIP', near: true, watch };
     let text = meter();
-    assert(/Setup meter/.test(text) && /CALL building/.test(text) && /more to close above 1\.11/.test(text) && /signal candle/.test(text) && /Not a chance of winning/.test(text), text);
+    assert(/CALL building/.test(text) && /more to close above 1\.11/.test(text) && /signal candle/.test(text) && /Not a chance of winning/.test(text), text);
     book.tick(sym, open + 0.5, 1.13); text = meter();
     assert(/CALL ready/.test(text) && /100%/.test(text) && /buys at the next open/.test(text), text);
     p.bot.S.judge = { ...p.bot.S.judge, dir: 'CALL' }; text = meter();
@@ -1528,6 +1539,36 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     assert(!choice().disabled && p.bot.S.cfg.account === 'demo', 'unlocked, and not switched over by itself');
     choice().click(); await sleep(40);
     assert.deepStrictEqual([p.bot.S.cfg.account, p.bot.S.cfg.enabled, p.bot.S.armedUntil], ['live', false, 0]);
+    assert.strictEqual(p.log.buy + p.log.sell, 0);
+  }
+
+  // ---- 17. a real-account page that shows no account label: once the page's connection has said "real", the bot knows it and can be armed
+  {
+    const p = await start({ cfg: { account: 'live', live: { mode: 'auto', proof: 'off' } }, pageOpts: { path: '/en/trade', label: 'Balance' } });
+    p.w.confirm = () => true; p.w.prompt = () => 'LIVE';
+    const text = () => { p.bot.S.ui.tab = 'bot'; p.bot.render(true); return p.d.getElementById('tzb-host').shadowRoot.getElementById('c').textContent; };
+    assert(/Cannot tell which account/.test(text()) && /press F5/.test(text()), text());
+    p.bot.onHook({ kind: 'account', n: 'authorization', d: { isDemo: 0 } }); await sleep(20);
+    assert(/Arm real-money trading/.test(text()) && !/Cannot tell which account/.test(text()), text());
+    assert.strictEqual(p.page.account().account, null, '(the fixture\'s own adapter has no connection)');
+    p.bot.onHook({ kind: 'account', n: 'account/change', d: { isDemo: 1 } }); await sleep(20);
+    assert(/Cannot tell which account/.test(text()) && /says demo/.test(text()), text());
+    assert.strictEqual(p.log.buy + p.log.sell, 0);
+  }
+
+  // ---- 18. a signal on a pair that cannot be traded is told once, and goes by itself
+  {
+    const p = await start({ cfg: { account: 'demo', demo: { mode: 'auto', proof: 'off', minPayout: 70 } } }); await p.bot.setEnabled(true);
+    const low = (id) => signal({ id, symbol: 'NZDUSD_otc', name: 'NZD/USD (OTC)', payout: 58, target_t: NOW() - 1 - (id - 1800) / 100 });
+    const card = () => { p.bot.render(true); return p.w.document.getElementById('tzb-host').shadowRoot.getElementById('c').textContent; };
+    await p.bot.handleSignal(low(1801));
+    assert(/SKIPPED/.test(card()) && /NZD\/USD/.test(card()), card());
+    p.bot.S.current.at -= 30; p.bot.S.status.at -= 30; p.bot.tick();
+    assert(!/SKIPPED|NZD\/USD/.test(card()), 'gone by itself: ' + card());
+    const logged = p.bot.S.decisions.length;
+    await p.bot.handleSignal(low(1802));
+    assert(!/SKIPPED|NZD\/USD/.test(card()), 'not told again: ' + card());
+    assert.strictEqual(p.bot.S.decisions.length, logged + 1, 'the log still has it');
     assert.strictEqual(p.log.buy + p.log.sell, 0);
   }
 

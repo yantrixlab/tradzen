@@ -52,7 +52,7 @@ export default function UsersLive({ onReport }: { onReport: (id: number) => void
                     {!u.bot_allowed && <span className="ml-2"><Badge tone="mut" title="The Bot feature is switched off for this account">BOT OFF</Badge></span>}</td>
                   <td className="td whitespace-nowrap" data-label="Now">
                     <span className="inline-flex items-center gap-1.5">
-                      {u.trading && <span className="bot-dot" style={{ background: '#22c55e', '--ping': 'rgba(34,197,94,.6)' } as CSSProperties} aria-hidden="true" />}
+                      {u.trading && <span className="bot-dot" style={{ background: '#3ddc1f', '--ping': 'rgba(61,220,31,.6)' } as CSSProperties} aria-hidden="true" />}
                       <Badge tone={st.tone}>{st.label}</Badge>
                     </span>
                     {u.bot_open && u.bot.killed && <div className="note text-down">stopped: {u.bot.killed}</div>}</td>

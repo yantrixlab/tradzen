@@ -73,7 +73,7 @@ export default function Sessions() {
     <>
       {!compact && <div className="mb-4"><h1 className="text-xl font-bold sm:text-2xl">Live sessions</h1>
         <p className="mt-1 text-sm text-mut">When a session is live you see its chart, the signals with the candle and area marked, and the results. Nothing here is financial advice, and every result is counted, wins and losses.</p></div>}
-      {toast && <div className="mb-3 rounded-lg border border-acc/60 bg-acc/15 px-4 py-2 text-sm font-semibold text-[#c4b5fd]" role="status">🔔 {toast}</div>}
+      {toast && <div className="mb-3 rounded-lg border border-acc/60 bg-acc/15 px-4 py-2 text-sm font-semibold text-[#8fdcff]" role="status">🔔 {toast}</div>}
       {!s ? (
         <>
           <Card className="mb-4"><div className="flex flex-wrap items-center justify-between gap-2"><span className="text-sm text-mut">No session is live right now. Below is your own chart, following the pair open on your Quotex tab.</span><Badge>offline</Badge></div></Card>

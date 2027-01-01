@@ -33,6 +33,14 @@ function soundFor(ev) {
   return ev.status === 'win' ? 'win' : ev.status === 'loss' ? 'loss' : null;
 }
 
+// A pair that pays less than the bot's lowest payout cannot be traded: its signal card is shown once, briefly, and its next ones are not shown, sounded or notified until it has been quiet for half an hour.
+const lowTold = new Map(), lowIds = new Set();
+const LOW_AGAIN = 1800;
+function lowPaying(ev, cfg, now) {
+  const bot = cfg.cfg || {}, acct = bot[bot.account || 'demo'] || {};
+  return ev.payout > 0 && acct.minPayout > 0 && ev.payout < acct.minPayout ? now - (lowTold.get(ev.symbol || ev.name) || -1e12) < LOW_AGAIN ? 'told' : 'first' : null;
+}
+
 async function alertsHandle(events, tabId, skew) {
   const cfg = await alertSettings(), now = Date.now() / 1000 + (skew || 0);
   if (cfg.botLock === 'off') return;                              // the admin switched "Bot" off for this account (content.js asks the server): no cards, sounds or notifications
@@ -42,7 +50,13 @@ async function alertsHandle(events, tabId, skew) {
     if (ev.tier === 'B' && cfg.tiers === 'A') continue;
     const age = now - ev.t;
     if ((ev.kind === 'signal' && age > 20) || (ev.kind === 'result' && age > 90) || (ev.kind === 'guard' && age > 180) || (ev.kind === 'session' && age > 60) || (ev.kind === 'headsup' && age > 60)) continue;   // stale (the worker was asleep)
-    await alertDeliver(ev, tabId, cfg, skew);
+    if (ev.kind === 'result' && lowIds.has(ev.id)) continue;              // it was never tradeable: no result card either
+    const low = ev.kind === 'signal' || ev.kind === 'headsup' ? lowPaying(ev, cfg, now) : null;
+    if (low) {
+      lowIds.add(ev.id); lowTold.set(ev.symbol || ev.name, now);
+      if (low === 'told') continue;
+    }
+    await alertDeliver(low ? { ...ev, brief: true } : ev, tabId, cfg, skew);
   }
 }
 

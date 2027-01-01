@@ -13,7 +13,7 @@
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 
-  function create(doc, win, selectors) {
+  function create(doc, win, selectors, connection) {
     const sel = selectors || {};
     const txt = (el) => (el && el.textContent ? el.textContent.replace(/[\s\u00a0]+/g, ' ').trim() : '');
     const rect = (el) => el.getBoundingClientRect();
@@ -51,7 +51,8 @@
     const waitFor = async (fn, ms = 3000, step = 100) => { const end = Date.now() + ms; for (;;) { const v = fn(); if (v) return v; if (Date.now() > end) return null; await sleep(step); } };
 
     // ---------------------------------------------------------------- which account
-    /** 'demo' | 'live' | null. The address and the label in the header must agree; the real account additionally needs the label, never the address alone. */
+    /** 'demo' | 'live' | null. The address and the label in the header must agree. The real account is never taken from the address alone: it needs the label, or, where the
+     *  page shows none, what the page's own connection told Quotex (`connection`: 'demo' | 'live' | null, from bot-hook.js). */
     const ACC_RE = /\b(demo|live|real)\s*account\b/i;
     const accLabels = () => leaves((t) => ACC_RE.test(t), 6).filter((el) => rect(el).top < 100 && visible(el));
     function account() {
@@ -62,7 +63,9 @@
       if (url && label && url !== label) return { account: null, url, label, why: 'The address says ' + url + ' but the page label says ' + label + '.' };
       if (label) return { account: label, url, label };
       if (url === 'demo') return { account: 'demo', url, label };
-      return { account: null, url, label, why: url === 'live' ? 'The page is on the real-money address but no account label was found, so it is not treated as the real account.' : 'No account label found.' };
+      const wire = connection ? connection() || null : null;
+      if (url === 'live' && wire === 'live') return { account: 'live', url, label };
+      return { account: null, url, label, why: url === 'live' ? `The page is on the real-money address but shows no account label, and its connection to Quotex ${wire ? 'says demo' : 'has not said which account it is (press F5 on this page)'}, so it is not treated as the real account.` : 'No account label found.' };
     }
 
     /** The balance shown in the header next to the account label, or null. */

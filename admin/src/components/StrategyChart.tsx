@@ -34,9 +34,9 @@ export function indicatorGroup(d: IndSeries, k: number, data: Pick<ChartData, 'z
   };
 }
 
-export const PALETTE = ['#f59e0b', '#38bdf8', '#e879f9', '#34d399', '#fb7185', '#a3e635', '#f97316', '#22d3ee', '#c084fc', '#facc15'];
+export const PALETTE = ['#d4f75e', '#38bdf8', '#e879f9', '#34d399', '#fb7185', '#a3e635', '#3b82f6', '#22d3ee', '#c084fc', '#5eead4'];
 export const indColor = (i: number) => PALETTE[i % PALETTE.length];
-const UP = '#22c55e', DOWN = '#ef4444', ACC = '#8b5cf6';
+const UP = '#3ddc1f', DOWN = '#ef4444', ACC = '#17a8ff';
 const TONE: Record<Hl['tone'], string> = { call: UP, put: DOWN, clause: ACC };
 
 function runs(hits: boolean[]): [number, number][] {
@@ -116,7 +116,7 @@ export function BuilderChart({ q, symbols, pair, setPair, tf, setTf, count, setC
           <select className="input !w-16 !py-1 text-xs" value={tf} onChange={(e) => setTf(Number(e.target.value))}><option value={60}>1m</option><option value={300}>5m</option><option value={900}>15m</option></select>
           <select className="input !w-32 !py-1 text-xs" value={count} onChange={(e) => setCount(Number(e.target.value))}>{[60, 120, 200, 300, 400].map((c) => <option key={c} value={c}>{c} candles</option>)}</select>
           <button className="btn btn-sm" onClick={() => setTall(!tall)}>{tall ? 'Shorter' : 'Taller'}</button>
-          <button className={`btn btn-sm ${sticky ? 'border-acc text-[#c4b5fd]' : ''}`} onClick={() => setSticky(!sticky)} title="Keep the chart in view while you scroll through the form">{sticky ? 'Pinned' : 'Pin to top'}</button>
+          <button className={`btn btn-sm ${sticky ? 'border-acc text-[#8fdcff]' : ''}`} onClick={() => setSticky(!sticky)} title="Keep the chart in view while you scroll through the form">{sticky ? 'Pinned' : 'Pin to top'}</button>
         </div>}>
         {/* what is highlighted */}
         <div className="mb-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
@@ -140,7 +140,7 @@ export function BuilderChart({ q, symbols, pair, setPair, tf, setTf, count, setC
               <ChartView data={d} hl={hl} groups={groups} mainH={tall ? 420 : 280} />
               <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-mut">
                 <span>{prettyPair(d.symbol)} · {d.candles.length} candles · hover for values · {hl ? 'shaded columns = where the highlighted condition is true' : 'hover or click the eye on any condition below to highlight it here'}</span>
-                {q.isFetching && <span className="text-[#c4b5fd]">updating…</span>}
+                {q.isFetching && <span className="text-[#8fdcff]">updating…</span>}
               </div>
               {d.note && <div className="mt-1 text-xs text-warn">{d.note}</div>}
               {d.errors.map((e) => <div key={e} className="mt-1 text-xs text-warn">{e}</div>)}

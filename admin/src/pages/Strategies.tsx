@@ -12,7 +12,7 @@ export function StatusSelect({ s }: { s: Strategy }) {
     mutationFn: (status: string) => api(`/api/strategies/${s.id}/status`, { body: { status } }),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['strategies'] }); qc.invalidateQueries({ queryKey: ['strategy', String(s.id)] }); },
   });
-  const tone = s.status === 'live' ? 'text-up' : s.status === 'paper' ? 'text-[#c4b5fd]' : s.status === 'paused' ? 'text-warn' : 'text-mut';
+  const tone = s.status === 'live' ? 'text-up' : s.status === 'paper' ? 'text-[#8fdcff]' : s.status === 'paused' ? 'text-warn' : 'text-mut';
   return (
     <span className="inline-flex items-center gap-1">
       <select className={`input !w-auto !py-1 !text-xs font-bold uppercase ${tone}`} value={s.status} disabled={m.isPending} onChange={(e) => m.mutate(e.target.value)} title={m.isError ? String(m.error) : ''}>
@@ -36,7 +36,7 @@ export function BotToggle({ s }: { s: Strategy }) {
   return (
     <button type="button" role="switch" aria-checked={on} aria-label={`${s.name}: available to the bot`} disabled={m.isPending} onClick={() => m.mutate(!on)}
       title={m.isError ? String(m.error) : on ? 'Available to the Tradzen Bot: users can tick it in the bot panel. Click to withdraw it.' : 'Not available to the bot: it will never trade this strategy. Click to make it available.'}
-      className={`mt-1 inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-semibold transition-colors duration-200 disabled:opacity-60 ${on ? 'border-acc/60 bg-acc/20 text-[#c4b5fd]' : 'border-line text-mut hover:text-fg'}`}>
+      className={`mt-1 inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-semibold transition-colors duration-200 disabled:opacity-60 ${on ? 'border-acc/60 bg-acc/20 text-[#8fdcff]' : 'border-line text-mut hover:text-fg'}`}>
       <span className={`relative h-3.5 w-6 rounded-full transition-colors duration-200 ${on ? 'bg-acc' : 'bg-line'}`} aria-hidden="true"><span className={`absolute top-0.5 h-2.5 w-2.5 rounded-full bg-white transition-all duration-200 ${on ? 'left-3' : 'left-0.5'}`} /></span>
       Bot
     </button>
@@ -55,7 +55,7 @@ export function AudienceSelect({ s }: { s: Strategy }) {
   const a = s.audience ?? 'admin';
   return (
     <div className="mt-1">
-      <select aria-label={`Who gets ${s.name}`} className={`input !w-auto !py-0.5 !text-xs ${a === 'admin' ? 'text-mut' : 'text-[#c4b5fd]'}`} value={a} disabled={m.isPending} onChange={(e) => m.mutate(e.target.value)}
+      <select aria-label={`Who gets ${s.name}`} className={`input !w-auto !py-0.5 !text-xs ${a === 'admin' ? 'text-mut' : 'text-[#8fdcff]'}`} value={a} disabled={m.isPending} onChange={(e) => m.mutate(e.target.value)}
         title={m.isError ? String(m.error) : 'Who receives the signals of this strategy once it is live'}>
         {AUDIENCE.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
       </select>
@@ -162,7 +162,7 @@ export default function Strategies() {
             <table className="w-full stack">
               <thead><tr>{COLS.map((c) => (
                 <th key={c.key} className="th" aria-sort={sort?.key === c.key ? (sort.dir === 1 ? 'ascending' : 'descending') : 'none'} title={c.title}>
-                  <button className={`whitespace-nowrap uppercase tracking-wide hover:text-fg ${sort?.key === c.key ? 'text-[#c4b5fd]' : ''}`} onClick={() => clickSort(c.key, c.first)}>
+                  <button className={`whitespace-nowrap uppercase tracking-wide hover:text-fg ${sort?.key === c.key ? 'text-[#8fdcff]' : ''}`} onClick={() => clickSort(c.key, c.first)}>
                     {c.label}{sort?.key === c.key ? (sort.dir === 1 ? ' ▲' : ' ▼') : ''}</button></th>))}<th className="th" /></tr></thead>
               <tbody>
                 {rows.map((s) => (

@@ -16,16 +16,16 @@ export const useReadiness = (symbol: string, tf: number) => useQuery({
 
 const arrow = (d: string | null) => (d === 'CALL' ? '▲' : d === 'PUT' ? '▼' : '');
 
-/** stage -> colours: far grey, building blue, near amber, almost orange, ready green (CALL) / red (PUT), blocked purple */
+/** stage -> colours: far grey, building blue, near teal, almost lime, ready green (CALL) / red (PUT), blocked purple */
 function view(r: Readiness | undefined): { label: string; pct: number; bar: string; text: string; pulse: boolean; tip: string } {
   if (!r) return { label: 'reading…', pct: 0, bar: 'bg-[#334155]', text: 'text-mut', pulse: false, tip: '' };
   if (r.state === 'warming') return { label: `warming up · ${r.have}/${r.need} candles`, pct: Math.min(100, (100 * (r.have ?? 0)) / (r.need || 1)), bar: 'bg-[#334155]', text: 'text-mut', pulse: false, tip: 'Not enough candles yet for this strategy.' };
   if (r.state === 'error') return { label: 'could not read', pct: 0, bar: 'bg-[#334155]', text: 'text-mut', pulse: false, tip: r.reason ?? '' };
   const side = r.lead === 'CALL' ? r.call : r.lead === 'PUT' ? r.put : undefined;
   const pct = Math.round(100 * r.p);
-  if (r.state === 'ready') return { label: `READY ${arrow(r.lead)} ${r.lead} · if this candle closes as it is`, pct: 100, bar: r.lead === 'CALL' ? 'bg-up shadow-[0_0_10px_#22c55e]' : 'bg-down shadow-[0_0_10px_#ef4444]', text: r.lead === 'CALL' ? 'text-up' : 'text-down', pulse: true, tip: 'Every rule holds on the candle that is forming. It can still change until it closes.' };
-  if (r.state === 'blocked') return { label: `${arrow(r.lead)} rules met, blocked: ${(r.reason ?? '').replace(/^filtered: /, '')}`.slice(0, 80), pct: 100, bar: 'bg-[#7c3aed]', text: 'text-[#a78bfa]', pulse: false, tip: r.reason ?? '' };
-  const stage = pct >= 80 ? ['bg-[#fb923c]', 'text-[#fb923c]', true] : pct >= 60 ? ['bg-[#f59e0b]', 'text-[#f59e0b]', false] : pct >= 34 ? ['bg-[#38bdf8]', 'text-[#38bdf8]', false] : ['bg-[#475069]', 'text-mut', false];
+  if (r.state === 'ready') return { label: `READY ${arrow(r.lead)} ${r.lead} · if this candle closes as it is`, pct: 100, bar: r.lead === 'CALL' ? 'bg-up shadow-[0_0_10px_#3ddc1f]' : 'bg-down shadow-[0_0_10px_#ef4444]', text: r.lead === 'CALL' ? 'text-up' : 'text-down', pulse: true, tip: 'Every rule holds on the candle that is forming. It can still change until it closes.' };
+  if (r.state === 'blocked') return { label: `${arrow(r.lead)} rules met, blocked: ${(r.reason ?? '').replace(/^filtered: /, '')}`.slice(0, 80), pct: 100, bar: 'bg-[#0b84e8]', text: 'text-[#4cc2ff]', pulse: false, tip: r.reason ?? '' };
+  const stage = pct >= 80 ? ['bg-[#c2f23a]', 'text-[#c2f23a]', true] : pct >= 60 ? ['bg-[#5eead4]', 'text-[#5eead4]', false] : pct >= 34 ? ['bg-[#38bdf8]', 'text-[#38bdf8]', false] : ['bg-[#475069]', 'text-mut', false];
   const conds = side && side.total && side.total !== 100 ? ` · ${side.met}/${side.total} conditions` : '';
   const miss = side?.missing.length ? ` Still missing: ${side.missing.join(' ; ')}.` : '';
   return { label: r.lead ? `${arrow(r.lead)} ${pct}%${conds}` : 'nothing yet', pct, bar: stage[0] as string, text: stage[1] as string, pulse: stage[2] as boolean, tip: `Share of the rule that holds right now (not a chance of winning).${miss}` };

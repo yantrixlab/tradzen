@@ -1,6 +1,6 @@
 /* Tradzen Bot - the zone preview that lies over the Quotex chart.
  *
- * It is our OWN chart of the same pair and timeframe, drawn over Quotex's one: the candles the tab itself received (book.js) with the demand / supply zones, the signal candles (yellow
+ * It is our OWN chart of the same pair and timeframe, drawn over Quotex's one: the candles the tab itself received (book.js) with the demand / supply zones, the signal candles (cyan
  * boxes), the swing zigzag and the structure breaks of "Structure Shift Zones". It is not painted onto Quotex's candles: their scale and scroll position cannot be read, so
  * lines drawn there would sit at the wrong price. It only reads; it never touches the Buy / Sell buttons, and the pair tabs above the chart stay free.
  *
@@ -10,7 +10,7 @@
   'use strict';
   const EVERY = 300;               // ms between redraws; a new pair or timeframe redraws at once
   const TOP_CLEAR = 142;           // px from the top of the window left free for Quotex's header and pair tabs
-  const COL = { bg: '#0f1424', grid: 'rgba(255,255,255,.06)', text: '#8a94a8', up: '#22c55e', dn: '#ef4444', demand: '#22ff55', supply: '#ff1f8f', engulfDemand: '#00d5ff', engulfSupply: '#ff9500', label: '#ffe600', mark: '#ffe600', level: '#39ff14', line: '#ffffff', price: '#3b9dff' };
+  const COL = { bg: '#0f1424', grid: 'rgba(255,255,255,.06)', text: '#8a94a8', up: '#3ddc1f', dn: '#ef4444', demand: '#22ff55', supply: '#ff1f8f', engulfDemand: '#00d5ff', engulfSupply: '#ff9ec4', label: '#37e6ff', mark: '#37e6ff', level: '#39ff14', line: '#ffffff', price: '#3b9dff' };
 
   /** Where Quotex's chart is: the page's biggest canvas, running on to the right as far as the trade panel, below the pair tabs. */
   function chartRect(doc, win) {
@@ -32,7 +32,7 @@
   }
 
   const core = () => (typeof window !== 'undefined' && window.TZB_CORE) || (typeof require === 'function' ? require('./core.js') : null);
-  /** The candles with a long wick, and how many bodies long it is: green from 3 bodies (the rule's line), yellow from 2.5, red from 2. A tiny candle is left out. */
+  /** The candles with a long wick, and how many bodies long it is: green from 3 bodies (the rule's line), cyan from 2.5, red from 2. A tiny candle is left out. */
   function wickMarks(view) {
     const C = core();
     if (!C || !view.length) return [];
@@ -150,7 +150,7 @@
     }
     ctx.font = '11px Inter, "Segoe UI", system-ui, sans-serif';
 
-    // the signal candles, boxed in yellow the way the trader marks them
+    // the signal candles, boxed in cyan the way the trader marks them
     let signals = 0;
     for (const s of data.signals || []) {
       if (!at.has(s.t)) continue;
@@ -185,9 +185,9 @@
     function mount() {
       host = doc.createElement('div'); host.id = 'tzb-preview';
       const root = host.attachShadow({ mode: 'open' });
-      root.innerHTML = '<style>:host{all:initial}.p{position:fixed;z-index:2147482000;overflow:hidden;border:1px solid rgba(139,123,255,.55);border-radius:10px;background:#0f1424;font:12px Inter,"Segoe UI",system-ui,sans-serif;color:#e8ebf2}'
+      root.innerHTML = '<style>:host{all:initial}.p{position:fixed;z-index:2147482000;overflow:hidden;border:1px solid rgba(23,168,255,.55);border-radius:10px;background:#0f1424;font:12px Inter,"Segoe UI",system-ui,sans-serif;color:#e8ebf2}'
         + 'canvas{display:block;width:100%;height:100%}.bar{position:absolute;left:10px;right:8px;top:5px;display:flex;gap:10px;align-items:center;pointer-events:none;white-space:nowrap}'
-        + '.t{font-weight:600}.n{color:#f5b942;overflow:hidden;text-overflow:ellipsis}.x{margin-left:auto;pointer-events:auto;cursor:pointer;border:0;border-radius:6px;background:rgba(255,255,255,.1);color:#fff;padding:2px 9px;font:inherit}</style>'
+        + '.t{font-weight:600}.n{color:#c2f23a;overflow:hidden;text-overflow:ellipsis}.x{margin-left:auto;pointer-events:auto;cursor:pointer;border:0;border-radius:6px;background:rgba(255,255,255,.1);color:#fff;padding:2px 9px;font:inherit}</style>'
         + '<div class="p"><canvas data-tzb="1"></canvas><div class="bar"><span class="t"></span><span class="n"></span><button class="x" title="Close the preview">✕ Quotex chart</button></div></div>';
       canvas = root.querySelector('canvas'); title = root.querySelector('.t'); note = root.querySelector('.n');
       root.querySelector('.x').addEventListener('click', () => { set(false); if (onClose) onClose(); });

@@ -33,7 +33,7 @@ export const useSessionHistory = () => useQuery({ queryKey: ['session-history'],
 
 // ------------------------------------------------------------------ colours and words
 export const STATUS_COLOR: Record<SignalStatus, string> = {
-  headsup: '#38bdf8', pending: '#a78bfa', win: '#22c55e', loss: '#f87171', draw: '#94a3b8', void: '#64748b', cancelled: '#64748b',
+  headsup: '#38bdf8', pending: '#4cc2ff', win: '#3ddc1f', loss: '#f87171', draw: '#94a3b8', void: '#64748b', cancelled: '#64748b',
 };
 export const STATUS_WORD: Record<SignalStatus, string> = { headsup: 'HEADS-UP', pending: 'TAKE IT', win: 'WIN', loss: 'LOSS', draw: 'DRAW', void: 'VOID', cancelled: 'CANCELLED' };
 export const clock = (t: number): string => new Date(t * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -62,7 +62,7 @@ export function sessionOverlay(signals: SessionSignal[] | undefined, symbol: str
     if (live && !now) out.bands.push({ t0: basis, t1: basis, color: col, opacity: 0.1 });
     out.bands.push({ t0: s.entry_t, t1: last, color: col, opacity: live ? 0.18 : 0.24, label: live ? `${s.direction} ${clock(s.entry_t)}` : `${s.direction} ${STATUS_WORD[s.status]}` });
     if (s.area_lo != null && s.area_hi != null) {
-      out.areas.push({ t0: basis - 6 * s.tf, t1: last + s.tf - 1, lo: s.area_lo, hi: s.area_hi, color: dir > 0 ? '#22c55e' : '#ef4444', open: live,
+      out.areas.push({ t0: basis - 6 * s.tf, t1: last + s.tf - 1, lo: s.area_lo, hi: s.area_hi, color: dir > 0 ? '#3ddc1f' : '#ef4444', open: live,
         dashed: !live, label: `${s.direction} area${s.area_label ? ` · ${s.area_label}` : ''}` });
     }
     if (s.entry_px != null) {                                          // the price the trade was entered at: a thin line from the entry candle to the end of the trade
@@ -86,7 +86,7 @@ export function SignalList({ signals, actions }: { signals: SessionSignal[]; act
       <thead><tr>{['Candle', 'Pair', 'Signal', 'Area', 'Note', 'State', ...(actions ? [''] : [])].map((h) => <th key={h} className="th">{h}</th>)}</tr></thead>
       <tbody>{[...signals].reverse().map((s) => (
         <tr key={s.id} className={s.status === 'cancelled' ? 'opacity-50' : ''}>
-          <td className="td tabular-nums">{s.entry_mode === 'current' && <span className="mr-1 rounded bg-acc/20 px-1 text-[10px] font-bold text-[#c4b5fd]">NOW</span>}{clock(s.entry_t)} <span className="note">{tfName(s.tf)}{s.expiry_candles > 1 ? ` ×${s.expiry_candles}` : ''}</span></td>
+          <td className="td tabular-nums">{s.entry_mode === 'current' && <span className="mr-1 rounded bg-acc/20 px-1 text-[10px] font-bold text-[#8fdcff]">NOW</span>}{clock(s.entry_t)} <span className="note">{tfName(s.tf)}{s.expiry_candles > 1 ? ` ×${s.expiry_candles}` : ''}</span></td>
           <td className="td">{prettyPair(s.symbol)}</td>
           <td className={`td font-bold ${s.direction === 'CALL' ? 'text-up' : 'text-down'}`}>{s.direction === 'CALL' ? '▲ CALL' : '▼ PUT'}</td>
           <td className="td tabular-nums text-xs">{areaText(s) || '–'}</td>

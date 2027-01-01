@@ -127,7 +127,7 @@ function StreaksTab({ r, money }: { r: Report; money: Money }) {
           <Table head={['', 'Winning', 'Losing']} rows={([['Longest', 'max'], ['Shortest', 'min'], ['Average length', 'avg'], ['Typical (median)', 'median'], ['Number of streaks', 'count']] as const)
             .map(([label, key]) => [label, <span className="text-up">{s.win[key]}</span>, <span className="text-down">{s.loss[key]}</span>])} />
         </Card>
-        <Card title="How many streaks of each length" right={<Legend items={[['#22c55e', 'Winning'], ['#ef4444', 'Losing']]} />}>
+        <Card title="How many streaks of each length" right={<Legend items={[['#3ddc1f', 'Winning'], ['#ef4444', 'Losing']]} />}>
           <StreakLengths rows={s.histogram} />
         </Card>
       </div>

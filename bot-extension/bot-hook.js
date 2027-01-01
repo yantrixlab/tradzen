@@ -4,6 +4,8 @@
  * (through window.postMessage). It never changes, delays or injects a frame and never places anything itself - trades are placed by the panel clicking the page's
  * own Buy / Sell buttons, exactly as you would. What it passes on is a short whitelist (order fields, balances); no session, token, e-mail or id of you.
  *
+ * It also reads ONE number from what the page tells Quotex when it connects or you switch accounts: demo or real (isDemo). The session sent beside it is never copied.
+ *
  * Why it exists: after the bot clicks, the broker's own order message is the proof that the trade really opened (and on which account: demo or real) and, later,
  * how it ended. If an order ever opens on a different account than the bot is set to, the panel raises the kill switch.
  */
@@ -34,7 +36,20 @@
 
   // taps: other scripts of this extension that want the decoded events (feed-hook.js: prices and chart history). One wrapper, one decode, however many listen.
   const taps = (root.__tzbTaps = root.__tzbTaps || []);
+  // Which account the page tells Quotex it is on ("authorization" as it connects, "account/change" when switched): that number only.
+  const ACCOUNT_KEYS = { authorization: 'isDemo', 'account/change': 'demo' };
+  let account = null;
+  function noteAccount(name, arg) {
+    const v = arg && typeof arg === 'object' ? arg[ACCOUNT_KEYS[name]] : null;
+    if (v !== 0 && v !== 1 && v !== true && v !== false) return;
+    account = v ? 1 : 0;
+    post('account', name, 'out', { isDemo: account });
+  }
+  // (the panel starts after the page has connected: it asks, and the last word is said again)
+  if (typeof root.addEventListener === 'function') root.addEventListener('message', (e) => { if (e.source === root && e.data && e.data.__tzbAsk === 'account' && account !== null) post('account', 'asked', 'out', { isDemo: account }); });
+
   function handleEvent(dir, name, args) {
+    if (dir === 'out' && Object.prototype.hasOwnProperty.call(ACCOUNT_KEYS, name)) noteAccount(name, args[0]);
     if (AUTH_RE.test(name)) return;
     for (const tap of taps) { try { tap(dir, name, args); } catch (_) { /* a tap must never break the page or the others */ } }
     for (const arg of args) {

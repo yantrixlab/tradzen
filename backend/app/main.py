@@ -1783,6 +1783,14 @@ async def extension_download(request: Request) -> Response:
     return Response(data, media_type="application/zip", headers={"Content-Disposition": f'attachment; filename="tradzen-extension-{host}.zip"', "Cache-Control": "no-cache"})
 
 
+@app.get("/brand/{name}")
+async def brand(name: str) -> Response:
+    """The logo and the mark, for the landing page and the classic page (public: they are pictures of the brand)."""
+    if name not in ("logo.webp", "mark.png"):
+        raise HTTPException(404, "not found")
+    return FileResponse(ROOT / "static" / "landing" / name)
+
+
 def _landing_html(request: Request | None = None) -> str:
     """The public marketing page. QXS_CONTACT (a mailto: or https:// link) turns on the "Request access" buttons; accounts are created by the admin, there is no sign-up."""
     import html as _html

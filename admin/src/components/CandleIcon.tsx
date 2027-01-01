@@ -5,7 +5,7 @@ const GEOM: Record<Shape, [number, number, number, number]> = {      // body top
   any: [14, 28, 7, 38], hammer: [8, 16, 6, 40], star: [28, 36, 4, 38], doji: [21, 23, 5, 39], strong: [8, 36, 6, 38], weak: [19, 25, 5, 39], long: [5, 39, 2, 42],
 };
 export function CandleIcon({ color, shape, count = 1 }: { color: string; shape: Shape; count?: number }) {
-  const col = color === 'green' ? '#22c55e' : color === 'red' ? '#ef4444' : '#8a93b2';
+  const col = color === 'green' ? '#3ddc1f' : color === 'red' ? '#ef4444' : '#8697ac';
   const [bt, bb, wt, wb] = GEOM[shape];
   const n = Math.min(3, Math.max(1, count));
   return (

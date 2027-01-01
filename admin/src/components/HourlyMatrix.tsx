@@ -14,8 +14,8 @@ const utcLabel = (tz: number) => `UTC${tz < 0 ? '−' : '+'}${String(Math.floor(
 
 /** A glass tile with one highlight: the busiest hour, the best, the worst, the best day. */
 function Tile({ label, value, sub, accent, empty }: { label: string; value: string; sub: string; accent: 'violet' | 'green' | 'red' | 'amber'; empty?: boolean }) {
-  const bar = { violet: 'from-violet-400 to-cyan-300', green: 'from-emerald-400 to-teal-300', red: 'from-rose-400 to-orange-300', amber: 'from-amber-300 to-orange-400' }[accent];
-  const text = { violet: 'text-violet-200', green: 'text-emerald-300', red: 'text-rose-300', amber: 'text-amber-200' }[accent];
+  const bar = { violet: 'from-sky-400 to-cyan-300', green: 'from-emerald-400 to-teal-300', red: 'from-rose-400 to-red-300', amber: 'from-lime-300 to-green-400' }[accent];
+  const text = { violet: 'text-sky-200', green: 'text-emerald-300', red: 'text-rose-300', amber: 'text-lime-200' }[accent];
   return (
     <div className="relative overflow-hidden rounded-2xl border border-white/10 bg-white/[.045] p-3.5 shadow-[inset_0_1px_0_rgba(255,255,255,.1),0_10px_30px_rgba(0,0,0,.25)] backdrop-blur-md">
       <div aria-hidden className={`pointer-events-none absolute -right-8 -top-10 h-24 w-24 rounded-full bg-gradient-to-br ${bar} opacity-20 blur-2xl`} />
@@ -61,7 +61,7 @@ export function HourlyMatrix({ account, from, to, tz, rangeText, breakEven }: { 
 
   return (
     <section className="relative mt-4 overflow-hidden rounded-3xl border border-white/10 bg-gradient-to-br from-[#18224a] via-[#0f1631] to-[#0a0f24] p-4 shadow-[0_24px_70px_rgba(0,0,0,.4)] sm:p-6" aria-labelledby="hm-title">
-      <div aria-hidden className="pointer-events-none absolute -left-24 -top-28 h-80 w-80 rounded-full bg-violet-500/25 blur-3xl" />
+      <div aria-hidden className="pointer-events-none absolute -left-24 -top-28 h-80 w-80 rounded-full bg-sky-500/25 blur-3xl" />
       <div aria-hidden className="pointer-events-none absolute -bottom-36 -right-24 h-96 w-96 rounded-full bg-cyan-400/10 blur-3xl" />
       <div aria-hidden className="pointer-events-none absolute inset-x-8 top-0 h-px bg-gradient-to-r from-transparent via-white/40 to-transparent" />
 
@@ -74,7 +74,7 @@ export function HourlyMatrix({ account, from, to, tz, rangeText, breakEven }: { 
           <div className="flex rounded-xl border border-white/10 bg-black/25 p-1 backdrop-blur" role="group" aria-label="What the grid shows">
             {VIEWS.map(([k, label, hint]) => (
               <button key={k} type="button" title={hint} aria-pressed={metric === k} onClick={() => setMetric(k)}
-                className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${metric === k ? 'bg-gradient-to-r from-violet-300 to-fuchsia-300 text-[#0a0e1f] shadow-[0_4px_16px_rgba(167,139,250,.45)]' : 'text-slate-300 hover:bg-white/10 hover:text-white'}`}>{label}</button>))}
+                className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${metric === k ? 'bg-gradient-to-r from-sky-300 to-cyan-300 text-[#060a10] shadow-[0_4px_16px_rgba(76,194,255,.45)]' : 'text-slate-300 hover:bg-white/10 hover:text-white'}`}>{label}</button>))}
           </div>
         </div>
 
@@ -119,7 +119,7 @@ export function HourlyMatrix({ account, from, to, tz, rangeText, breakEven }: { 
                 <tbody>
                   {m.rows.map((row, h) => {
                     const tot = m.hourTotals[h];
-                    const barBg = tot.net > 0 ? 'linear-gradient(90deg, rgba(34,197,94,.55), rgba(16,185,129,.18))' : tot.net < 0 ? 'linear-gradient(90deg, rgba(239,68,68,.55), rgba(244,63,94,.18))' : 'linear-gradient(90deg, rgba(148,163,184,.4), rgba(148,163,184,.12))';
+                    const barBg = tot.net > 0 ? 'linear-gradient(90deg, rgba(61,220,31,.55), rgba(16,185,129,.18))' : tot.net < 0 ? 'linear-gradient(90deg, rgba(239,68,68,.55), rgba(244,63,94,.18))' : 'linear-gradient(90deg, rgba(148,163,184,.4), rgba(148,163,184,.12))';
                     return (
                       <tr key={h}>
                         <th scope="row" onMouseEnter={() => setHover({ col: null, h })} onMouseLeave={() => setHover({ col: null, h: null })}
@@ -152,7 +152,7 @@ export function HourlyMatrix({ account, from, to, tz, rangeText, breakEven }: { 
                         </div>
                       </td>))}
                     <td className="p-0 pt-1">
-                      <div className="flex h-[34px] flex-col items-center justify-center rounded-lg border border-violet-300/30 bg-gradient-to-br from-violet-400/20 to-cyan-300/10 text-[11px] font-bold tabular-nums leading-tight">
+                      <div className="flex h-[34px] flex-col items-center justify-center rounded-lg border border-sky-300/30 bg-gradient-to-br from-sky-400/20 to-cyan-300/10 text-[11px] font-bold tabular-nums leading-tight">
                         <span className={metric === 'net' ? tone(m.total.net) : 'text-white'}>{show(m.total)}</span><span className="text-[9px] font-semibold text-slate-400">{m.total.n} trades</span>
                       </div>
                     </td>
@@ -163,7 +163,7 @@ export function HourlyMatrix({ account, from, to, tz, rangeText, breakEven }: { 
 
             <div className="mt-3 flex flex-wrap items-center justify-between gap-x-6 gap-y-2 text-xs text-slate-400">
               <div className="flex items-center gap-2">
-                {metric === 'trades' ? <><span>fewer</span><span aria-hidden className="h-2 w-28 rounded-full bg-gradient-to-r from-violet-500/25 to-cyan-300/80" /><span>more trades</span></>
+                {metric === 'trades' ? <><span>fewer</span><span aria-hidden className="h-2 w-28 rounded-full bg-gradient-to-r from-sky-500/25 to-cyan-300/80" /><span>more trades</span></>
                   : metric === 'net' ? <><span>loss</span><span aria-hidden className="h-2 w-28 rounded-full bg-gradient-to-r from-rose-500/85 via-slate-400/30 to-emerald-400/85" /><span>profit</span></>
                     : <><span>below break-even</span><span aria-hidden className="h-2 w-28 rounded-full bg-gradient-to-r from-rose-500/85 via-slate-400/30 to-emerald-400/85" /><span>above{breakEven !== null ? ` (${pct(breakEven, 1)})` : ''}</span></>}
               </div>

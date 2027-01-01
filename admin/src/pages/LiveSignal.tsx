@@ -16,7 +16,7 @@ import { sessionOverlay, useLiveSession } from '../sessions';
 type Mode = 'paused' | 'paper' | 'live';
 const MODES: { key: Mode; label: string; on: string }[] = [
   { key: 'paused', label: 'Off', on: 'bg-warn/20 text-warn border-warn/50' },
-  { key: 'paper', label: 'Paper', on: 'bg-acc/25 text-[#c4b5fd] border-acc/60' },
+  { key: 'paper', label: 'Paper', on: 'bg-acc/25 text-[#8fdcff] border-acc/60' },
   { key: 'live', label: 'Live', on: 'bg-up/20 text-up border-up/50' },
 ];
 
@@ -152,8 +152,8 @@ function StrategyGrid({ strategies }: { strategies: Strategy[] }) {
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <input className="input min-w-0 flex-1 sm:!w-56 sm:flex-none" placeholder="Search strategies…" value={q} onChange={(e) => setQ(e.target.value)} />
         <div className="flex flex-wrap gap-1.5">
-          <button onClick={() => setTag('')} className={`chip ${!tag ? 'border-acc/60 bg-acc/20 text-[#c4b5fd]' : 'border-line text-mut hover:text-fg'}`}>all</button>
-          {tags.map((t) => <button key={t} onClick={() => setTag(tag === t ? '' : t)} className={`chip ${tag === t ? 'border-acc/60 bg-acc/20 text-[#c4b5fd]' : 'border-line text-mut hover:text-fg'}`}>{t}</button>)}
+          <button onClick={() => setTag('')} className={`chip ${!tag ? 'border-acc/60 bg-acc/20 text-[#8fdcff]' : 'border-line text-mut hover:text-fg'}`}>all</button>
+          {tags.map((t) => <button key={t} onClick={() => setTag(tag === t ? '' : t)} className={`chip ${tag === t ? 'border-acc/60 bg-acc/20 text-[#8fdcff]' : 'border-line text-mut hover:text-fg'}`}>{t}</button>)}
         </div>
         <div className="flex items-center gap-2 text-sm sm:ml-auto">
           <button className="btn btn-sm" onClick={() => setSel(visibleIds)}>Select visible</button>
@@ -176,7 +176,7 @@ function StrategyGrid({ strategies }: { strategies: Strategy[] }) {
           return (
             <div key={s.id} className={`rounded-xl border p-3 transition ${picked ? 'border-acc bg-acc/10' : s.status === 'live' ? 'border-up/40 bg-up/5' : 'border-line bg-panel2'}`}>
               <div className="flex items-start gap-2.5">
-                <input type="checkbox" className="mt-1 h-4 w-4 accent-[#8b5cf6]" checked={picked} onChange={(e) => setSel(e.target.checked ? [...sel, s.id] : sel.filter((x) => x !== s.id))} />
+                <input type="checkbox" className="mt-1 h-4 w-4 accent-[#17a8ff]" checked={picked} onChange={(e) => setSel(e.target.checked ? [...sel, s.id] : sel.filter((x) => x !== s.id))} />
                 <div className="min-w-0 flex-1">
                   <Link to={`/strategies/${s.id}`} className="block truncate font-semibold hover:text-acc" title={s.name}>{s.name}</Link>
                   <div className="note truncate">{s.tags.join(' · ') || (s.kind === 'custom' ? 'custom' : '')}</div>
@@ -211,13 +211,13 @@ export function PairPicker({ data, sym, onPick, following }: { data: LiveSelecti
     <Card title="Pair">
       <div className="mb-2 text-xs">
         {following ? <span className="text-up">● Following the pair open on your Quotex tab</span>
-          : <button className="text-[#c4b5fd] underline" onClick={() => onPick('')}>Follow my Quotex tab again</button>}
+          : <button className="text-[#8fdcff] underline" onClick={() => onPick('')}>Follow my Quotex tab again</button>}
       </div>
       <div className="mb-2 flex gap-1.5">
         {(['OTC', 'LIVE'] as const).map((m) => {
           const n = streamingCount(data.symbols, m);
           return (
-            <button key={m} onClick={() => setMarket(m)} className={`relative flex-1 rounded-lg border px-3 py-1.5 text-sm font-semibold ${market === m ? 'border-acc bg-acc text-white' : 'border-line bg-panel2 text-mut hover:text-fg'}`}>
+            <button key={m} onClick={() => setMarket(m)} className={`relative flex-1 rounded-lg border px-3 py-1.5 text-sm font-semibold ${market === m ? 'border-acc bg-acc2 text-white' : 'border-line bg-panel2 text-mut hover:text-fg'}`}>
               {m === 'OTC' ? 'OTC market' : 'Live market'}
               <StreamBubble n={n} />
             </button>);
@@ -230,8 +230,8 @@ export function PairPicker({ data, sym, onPick, following }: { data: LiveSelecti
       <div className="grid max-h-56 grid-cols-2 gap-1.5 overflow-y-auto pr-1">
         {list.map((s) => (
           <button key={s.symbol} onClick={() => onPick(s.symbol)}
-            className={`flex items-center gap-2 rounded-lg border px-2 py-1.5 text-left text-xs ${s.symbol === sym ? 'border-acc bg-acc/15 text-[#c4b5fd]' : 'border-line bg-panel2 hover:border-acc/60'} ${s.streaming ? '' : 'opacity-55'}`}>
-            <span className={`h-2 w-2 shrink-0 rounded-full ${s.streaming ? 'bg-up shadow-[0_0_6px_#22c55e]' : 'bg-[#475069]'}`} />
+            className={`flex items-center gap-2 rounded-lg border px-2 py-1.5 text-left text-xs ${s.symbol === sym ? 'border-acc bg-acc/15 text-[#8fdcff]' : 'border-line bg-panel2 hover:border-acc/60'} ${s.streaming ? '' : 'opacity-55'}`}>
+            <span className={`h-2 w-2 shrink-0 rounded-full ${s.streaming ? 'bg-up shadow-[0_0_6px_#3ddc1f]' : 'bg-[#475069]'}`} />
             <span className="min-w-0 flex-1 truncate font-mono">{s.name.replace(' (OTC)', '')}</span><span className={`shrink-0 font-semibold tabular-nums ${s.payout == null ? 'text-mut' : s.payout >= 90 ? 'text-up' : s.payout >= 80 ? 'text-fg' : 'text-warn'}`} title="Return if the trade wins (payout)">{s.payout == null ? '–' : `${s.payout}%`}</span>
           </button>))}
         {list.length === 0 && <div className="note col-span-2 p-3 text-center">No pairs.</div>}
@@ -261,7 +261,7 @@ export function LiveView({ sel, tf, setTf, overlay, readOnly = false, count = 90
           {sel.sentiment && <div className="w-36"><div className="note">Trader sentiment</div><div className="h-2 overflow-hidden rounded bg-line"><div className="h-full rounded bg-gradient-to-r from-down via-warn to-up" style={{ width: `${sel.sentiment.pct}%` }} /></div><div className="note text-right">{sel.sentiment.pct}%</div></div>}
           {rem !== null && <div className="text-right"><div className="note">Candle closes in</div><div className="text-2xl font-bold tabular-nums">{Math.floor(rem / 60)}:{String(Math.floor(rem % 60)).padStart(2, '0')}</div></div>}
           {!readOnly && <div className="inline-flex overflow-hidden rounded-lg border border-line text-sm font-semibold">
-            {[60, 300, 900].map((t) => <button key={t} onClick={() => setTf(t)} className={`border-r border-line px-3 py-1.5 last:border-r-0 ${tf === t ? 'bg-acc text-white' : 'bg-panel2 text-mut hover:text-fg'}`}>{tfName(t)}</button>)}
+            {[60, 300, 900].map((t) => <button key={t} onClick={() => setTf(t)} className={`border-r border-line px-3 py-1.5 last:border-r-0 ${tf === t ? 'bg-acc2 text-white' : 'bg-panel2 text-mut hover:text-fg'}`}>{tfName(t)}</button>)}
           </div>}
           {readOnly && <span className="chip border-line bg-panel2 text-mut">{tfName(sel.tf)}</span>}
         </div>
@@ -320,7 +320,7 @@ function SignalBoard({ sym, tf }: { sym: string; tf: number }) {
           <div className="mb-3">
             <div className="mb-1 flex justify-between text-xs font-semibold"><span className="text-up">▲ {b.calls} CALL</span><span className="text-mut">{b.neutral} neutral</span><span className="text-down">{b.puts} PUT ▼</span></div>
             <div className="flex h-2.5 overflow-hidden rounded-full bg-line">
-              <div className="bg-up" style={{ width: `${(b.calls / total) * 100}%` }} /><div className="bg-[#2a3358]" style={{ width: `${(b.neutral / total) * 100}%` }} /><div className="bg-down" style={{ width: `${(b.puts / total) * 100}%` }} />
+              <div className="bg-up" style={{ width: `${(b.calls / total) * 100}%` }} /><div className="bg-[#223a52]" style={{ width: `${(b.neutral / total) * 100}%` }} /><div className="bg-down" style={{ width: `${(b.puts / total) * 100}%` }} />
             </div>
             {b.candles < 60 && <div className="note mt-2 text-warn">Only {b.candles} candles stored for this pair - strategies are still warming up.</div>}
           </div>
@@ -345,7 +345,7 @@ function RecentSignals({ sym, strategies }: { sym: string; strategies: Strategy[
   const q = useQuery({ queryKey: ['live-recent', scope, sym], queryFn: () => api<{ rows: Signal[] }>(`/api/signals${qs({ limit: 14, symbol: scope === 'pair' ? sym : undefined })}`), refetchInterval: 4000 });
   const right: ReactNode = (
     <div className="inline-flex overflow-hidden rounded-lg border border-line text-xs font-semibold">
-      {(['all', 'pair'] as const).map((s) => <button key={s} onClick={() => setScope(s)} className={`px-3 py-1 ${scope === s ? 'bg-acc text-white' : 'bg-panel2 text-mut'}`}>{s === 'all' ? 'All pairs' : 'This pair'}</button>)}
+      {(['all', 'pair'] as const).map((s) => <button key={s} onClick={() => setScope(s)} className={`px-3 py-1 ${scope === s ? 'bg-acc2 text-white' : 'bg-panel2 text-mut'}`}>{s === 'all' ? 'All pairs' : 'This pair'}</button>)}
     </div>
   );
   return (

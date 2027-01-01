@@ -29,6 +29,15 @@ const { build } = require('./test_fixture.js');
   a = build({ path: '/en/demo-trade', label: 'LIVE ACCOUNT' }).page.account(); assert.strictEqual(a.account, null);
   a = build({ path: '/en/trade', label: 'Balance' }).page.account(); assert.strictEqual(a.account, null, 'real-money address without a label is not trusted as the real account');
   assert.strictEqual(build({ path: '/en/demo-trade', label: 'Balance' }).page.account().account, 'demo', 'a demo address alone is enough for demo');
+  { // a real-account page without the label: the page's own connection may say so, never the address alone
+    const on = (o, wire) => { const x = build(o); return P.create(x.d, x.w, {}, () => wire).account(); };
+    assert.strictEqual(on({ path: '/en/trade', label: 'Balance' }, 'live').account, 'live');
+    assert.strictEqual(on({ path: '/en/trade', label: 'Balance' }, 'demo').account, null);
+    assert(/press F5/.test(on({ path: '/en/trade', label: 'Balance' }, null).why));
+    assert.strictEqual(on({ path: '/en/trade', label: 'DEMO ACCOUNT' }, 'live').account, null, 'a label that disagrees still wins');
+    assert.strictEqual(on({ path: '/en/cabinet', label: 'Balance' }, 'live').account, null);
+    assert.strictEqual(on({ path: '/en/demo-trade', label: 'DEMO ACCOUNT' }, 'live').account, 'demo', 'demo is read as before');
+  }
   assert.strictEqual(build({ path: '/en/demo-trade' }).page.otherAccountUrl('live'), 'https://quotex.com/en/trade');
   assert.strictEqual(build({ path: '/en/trade', label: 'LIVE ACCOUNT' }).page.otherAccountUrl('demo'), 'https://quotex.com/en/demo-trade');
   assert.strictEqual(build().page.otherAccountUrl('demo'), null);

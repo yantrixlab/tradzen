@@ -6,7 +6,7 @@ export interface Mark {
   open_t: number | null; end_t: number | null; open_price: number | null; close_price: number | null; direction: 'CALL' | 'PUT' | null; status: string;
 }
 
-const COL = { up: '#22c55e', down: '#ef4444', warn: '#f59e0b', acc: '#8b5cf6', mut: '#8a93b2', line: '#1e2747', grid: '#18203d', fg: '#e6e8f2', panel: '#0d1328' };
+const COL = { up: '#3ddc1f', down: '#ef4444', warn: '#c2f23a', acc: '#17a8ff', mut: '#8697ac', line: '#18283a', grid: '#18203d', fg: '#e6eef7', panel: '#09101a' };
 const tone = (status: string): string => (status === 'win' ? COL.up : status === 'loss' ? COL.down : status === 'open' ? COL.warn : COL.mut);
 const hhmm = (t: number, secs = false): string => new Date(t * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', ...(secs ? { second: '2-digit' } : {}) });
 
@@ -86,11 +86,11 @@ export default function TradeChart({ candles, tf, trade, others = [], signalT = 
       <g key={`${m.open_t}-${m.open_price}`} opacity={main ? 1 : 0.8}>
         {ex && <line x1={cx} y1={cy} x2={ex.x} y2={ex.y} stroke={c} strokeWidth={main ? 2 : 1.5} strokeDasharray={main ? undefined : '3 3'} />}
         <circle cx={cx} cy={cy} r={5.5 * s} fill={COL.panel} stroke="#fff" strokeWidth={2} />
-        <path d={call ? `M${cx},${cy + 11 * s} l${-6 * s},${9 * s} h${12 * s} z` : `M${cx},${cy - 11 * s} l${-6 * s},${-9 * s} h${12 * s} z`} fill={call ? COL.up : COL.down} stroke="#0a0e1f" strokeWidth={1} />
+        <path d={call ? `M${cx},${cy + 11 * s} l${-6 * s},${9 * s} h${12 * s} z` : `M${cx},${cy - 11 * s} l${-6 * s},${-9 * s} h${12 * s} z`} fill={call ? COL.up : COL.down} stroke="#060a10" strokeWidth={1} />
         {ex && (
           <g>
-            <circle cx={ex.x} cy={ex.y} r={8 * s} fill={c} stroke="#0a0e1f" strokeWidth={2} />
-            <text x={ex.x} y={ex.y + 4 * s} textAnchor="middle" fontSize={11 * s} fontWeight={800} fill="#0a0e1f">{m.status === 'win' ? '✓' : m.status === 'loss' ? '✕' : m.status === 'draw' ? '=' : '…'}</text>
+            <circle cx={ex.x} cy={ex.y} r={8 * s} fill={c} stroke="#060a10" strokeWidth={2} />
+            <text x={ex.x} y={ex.y + 4 * s} textAnchor="middle" fontSize={11 * s} fontWeight={800} fill="#060a10">{m.status === 'win' ? '✓' : m.status === 'loss' ? '✕' : m.status === 'draw' ? '=' : '…'}</text>
           </g>
         )}
       </g>
@@ -117,7 +117,7 @@ export default function TradeChart({ candles, tf, trade, others = [], signalT = 
         <line x1={x(start)} x2={x(start)} y1={T} y2={T + ph} stroke={col} strokeWidth={1.2} strokeDasharray="4 4" opacity={0.8} />
         <line x1={x(end)} x2={x(end)} y1={T} y2={T + ph} stroke={col} strokeWidth={1.2} strokeDasharray="4 4" opacity={0.8} />
         <rect x={Math.max(L, x(start) - 1)} y={T - 17} width={Math.max(80, x(end) - x(start) + 2)} height={16} rx={4} fill={col} />
-        <text x={Math.max(L, x(start) - 1) + 6} y={T - 5.5} fontSize={10} fontWeight={800} fill="#0a0e1f">{trade.status === 'open' ? 'RUNNING' : 'YOUR TRADE'}</text>
+        <text x={Math.max(L, x(start) - 1) + 6} y={T - 5.5} fontSize={10} fontWeight={800} fill="#060a10">{trade.status === 'open' ? 'RUNNING' : 'YOUR TRADE'}</text>
 
         {/* profit / loss zone between the entry and the exit price */}
         {trade.open_price !== null && trade.close_price !== null && (
@@ -147,23 +147,23 @@ export default function TradeChart({ candles, tf, trade, others = [], signalT = 
         {/* price lines */}
         {trade.open_price !== null && (
           <g><line x1={x(start)} x2={L + pw} y1={y(trade.open_price)} y2={y(trade.open_price)} stroke="#fff" strokeWidth={1} strokeDasharray="5 4" opacity={0.75} />
-            <rect x={L + pw + 2} y={y(trade.open_price) - 9} width={R - 4} height={18} rx={4} fill="#fff" /><text x={L + pw + 2 + (R - 4) / 2} y={y(trade.open_price) + 4} textAnchor="middle" fontSize={10.5} fontWeight={800} fill="#0a0e1f">{fp(trade.open_price)}</text></g>
+            <rect x={L + pw + 2} y={y(trade.open_price) - 9} width={R - 4} height={18} rx={4} fill="#fff" /><text x={L + pw + 2 + (R - 4) / 2} y={y(trade.open_price) + 4} textAnchor="middle" fontSize={10.5} fontWeight={800} fill="#060a10">{fp(trade.open_price)}</text></g>
         )}
         {trade.close_price !== null && (
           <g><line x1={x(end)} x2={L + pw} y1={y(trade.close_price)} y2={y(trade.close_price)} stroke={col} strokeWidth={1} strokeDasharray="5 4" opacity={0.9} />
-            <rect x={L + pw + 2} y={y(trade.close_price) - 9} width={R - 4} height={18} rx={4} fill={col} /><text x={L + pw + 2 + (R - 4) / 2} y={y(trade.close_price) + 4} textAnchor="middle" fontSize={10.5} fontWeight={800} fill="#0a0e1f">{fp(trade.close_price)}</text></g>
+            <rect x={L + pw + 2} y={y(trade.close_price) - 9} width={R - 4} height={18} rx={4} fill={col} /><text x={L + pw + 2 + (R - 4) / 2} y={y(trade.close_price) + 4} textAnchor="middle" fontSize={10.5} fontWeight={800} fill="#060a10">{fp(trade.close_price)}</text></g>
         )}
 
         {others.map((m) => marker(m, false))}
         {marker(trade, true)}
         {trade.open_t !== null && (
-          <g><rect x={x(start) - 34} y={T + ph + 2} width={68} height={16} rx={4} fill="#fff" /><text x={x(start)} y={T + ph + 13.5} textAnchor="middle" fontSize={10} fontWeight={800} fill="#0a0e1f">{hhmm(start, true)}</text></g>
+          <g><rect x={x(start) - 34} y={T + ph + 2} width={68} height={16} rx={4} fill="#fff" /><text x={x(start)} y={T + ph + 13.5} textAnchor="middle" fontSize={10} fontWeight={800} fill="#060a10">{hhmm(start, true)}</text></g>
         )}
 
         {/* crosshair */}
         {hover && hv && (
           <g pointerEvents="none"><line x1={hover.x} x2={hover.x} y1={T} y2={T + ph} stroke="#fff" opacity={0.25} /><line x1={L} x2={L + pw} y1={hover.y} y2={hover.y} stroke="#fff" opacity={0.25} />
-            <rect x={L + pw + 2} y={hover.y - 9} width={R - 4} height={18} rx={4} fill="#2a3358" />
+            <rect x={L + pw + 2} y={hover.y - 9} width={R - 4} height={18} rx={4} fill="#223a52" />
             <text x={L + pw + 2 + (R - 4) / 2} y={hover.y + 4} textAnchor="middle" fontSize={10.5} fill="#fff">{fp(g.hi - ((hover.y - T) / ph) * (g.hi - g.lo))}</text></g>
         )}
       </svg>

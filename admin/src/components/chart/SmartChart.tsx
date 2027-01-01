@@ -188,7 +188,7 @@ ${t.text}`, tag: t.key });
         <div className="flex items-center gap-1" title="Martingale: after a losing trade, re-enter the same direction on the next candle with a bigger stake">
           <span style={{ color: '#38bdf8' }} className="font-semibold">MTG</span>
           <div className="flex overflow-hidden rounded-lg border border-line">{[0, 1, 2, 3].map((s) => (
-            <button key={s} className={`px-3 py-2 sm:px-2 sm:py-0.5 ${s === lSteps ? 'bg-acc text-white' : 'bg-panel2 text-mut hover:text-fg'}`} onClick={() => setLSteps(s)}>{s === 0 ? 'off' : s}</button>))}</div>
+            <button key={s} className={`px-3 py-2 sm:px-2 sm:py-0.5 ${s === lSteps ? 'bg-acc2 text-white' : 'bg-panel2 text-mut hover:text-fg'}`} onClick={() => setLSteps(s)}>{s === 0 ? 'off' : s}</button>))}</div>
           {lSteps > 0 && <label className="flex items-center gap-1 text-mut">×<input className="input !w-14 !py-0.5 text-xs" type="number" min={1} max={10} step={0.1} value={lMult} onChange={(e) => setLMult(Math.min(10, Math.max(1, Number(e.target.value) || 2.2)))} /></label>}
         </div>)}
     </>

@@ -27,10 +27,10 @@ export const entryCandle = (d: Pick<TradeChartData, 'start_t' | 'tf'>): number =
 export function layers(d: TradeChartData): { candles: ChartCandle[]; markers: ChartMarker[]; bands: ChartBand[]; areas: ChartArea[]; zones: ChartZone[]; swings: ChartSwing[]; breaks: ChartBreak[] } {
   const candles = d.candles.map(([t, o, h, l, c]) => ({ t, o, h, l, c }));
   const t = d.trade, dir = t.side === 'CALL' ? 1 : -1, at = entryCandle(d);
-  const colour = t.status === 'win' ? '#22c55e' : t.status === 'loss' ? '#ef4444' : '#f59e0b';
+  const colour = t.status === 'win' ? '#3ddc1f' : t.status === 'loss' ? '#ef4444' : '#c2f23a';
   const inPrice = d.entry.price, outPrice = d.exit.price;
   const markers: ChartMarker[] = [{ t: at, dir, label: t.side, tip: `The bot pressed ${t.side === 'CALL' ? 'Buy' : 'Sell'} here` }];
-  const bands: ChartBand[] = [{ t0: d.signal_t, t1: d.signal_t, color: '#8b5cf6', opacity: 0.24, label: 'SIGNAL' }];
+  const bands: ChartBand[] = [{ t0: d.signal_t, t1: d.signal_t, color: '#17a8ff', opacity: 0.24, label: 'SIGNAL' }];
   const areas: ChartArea[] = inPrice === null ? [] : [{
     t0: at, t1: at, open: true, front: true, color: colour, lo: Math.min(inPrice, outPrice ?? inPrice), hi: Math.max(inPrice, outPrice ?? inPrice),
     label: `\u00a0\u00a0\u00a0\u00a0IN ${price(inPrice)}${outPrice === null ? '' : ` → OUT ${price(outPrice)}`}`,      // short (the trade is near the right edge) and pushed clear of the arrow

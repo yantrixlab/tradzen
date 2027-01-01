@@ -19,10 +19,11 @@
   const S = {
     cfg: C.normalizeConfig(null), ledger: [], decisions: [], ui: { x: 24, y: 150, min: false, tab: 'bot' },
     conn: { ok: null, err: '' }, skew: 0, armedUntil: 0, killed: null, bal: { live: null, demo: null }, early: {}, shot: null,
-    locked: '', liveOk: false, status: { tone: 'idle', text: 'Loading…' }, current: null, awaiting: null, pending: null, busyExec: false, result: null, check: null, ctx: { guard: null, advice: null, chart: null }, open: {}, feedAge: undefined, rx: { n: 0, mine: 0, last: 0 }, activity: {}, probe: {}, activityAt: 0,
+    locked: '', liveOk: false, wsAccount: null, told: {}, status: { tone: 'idle', text: 'Loading…' }, current: null, awaiting: null, pending: null, busyExec: false, result: null, check: null, ctx: { guard: null, advice: null, chart: null }, open: {}, feedAge: undefined, rx: { n: 0, mine: 0, last: 0 }, activity: {}, probe: {}, activityAt: 0,
     seen: new Set(), lastSeq: null, known: {}, knownAt: 0, tidy: { since: {}, failed: {}, mutedAt: 0, screen: null, last: 0, shutUsed: false },
   };
-  let page = PG.create(document, window, S.cfg.selectors);
+  const newPage = () => PG.create(document, window, S.cfg.selectors, () => S.wsAccount);     // (wsAccount: what the page told Quotex it is on)
+  let page = newPage();
   const nowS = () => Date.now() / 1000 + S.skew;                    // the server's clock
   const acct = () => S.cfg[S.cfg.account];
 
@@ -186,6 +187,14 @@
     saveDecisions();
   }
 
+  const SKIP_SHOWN = 20, TOLD_AGAIN = 1800;          // seconds a skipped signal stays on the panel; a pair has to be quiet this long before the same skip is told again
+  const PAIR_SKIPS = ['payout', 'no-payout', 'market', 'blocked', 'not-allowed', 'elsewhere'];
+  function toldBefore(ev, code) {
+    const key = `${ev.symbol}|${code}`, t = nowS(), again = t - (S.told[key] || -1e12) < TOLD_AGAIN;
+    S.told[key] = t;
+    return again;
+  }
+
   async function handleSignal(ev) {
     if (S.locked) return;
     if (!ev || ev.kind !== 'signal' || (!ev.late && S.seen.has(String(ev.id)))) return;      // (ev.late: the one that was waiting for its price)
@@ -211,11 +220,19 @@
     S.seen.add(String(ev.id));
     // signals that could never be traded here go to the log only: another strategy's, and another timeframe's while this chart is judged on its own
     const aside = d.code === 'strategy' || (d.code === 'timeframe' && !ev.chart && !!(S.judge && S.judge.ok));
-    if (!aside) S.current = { ev, d, at: nowS() };
-    if (d.action === 'trade' && !ev.chart && !ev.mtg && (acct().autoSwitch || movedAway() || S.held) && ev.symbol && pageSymbol() && ev.symbol !== pageSymbol()) {
-      logDecision(ev, { action: 'skip', code: 'elsewhere', why: S.held ? 'For another tab: the chart is held where you stopped the scan.' : 'For another tab: with pair switching on, the bot trades the chart its scan is on and does not jump after other pairs\' signals.' }); return;
+    const away = d.action === 'trade' && !ev.chart && !ev.mtg && (acct().autoSwitch || movedAway() || S.held) && ev.symbol && pageSymbol() && ev.symbol !== pageSymbol();
+    const no = away ? { ...d, action: 'skip', code: 'elsewhere', why: S.held ? 'For another tab: the chart is held where you stopped the scan.' : 'For another tab: with pair switching on, the bot trades the chart its scan is on and does not jump after other pairs\' signals.' } : d.action !== 'trade' ? d : null;
+    if (no) {
+      // a skip about the pair itself (low payout, switched off, another tab) is told once: its next ones only go to the log
+      const quiet = aside || (PAIR_SKIPS.includes(no.code) && toldBefore(ev, no.code));
+      logDecision(ev, no);
+      if (!quiet) {
+        S.current = { ev, d: no, at: nowS() };
+        if (!away) { setStatus('skip', `Skipped ${ev.name || ev.symbol}: ${no.why}`); if (acct().strategies.includes(C.strategyKey(ev))) voice.sayKind('skip', { name: ev.name || ev.symbol, why: no.why, code: no.code }); }
+      }
+      render(); return;
     }
-    if (d.action !== 'trade') { logDecision(ev, d); if (!aside) setStatus('skip', `Skipped ${ev.name || ev.symbol}: ${d.why}`); if (acct().strategies.includes(C.strategyKey(ev))) voice.sayKind('skip', { name: ev.name || ev.symbol, why: d.why, code: d.code }); render(); return; }
+    if (!aside) S.current = { ev, d, at: nowS() };
     setStatus('work', `${d.side} ${ev.name || ev.symbol}: preparing the page…`);
     S.busyExec = true;
     try {
@@ -504,7 +521,11 @@
     logDecision(ev, { action: 'skip', code: 'failed-' + (p.step || 'x'), why: p.why, explain: p.d && p.d.explain }, { note: 'not placed' });
     S.busyExec = false; S.awaiting = null;
     if (p.step === 'decision') { S.failures = 0; setStatus('skip', `Not placed: ${p.why}`); }
-    else if (p.step === 'pair') setStatus('skip', `Skipped ${ev.name || ev.symbol}: ${p.why}`);
+    else if (p.step === 'pair') {                                       // the pair has no tab: told once, then only logged
+      const again = toldBefore(ev, 'no-tab');
+      S.current = again ? null : { ev, d: { action: 'skip', code: 'failed-pair', why: p.why, explain: p.d && p.d.explain }, at: nowS() };
+      setStatus(again ? 'idle' : 'skip', again ? 'Waiting for a signal…' : `Skipped ${ev.name || ev.symbol}: ${p.why}`);
+    }
     else if (S.failures >= 3) kill(`3 failed attempts in a row (${p.why}). The page may have changed; run the Page check.`);
     else setStatus('bad', `Not placed (${p.step}): ${p.why}`);
     return false;
@@ -552,6 +573,7 @@
 
   // ------------------------------------------------------------------ orders seen on the page
   function onHook(m) {
+    if (m.kind === 'account') { const v = m.d && m.d.isDemo; if (v === 0 || v === 1) { S.wsAccount = v ? 'demo' : 'live'; snapMemo = null; render(); } return; }
     if (m.kind === 'balance' && m.d && typeof m.d === 'object') {
       const d = m.d;
       if (typeof d.liveBalance === 'number') S.bal.live = d.liveBalance;
@@ -1256,6 +1278,7 @@
     if (on && S.locked) return;
     if (on && S.cfg.account === 'live' && !S.liveOk) return setStatus('bad', LIVE_LOCKED);
     if (on) {
+      S.told = {};
       if (S.killed) return setStatus('bad', 'Press "Resume" first, after checking why the bot was stopped.');
       const s = snapshot();
       if (s.account !== S.cfg.account) return setStatus('bad', `Cannot start: this page is on the ${(s.account || 'unknown').toUpperCase()} account but the bot is set to ${S.cfg.account.toUpperCase()}.`);
@@ -1336,8 +1359,9 @@
     if (S.awaiting && t > S.awaiting.until) { const ev = S.awaiting.ev; S.awaiting = null; logDecision(ev, { action: 'skip', code: 'unconfirmed-by-user', why: 'You did not press Take trade in time.' }); setStatus('skip', 'Not taken: the entry moment passed.'); }
     for (const e of S.ledger) if (e.status === 'open' && t > (e.expireAt || 0) + 120) { e.status = 'unknown'; saveLedger(); }
     autoCheck();
-    // a skipped signal is news for a minute: left up, "a trade is still open" reads as if it still were
-    if (S.status.tone === 'skip' && t - (S.status.at || t) > 60) setStatus('idle', S.cfg.enabled ? 'Waiting for a signal…' : 'Stopped.');
+    // a skipped signal is news for a moment: then it goes by itself (left up, "a trade is still open" reads as if it still were)
+    if (S.status.tone === 'skip' && t - (S.status.at || t) > SKIP_SHOWN) setStatus('idle', S.cfg.enabled ? 'Waiting for a signal…' : 'Stopped.');
+    if (S.current && S.current.d.action === 'skip' && t - S.current.at > SKIP_SHOWN) S.current = null;
     if (S.cfg.enabled && S.cfg.account === 'live' && !(S.armedUntil + S.skew > t)) { S.cfg.enabled = false; saveCfg(); setStatus('bad', 'Live arming ran out: the bot stopped. Arm again to continue.'); }
     if (S.cfg.enabled && S.cfg.account === 'live' && !S.busyExec) { const a = snapshot(false).account; if (a !== 'live') kill('The page is no longer on the real account.'); }
     if (S.result && Date.now() > S.result.until) { S.result = null; if (S.status.tone === 'win' || S.status.tone === 'bad' && !S.killed) setStatus('idle', S.cfg.enabled ? 'Waiting for a signal…' : 'Stopped.'); }
@@ -1349,7 +1373,7 @@
   const CSS = `
   :host{all:initial;color-scheme:dark}
   *{box-sizing:border-box;font-family:Inter,"Segoe UI Variable","Segoe UI",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
-  :host{--bg:#0b0e15;--s1:rgba(255,255,255,.035);--s2:rgba(255,255,255,.07);--line:rgba(255,255,255,.08);--tx:#e8ebf2;--mut:#8a94a8;--acc:#8b7bff;--up:#2ecc8f;--dn:#ff5c64;--am:#f5b942;--ease:cubic-bezier(.2,.8,.2,1)}
+  :host{--bg:#070b11;--s1:rgba(255,255,255,.035);--s2:rgba(255,255,255,.07);--line:rgba(255,255,255,.08);--tx:#e8ebf2;--mut:#8a94a8;--acc:#17a8ff;--up:#3ddc1f;--dn:#ff5c64;--am:#c2f23a;--ease:cubic-bezier(.2,.8,.2,1)}
   @keyframes tzb-swap{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:none}}
   @keyframes tzb-rise{from{opacity:0;transform:translateY(7px)}to{opacity:1;transform:none}}
   @keyframes tzb-ping{0%{box-shadow:0 0 0 0 var(--c)}80%,100%{box-shadow:0 0 0 6px transparent}}
@@ -1357,17 +1381,17 @@
   @keyframes tzb-sheen{from{background-position:-120% 0}to{background-position:220% 0}}
   @keyframes tzb-beat{0%,100%{opacity:1}50%{opacity:.45}}
   .w{position:fixed;z-index:2147483000;width:308px;max-height:90vh;display:flex;flex-direction:column;overflow:hidden;color:var(--tx);font-size:12px;line-height:1.38;
-    background:linear-gradient(180deg,rgba(24,28,40,.97),rgba(11,14,21,.98));backdrop-filter:blur(14px);border:1px solid var(--line);border-radius:16px;
+    background:linear-gradient(180deg,rgba(11,22,34,.97),rgba(5,9,14,.98));backdrop-filter:blur(14px);border:1px solid var(--line);border-radius:16px;
     box-shadow:0 14px 44px rgba(0,0,0,.6),inset 0 1px 0 rgba(255,255,255,.06);transition:border-color .3s,box-shadow .3s}
   .w.live{border-color:rgba(255,92,100,.55);animation:tzb-glow 3.2s ease-in-out infinite}
   .fx{position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:5}
   .h{display:flex;align-items:center;gap:7px;padding:8px 10px;cursor:grab;user-select:none;flex:none;border-bottom:1px solid var(--line)}
   .h:active{cursor:grabbing}.h b{font-size:12.5px;font-weight:700;letter-spacing:-.01em}
-  .logo{display:grid;place-items:center;width:20px;height:20px;border-radius:7px;background:linear-gradient(135deg,var(--acc),#5b8cff);font-size:11px;box-shadow:0 3px 10px rgba(139,123,255,.45)}
+  .logo{width:24px;height:24px;flex:none;border-radius:6px}.h em{font-style:normal;color:var(--up)}
   .chip{padding:2px 7px;border-radius:999px;font-size:9px;font-weight:800;letter-spacing:.08em;transition:background .3s,color .3s,border-color .3s}
-  .demo{background:rgba(245,185,66,.12);color:var(--am);border:1px solid rgba(245,185,66,.35)}.livec{background:rgba(255,92,100,.14);color:var(--dn);border:1px solid rgba(255,92,100,.45)}
+  .demo{background:rgba(194,242,58,.12);color:var(--am);border:1px solid rgba(194,242,58,.35)}.livec{background:rgba(255,92,100,.14);color:var(--dn);border:1px solid rgba(255,92,100,.45)}
   .dot{width:7px;height:7px;border-radius:50%;background:#4a5366;transition:background .3s;--c:transparent}
-  .dot.run{background:var(--up);--c:rgba(46,204,143,.55);animation:tzb-ping 1.8s ease-out infinite}.dot.live{background:var(--dn);--c:rgba(255,92,100,.6);animation:tzb-ping 1.2s ease-out infinite}.dot.bad{background:var(--dn)}
+  .dot.run{background:var(--up);--c:rgba(61,220,31,.55);animation:tzb-ping 1.8s ease-out infinite}.dot.live{background:var(--dn);--c:rgba(255,92,100,.6);animation:tzb-ping 1.2s ease-out infinite}.dot.bad{background:var(--dn)}
   .mini{font-variant-numeric:tabular-nums;font-size:10.5px;font-weight:700;color:var(--mut);padding:1px 6px;border-radius:6px;background:var(--s1)}
   .sp{flex:1}.ib{all:unset;cursor:pointer;display:grid;place-items:center;width:22px;height:22px;border-radius:7px;color:var(--mut);transition:background .2s,color .2s,transform .3s var(--ease)}
   .ib:hover{background:var(--s2);color:#fff}.w.min #min{transform:rotate(-90deg)}
@@ -1383,16 +1407,16 @@
   .seg{display:flex;padding:2px;gap:2px;background:var(--s1);border:1px solid var(--line);border-radius:10px}
   .seg button{all:unset;box-sizing:border-box;flex:1;text-align:center;padding:5px 0;border-radius:8px;cursor:pointer;font-weight:750;font-size:11px;letter-spacing:.04em;color:var(--mut);transition:background .25s,color .25s,transform .15s}
   .seg button:hover{color:#fff}.seg button:active{transform:scale(.97)}
-  .seg button.on.d{background:rgba(245,185,66,.15);color:var(--am);box-shadow:inset 0 0 0 1px rgba(245,185,66,.35)}.seg button.on.l{background:rgba(255,92,100,.16);color:var(--dn);box-shadow:inset 0 0 0 1px rgba(255,92,100,.45)}
+  .seg button.on.d{background:rgba(194,242,58,.15);color:var(--am);box-shadow:inset 0 0 0 1px rgba(194,242,58,.35)}.seg button.on.l{background:rgba(255,92,100,.16);color:var(--dn);box-shadow:inset 0 0 0 1px rgba(255,92,100,.45)}
   .acc{margin:5px 1px 7px;font-size:11px}
   .big{font-size:12.5px;font-weight:700;line-height:1.32;letter-spacing:-.01em}.mut{color:var(--mut)}.sm{font-size:11px}.row{display:flex;gap:8px;align-items:center;justify-content:space-between}
-  .tone-win{color:var(--up)}.tone-bad{color:var(--dn)}.tone-ask{color:var(--am)}.tone-open{color:#6aa8ff}.tone-skip{color:#b4bccd}.tone-work{color:#b9b0ff}
+  .tone-win{color:var(--up)}.tone-bad{color:var(--dn)}.tone-ask{color:var(--am)}.tone-open{color:#6aa8ff}.tone-skip{color:#b4bccd}.tone-work{color:#8fdcff}
   .btn,.tab,.seg button,.ib{box-sizing:border-box}
   .btn{all:unset;box-sizing:border-box;cursor:pointer;text-align:center;padding:8px;border-radius:10px;font-weight:700;display:block;width:100%;letter-spacing:.01em;
     transition:transform .15s var(--ease),filter .2s,box-shadow .25s,background .25s}
   .btn:hover{filter:brightness(1.12);transform:translateY(-1px)}.btn:active{transform:translateY(0) scale(.98)}.btn:focus-visible,.tab:focus-visible,.ib:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
-  .go{background:linear-gradient(180deg,#27b97a,#1b9462);color:#fff;box-shadow:0 5px 14px rgba(39,185,122,.28)}.stop{background:var(--s2);color:#fff;box-shadow:inset 0 0 0 1px var(--line)}
-  .dang{background:linear-gradient(180deg,#e5484d,#bd2a31);color:#fff;box-shadow:0 5px 14px rgba(229,72,77,.28)}.warn{background:linear-gradient(180deg,#b88a16,#8f6a0f);color:#fff}
+  .go{background:linear-gradient(180deg,#2fae16,#1f7f0c);color:#fff;box-shadow:0 5px 14px rgba(47,174,22,.28)}.stop{background:var(--s2);color:#fff;box-shadow:inset 0 0 0 1px var(--line)}
+  .dang{background:linear-gradient(180deg,#e5484d,#bd2a31);color:#fff;box-shadow:0 5px 14px rgba(229,72,77,.28)}.warn{background:linear-gradient(180deg,#3f7d0c,#2f5f08);color:#fff}
   .btn:disabled,.btn.off{opacity:.4;cursor:not-allowed;filter:none;transform:none}
   .grid{display:grid;grid-template-columns:repeat(4,1fr);gap:5px;text-align:center}.grid div{padding:5px 2px;border-radius:9px;background:var(--s1);font-size:9.5px;color:var(--mut);text-transform:uppercase;letter-spacing:.04em}
   .grid div b{display:block;margin-top:1px;font-size:13px;font-weight:750;letter-spacing:-.02em;font-variant-numeric:tabular-nums;color:var(--tx);text-transform:none}
@@ -1400,69 +1424,69 @@
   .why{white-space:pre-wrap;line-height:1.48;color:#cdd3e1;max-height:190px;overflow:auto;scrollbar-width:thin;scrollbar-color:#2c3446 transparent;margin-top:5px}
   .side{font-weight:800;font-size:13px;letter-spacing:-.01em}.up{color:var(--up)}.dn{color:var(--dn)}
   .tr{display:inline-block;padding:1px 7px;border-radius:999px;font-size:10px;font-weight:750;white-space:nowrap;background:var(--s2);color:#b4bccd}
-  span.tr.up{background:rgba(46,204,143,.15);color:var(--up)}span.tr.dn{background:rgba(255,92,100,.15);color:var(--dn)}span.tr.side{background:rgba(245,185,66,.14);color:var(--am)}
+  span.tr.up{background:rgba(61,220,31,.15);color:var(--up)}span.tr.dn{background:rgba(255,92,100,.15);color:var(--dn)}span.tr.side{background:rgba(194,242,58,.14);color:var(--am)}
   .sorts{display:flex;gap:4px;margin-bottom:4px}.sorts button{all:unset;box-sizing:border-box;flex:1;text-align:center;cursor:pointer;font-size:10.5px;font-weight:700;padding:5px 2px;border-radius:8px;border:1px solid var(--line);background:var(--s1);color:var(--mut)}
-  .sorts button.on{background:var(--acc);border-color:var(--acc);color:#fff}.sorts button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+  .sorts button.on{background:#0a74d9;border-color:var(--acc);color:#fff}.sorts button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
   .pr{all:unset;box-sizing:border-box;display:flex;align-items:center;gap:8px;width:100%;cursor:pointer;background:var(--s1);border:1px solid var(--line);border-radius:10px;padding:6px 8px;margin-bottom:5px;transition:background .2s,border-color .2s}
   .pr:hover{background:var(--s2)}.pr:focus-visible{outline:2px solid var(--acc);outline-offset:2px}.pr.on{border-color:var(--acc)}.pr.off{opacity:.55}
   .pr .pn2{flex:1;min-width:0}.pr .pn2 b{display:block;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.pr .pn2 small{display:block;color:var(--mut);font-size:10px}
   .pr .tv{display:flex;flex-direction:column;align-items:flex-end;gap:3px}.pr .bar2{width:62px;height:3px;border-radius:2px;background:rgba(255,255,255,.09);overflow:hidden}.pr .bar2 i{display:block;height:100%;background:currentColor}
-  .tag{padding:1px 7px;border-radius:999px;font-size:9.5px;font-weight:800;letter-spacing:.06em}.tag.t{background:rgba(46,204,143,.14);color:var(--up)}.tag.s{background:var(--s2);color:#b4bccd}
+  .tag{padding:1px 7px;border-radius:999px;font-size:9.5px;font-weight:800;letter-spacing:.06em}.tag.t{background:rgba(61,220,31,.14);color:var(--up)}.tag.s{background:var(--s2);color:#b4bccd}
   label{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:3px 0}label span{color:#b3bccd;flex:1;font-size:11.5px}
   input,select,textarea{background:rgba(0,0,0,.28);color:var(--tx);border:1px solid var(--line);border-radius:8px;padding:4px 7px;width:104px;font-size:11.5px;transition:border-color .2s,box-shadow .2s,background .2s}
   select{appearance:none;-webkit-appearance:none;cursor:pointer;padding-right:22px;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' fill='none' stroke='%238a94a8' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1 1l4 4 4-4'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 8px center}
   label select{width:138px;text-overflow:ellipsis}
   select:hover,input:hover{border-color:rgba(255,255,255,.18)}
-  input:focus,select:focus,textarea:focus{outline:none;border-color:var(--acc);box-shadow:0 0 0 3px rgba(139,123,255,.2)}textarea{width:100%}
+  input:focus,select:focus,textarea:focus{outline:none;border-color:var(--acc);box-shadow:0 0 0 3px rgba(23,168,255,.2)}textarea{width:100%}
   input[type=checkbox]{appearance:none;-webkit-appearance:none;width:28px;height:16px;padding:0;border:0;border-radius:99px;background:#2a3142;position:relative;cursor:pointer;flex:none;transition:background .25s}
   input[type=checkbox]::after{content:"";position:absolute;top:2px;left:2px;width:12px;height:12px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.4);transition:transform .25s var(--ease)}
   input[type=checkbox]:checked{background:var(--acc)}input[type=checkbox]:checked::after{transform:translateX(12px)}
   .strat{width:100%;padding:7px 26px 7px 9px;font-size:12px;font-weight:650;border-radius:10px;background-color:rgba(255,255,255,.05)}
   .cap{display:block;margin:0 0 3px 2px;font-size:9.5px;font-weight:750;letter-spacing:.09em;color:var(--mut);text-transform:uppercase}
   .pick{margin-bottom:7px}.pick .hint{margin:4px 2px 0;color:var(--am);font-size:11px}
-  .strip{padding:8px 9px}.strip .lbl{font-size:9.5px;font-weight:750;letter-spacing:.09em;color:var(--mut);text-transform:uppercase}.mono{font-variant-numeric:tabular-nums;font-weight:750;font-size:13px;letter-spacing:-.01em}
+  .mono{font-variant-numeric:tabular-nums;font-weight:750;font-size:13px;letter-spacing:-.01em}
   .bar{position:relative;height:5px;margin-top:5px;border-radius:99px;background:rgba(255,255,255,.07);overflow:hidden}
-  .bar i{display:block;height:100%;width:0;border-radius:inherit;background:linear-gradient(90deg,#6c5cf0,var(--acc));transition:background .4s;position:relative}
+  .bar i{display:block;height:100%;width:0;border-radius:inherit;background:linear-gradient(90deg,#0a74d9,var(--acc));transition:background .4s;position:relative}
   .bar i::after{content:"";position:absolute;inset:0;background:linear-gradient(100deg,transparent 30%,rgba(255,255,255,.38) 50%,transparent 70%);background-size:60% 100%;background-repeat:no-repeat;animation:tzb-sheen 2.4s linear infinite}
-  .bar i.hot{background:linear-gradient(90deg,#d99a1f,var(--am))}.bar i.hot::after{animation-duration:1s}
-  .bar.tr i{background:linear-gradient(90deg,#1b9462,var(--up))}.bar.tr.d i{background:linear-gradient(90deg,#c43a41,var(--dn))}
-  .trk{margin-top:8px;padding-top:7px;border-top:1px dashed var(--line);animation:tzb-swap .3s var(--ease)}
+  .bar i.hot{background:linear-gradient(90deg,#8fc91a,var(--am))}.bar i.hot::after{animation-duration:1s}
+  .bar.tt i{background:linear-gradient(90deg,#1f7f0c,var(--up))}.bar.tt.d i{background:linear-gradient(90deg,#c43a41,var(--dn))}
   h4{margin:11px 0 3px;font-size:9.5px;font-weight:750;letter-spacing:.09em;color:var(--mut);text-transform:uppercase}.ok{color:var(--up)}.no{color:var(--dn)}
   .log .it{border-top:1px solid var(--line);padding:6px 0}.log .it:first-child{border-top:0}.log small{color:var(--mut);display:block;margin-top:1px;font-size:11px}
   .banner{padding:7px 9px;border-radius:10px;margin-bottom:7px;font-weight:600;font-size:11.5px;animation:tzb-swap .3s var(--ease)}
-  .banner.bad{background:rgba(255,92,100,.1);color:#ffb7bb;border:1px solid rgba(255,92,100,.35)}.banner.warn{background:rgba(245,185,66,.09);color:#f5d68a;border:1px solid rgba(245,185,66,.3)}
+  .banner.bad{background:rgba(255,92,100,.1);color:#ffb7bb;border:1px solid rgba(255,92,100,.35)}.banner.warn{background:rgba(194,242,58,.09);color:#e2fa96;border:1px solid rgba(194,242,58,.3)}
   details{margin:0}details>summary{list-style:none;cursor:pointer;color:var(--mut);display:flex;align-items:center;gap:6px;padding:3px 0;transition:color .2s;font-size:11.5px;user-select:none}
   details>summary::-webkit-details-marker{display:none}details>summary::before{content:"";width:5px;height:5px;border-right:1.6px solid currentColor;border-bottom:1.6px solid currentColor;transform:rotate(-45deg);transition:transform .25s var(--ease);flex:none;margin:0 2px}
   details[open]>summary::before{transform:rotate(45deg)}details>summary:hover{color:#fff}
   details.sec{border-top:1px solid var(--line);margin-top:2px}details.sec>summary{font-size:10px;font-weight:750;letter-spacing:.09em;text-transform:uppercase;padding:7px 0 4px}details.sec>div{padding-bottom:5px}
   .diag{font-size:11px;line-height:1.5}.diag div{padding:1px 0}.pill{display:inline-block;width:6px;height:6px;border-radius:50%;background:#4a5366;margin-right:1px}.pill.g{background:var(--up)}.pill.r{background:var(--dn)}.pill.a{background:var(--am);animation:tzb-beat 1.4s ease-in-out infinite}
-  .pc{display:flex;gap:10px;align-items:center;padding:9px}
-  .bd{position:relative;flex:none;width:46px;height:46px;border-radius:50%;display:grid;place-content:center;text-align:center;font-size:15px;font-weight:800;line-height:1;color:var(--mut);border:2px solid rgba(255,255,255,.1);transition:color .3s,border-color .3s,background .3s}
-  .bd small{display:block;font-size:8.5px;font-weight:650;letter-spacing:.03em;margin-top:1px;color:var(--mut)}
-  .bd.up{color:var(--up);border-color:rgba(46,204,143,.55);background:rgba(46,204,143,.08)}.bd.dn{color:var(--dn);border-color:rgba(255,92,100,.55);background:rgba(255,92,100,.08)}
-  .bd.scan::after{content:"";position:absolute;inset:-2px;border-radius:50%;border:2px solid transparent;border-top-color:var(--acc);animation:tzb-spin 1.6s linear infinite}
-  @keyframes tzb-spin{to{transform:rotate(360deg)}}
-  .pi{min-width:0;flex:1}.pn{font-size:15px;font-weight:750;letter-spacing:-.015em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .chips{display:flex;flex-wrap:wrap;gap:4px;margin-top:5px}.cp{padding:1px 8px;border-radius:999px;border:1px solid var(--line);background:var(--s1);font-size:10.5px;font-weight:700;color:#d3d9e6;white-space:nowrap}
-  .cp.warnc{color:var(--am);border-color:rgba(245,185,66,.4);background:rgba(245,185,66,.08)}.cp.mut{color:var(--mut);font-weight:600}
-  .state{display:flex;align-items:baseline;gap:8px;padding:8px 10px;margin-bottom:7px;border-radius:11px;border:1px solid var(--line);background:var(--s1);flex-wrap:wrap;transition:background .3s,border-color .3s,color .3s}
-  .state b{font-size:15px;font-weight:800;letter-spacing:-.01em;color:#b4bccd}.state small{font-size:11px;color:var(--mut);flex:1;min-width:120px}
-  .state.scan{border-color:rgba(139,123,255,.4);background:linear-gradient(100deg,rgba(139,123,255,.06) 30%,rgba(139,123,255,.2) 50%,rgba(139,123,255,.06) 70%);background-size:220% 100%;animation:tzb-sheen 2.8s linear infinite}.state.scan b{color:#c4bbff}
-  .state.bad{border-color:rgba(255,92,100,.4)}.state.bad b{color:var(--dn)}.state.ask{border-color:rgba(245,185,66,.4)}.state.ask b{color:var(--am)}.state.open{border-color:rgba(106,168,255,.45)}.state.open b{color:#6aa8ff}.state.work b{color:#b9b0ff}
+  .hero{padding:11px 12px}.pn{min-width:0;font-size:15px;font-weight:750;letter-spacing:-.015em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .pay{flex:none;font-size:12px;font-weight:800;color:var(--up);font-variant-numeric:tabular-nums}.pay.low{color:var(--am)}
+  .meta{margin-top:3px;font-size:11px;line-height:1.6;color:var(--mut)}.meta .tr{margin-right:6px}.meta i,.sig .row i{font-style:normal;white-space:nowrap}
+  .now{margin-top:9px;padding-top:9px;border-top:1px solid var(--line)}
+  .act{font-size:17px;font-weight:800;letter-spacing:-.015em}.act .amt{margin-left:7px;font-size:14px;font-weight:700;color:var(--tx);font-variant-numeric:tabular-nums}
+  .act.st{color:#b4bccd}.act.scan{color:#a5e4ff}.act.bad{color:var(--dn)}.act.ask{color:var(--am)}.act.open{color:#6aa8ff}.act.work{color:#8fdcff}
+  .tm{display:flex;align-items:baseline;gap:7px;flex:none}.tm small{font-size:10.5px;color:var(--mut)}.clock{font-size:17px;font-weight:750;letter-spacing:-.01em;font-variant-numeric:tabular-nums}
+  .msg{margin-top:6px;font-size:11px;line-height:1.4;color:var(--mut)}.res{margin-top:6px;font-size:13px;font-weight:800}
+  .sig{margin-top:8px;padding-top:7px;border-top:1px solid var(--line)}.sig b{font-weight:800}
+  details.more{margin-top:5px}
+  .flag{margin:0 2px 6px;font-size:10.5px;font-weight:650;color:var(--am)}
+  .ctl{gap:6px;margin-bottom:6px}.ctl .kill{width:auto;flex:none;padding:8px 13px}
+  .btn.ghost{padding:6px;font-size:11.5px;font-weight:650;color:#c3cbda;box-shadow:inset 0 0 0 1px var(--line)}.btn.ghost.on{color:var(--am);box-shadow:inset 0 0 0 1px rgba(194,242,58,.45)}
+  .w:not(.min) .mini{display:none}
   .watch{margin-top:6px;font-size:11px;color:var(--mut)}.watch b{color:#cdd3e1;font-weight:650}
   .lt{display:grid;grid-template-columns:1fr auto auto;gap:2px 14px;margin:4px 0;font-variant-numeric:tabular-nums;text-align:right}.lt span:nth-child(3n+1){text-align:left}
   .grid.g3{grid-template-columns:repeat(3,1fr)}.grid em{display:block;font-style:normal;font-size:9.5px;color:var(--mut);text-transform:none;letter-spacing:0;margin-top:1px}
-  .note{margin-top:6px;font-size:11px;color:#e4c46b}
+  .note{margin-top:6px;font-size:11px;color:#cfe98a}
   .meter:empty{display:none}
-  .mt{--k:#8b7bff;position:relative;overflow:hidden;border-color:color-mix(in srgb,var(--k) 35%,transparent);background:linear-gradient(160deg,color-mix(in srgb,var(--k) 10%,transparent),rgba(255,255,255,.02) 55%)}
-  .mt.up{--k:#2ecc8f}.mt.dn{--k:#ff5c64}.mt.none,.mt.wait{--k:#5c667c}
+  .mt{--k:#17a8ff;position:relative;overflow:hidden;border-color:color-mix(in srgb,var(--k) 35%,transparent);background:linear-gradient(160deg,color-mix(in srgb,var(--k) 10%,transparent),rgba(255,255,255,.02) 55%)}
+  .mt.up{--k:#3ddc1f}.mt.dn{--k:#ff5c64}.mt.none,.mt.wait{--k:#5c667c}
   .mt.ready,.mt.trade{box-shadow:0 0 0 1px color-mix(in srgb,var(--k) 55%,transparent),0 0 22px color-mix(in srgb,var(--k) 28%,transparent)}
   .mt-h{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:5px}.mt-t{font-size:9.5px;font-weight:800;letter-spacing:.09em;text-transform:uppercase;color:var(--mut)}
   .mt-c{font-size:10.5px;color:var(--mut);font-variant-numeric:tabular-nums}.mt-c b{color:var(--tx);font-size:12px}
   .mt-top{display:flex;gap:10px;align-items:center}.mt-n{min-width:58px;font-variant-numeric:tabular-nums;color:var(--k);letter-spacing:-.04em}.mt-n b{font-size:30px;font-weight:850;line-height:1}.mt-n small{font-size:12px;font-weight:700}
   .mt-s{flex:1;min-width:0}.mt-s b{display:block;font-size:13.5px;font-weight:800;letter-spacing:-.01em}.mt-s span{display:block;font-size:11px;color:#b3bccd;line-height:1.35}
   .mt-bar{height:6px;margin:7px 0 2px;border-radius:99px;background:rgba(255,255,255,.07);overflow:hidden}.mt-bar i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,color-mix(in srgb,var(--k) 55%,transparent),var(--k));transition:width .2s linear}
-  .mt-pic{display:block;width:100%;height:auto;margin:6px 0 4px}.mt-pic text{fill:#8a94a8;font-size:9px;text-anchor:middle}.mt-pic text.sg{fill:#ffd23f;font-weight:700}.mt-pic text.ar{font-size:15px}
+  .mt-pic{display:block;width:100%;height:auto;margin:6px 0 4px}.mt-pic text{fill:#8a94a8;font-size:9px;text-anchor:middle}.mt-pic text.sg{fill:#37e6ff;font-weight:700}.mt-pic text.ar{font-size:15px}
   .mt.ready .mt-sig,.mt.trade .mt-sig{animation:tzb-beat .9s ease-in-out infinite}
   .mt-ch{display:flex;flex-wrap:wrap;gap:4px}.mt-ch span{padding:2px 7px;border-radius:999px;font-size:10px;font-weight:650;color:var(--mut);background:var(--s1);border:1px solid var(--line);font-variant-numeric:tabular-nums}
   .mt-ch span.ok{color:var(--tx);border-color:color-mix(in srgb,var(--k) 55%,transparent);background:color-mix(in srgb,var(--k) 16%,transparent)}
@@ -1471,44 +1495,38 @@
   .foot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px}.foot .dg{flex:none}
   .lnk{all:unset;cursor:pointer;color:var(--mut);font-size:11px;text-decoration:underline;text-underline-offset:2px;transition:color .2s}.lnk:hover{color:#fff}
   .dg{position:relative}.dg>summary{margin:0}.dg[open]{flex-basis:100%}.foot:has(.dg[open]){flex-wrap:wrap}.dg .diag{margin-top:4px}
-  .grp{margin:0 0 6px;border:1px solid var(--line);border-radius:12px;background:var(--s1);overflow:hidden;transition:border-color .2s}.grp[open]{border-color:rgba(139,123,255,.4)}
+  .grp{margin:0 0 6px;border:1px solid var(--line);border-radius:12px;background:var(--s1);overflow:hidden;transition:border-color .2s}.grp[open]{border-color:rgba(23,168,255,.4)}
   .grp>summary{padding:8px 10px;gap:9px}.grp>summary::before{order:3;margin-left:auto;margin-right:2px}
-  .grp>summary i{flex:none;width:26px;height:26px;border-radius:8px;display:grid;place-content:center;font-style:normal;font-size:13px;background:rgba(139,123,255,.16);color:#c9c1ff}
+  .grp>summary i{flex:none;width:26px;height:26px;border-radius:8px;display:grid;place-content:center;font-style:normal;font-size:13px;background:rgba(23,168,255,.16);color:#a5e4ff}
   .grp>summary span{min-width:0;display:block}.grp>summary b{display:block;color:var(--tx);font-size:12px;font-weight:700}.grp>summary small{display:block;font-size:10px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .grp>div{padding:2px 10px 10px;border-top:1px solid var(--line)}
-  .grp h5{margin:10px 0 2px;font-size:9.5px;font-weight:750;letter-spacing:.09em;text-transform:uppercase;color:#8b7bff}
+  .grp h5{margin:10px 0 2px;font-size:9.5px;font-weight:750;letter-spacing:.09em;text-transform:uppercase;color:#17a8ff}
   .fr:has(>input[type=checkbox]){grid-template-columns:minmax(0,1fr) auto}.fr.col{grid-template-columns:minmax(0,1fr);gap:5px}.fr select.wide,.btn.wide{width:100%;margin-top:6px}
   .pick{display:flex;flex-wrap:wrap;gap:4px}
   .pick button{all:unset;box-sizing:border-box;flex:1 1 auto;min-width:44px;text-align:center;cursor:pointer;padding:5px 9px;border-radius:8px;font-size:11px;font-weight:650;line-height:1.25;color:#aab3c5;background:rgba(255,255,255,.04);border:1px solid var(--line);transition:background .2s,color .2s,border-color .2s,transform .15s}
-  .pick button:hover{color:#fff;border-color:rgba(139,123,255,.55)}.pick button:active{transform:scale(.97)}.pick button:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
-  .pick button.on{color:#fff;background:rgba(139,123,255,.24);border-color:var(--acc)}
+  .pick button:hover{color:#fff;border-color:rgba(23,168,255,.55)}.pick button:active{transform:scale(.97)}.pick button:focus-visible{outline:2px solid var(--acc);outline-offset:1px}
+  .pick button.on{color:#fff;background:rgba(23,168,255,.24);border-color:var(--acc)}
   .pick{padding-top:3px}.pick button:disabled,.pick button:disabled:hover{position:relative;cursor:not-allowed;color:#5c6477;background:rgba(255,255,255,.02);border-color:var(--line);transform:none}.pick .lk{position:absolute;top:-7px;right:8px;font-style:normal;font-size:12px}
   .fr{display:grid;grid-template-columns:minmax(0,1fr) 124px;align-items:center;gap:8px;padding:5px 0;border-top:1px solid var(--line)}.fr:first-child{border-top:0}
   .fr>span{color:#c3cbda;font-size:11.5px;font-weight:600;line-height:1.25}.fr>span small{display:block;color:var(--mut);font-weight:500;font-size:10px}
   .fr select,.fr input:not([type=checkbox]){width:100%}.fr input[type=checkbox]{justify-self:end}
-  .bd{width:50px;height:50px;border:0;background:none;place-content:unset}.bd.up,.bd.dn{background:none}
-  .bd svg{position:absolute;inset:0;width:100%;height:100%;transform:rotate(-90deg)}.bd .tr{fill:none;stroke:rgba(255,255,255,.09);stroke-width:3}
-  .bd .pg{fill:none;stroke:var(--acc);stroke-width:3;stroke-linecap:round;stroke-dasharray:131.95;stroke-dashoffset:131.95;transition:stroke .4s}
-  .bd.up .pg{stroke:var(--up)}.bd.dn .pg{stroke:var(--dn)}.bd.scan .pg{stroke:var(--am)}.bd.scan::after{display:none}
-  .bd .bt{position:absolute;inset:0;display:grid;place-content:center;text-align:center}.bd .bt b{font-size:15px;font-weight:800;letter-spacing:-.02em;color:#e8ebf2;font-variant-numeric:tabular-nums}.bd.up .bt b{color:var(--up)}.bd.dn .bt b{color:var(--dn)}
-  .bd .bt small{margin-top:0}.bd.pop{animation:tzb-pop .7s var(--ease)}.pn.fresh{animation:tzb-swap .45s var(--ease)}
-  @keyframes tzb-pop{0%{transform:scale(.82);opacity:.3}60%{transform:scale(1.08);opacity:1}100%{transform:none}}
-  .w.scanning:not(.live){border-color:rgba(245,166,35,.5);animation:tzb-amber 3s ease-in-out infinite}
-  @keyframes tzb-amber{0%,100%{box-shadow:0 14px 44px rgba(0,0,0,.6),0 0 0 0 rgba(245,166,35,0)}50%{box-shadow:0 14px 44px rgba(0,0,0,.6),0 0 22px 1px rgba(245,166,35,.22)}}
+  .pn.fresh{animation:tzb-swap .45s var(--ease)}
+  .w.scanning:not(.live){border-color:rgba(23,212,255,.5);animation:tzb-glint 3s ease-in-out infinite}
+  @keyframes tzb-glint{0%,100%{box-shadow:0 14px 44px rgba(0,0,0,.6),0 0 0 0 rgba(23,212,255,0)}50%{box-shadow:0 14px 44px rgba(0,0,0,.6),0 0 22px 1px rgba(23,212,255,.22)}}
   .beam{position:fixed;left:96px;right:300px;top:118px;bottom:40px;z-index:2146999990;pointer-events:none;overflow:hidden;opacity:0}
   .beam.sweep{opacity:1}
-  .beam i{position:absolute;left:0;right:0;top:0;height:2px;opacity:0;background:linear-gradient(90deg,rgba(245,166,35,0),rgba(245,166,35,.9) 12%,rgba(255,214,140,1) 50%,rgba(245,166,35,.9) 88%,rgba(245,166,35,0));box-shadow:0 0 14px 2px rgba(245,166,35,.55),0 0 40px 8px rgba(245,166,35,.18)}
+  .beam i{position:absolute;left:0;right:0;top:0;height:2px;opacity:0;background:linear-gradient(90deg,rgba(23,212,255,0),rgba(23,212,255,.9) 12%,rgba(191,243,255,1) 50%,rgba(23,212,255,.9) 88%,rgba(23,212,255,0));box-shadow:0 0 14px 2px rgba(23,212,255,.55),0 0 40px 8px rgba(23,212,255,.18)}
   .beam.sweep i{animation:tzb-scan 1.5s cubic-bezier(.45,.05,.55,.95) 2 both}
   @keyframes tzb-scan{0%{top:0;opacity:0}12%{opacity:1}88%{opacity:1}100%{top:calc(100% - 2px);opacity:0}}
   .toasts{position:fixed;left:50%;top:84px;transform:translateX(-50%);z-index:2147483600;pointer-events:none;display:flex;flex-direction:column;align-items:center;gap:8px}
-  .toast{display:flex;align-items:center;gap:12px;padding:10px 20px 10px 10px;min-width:260px;border-radius:999px;color:#fff;background:linear-gradient(180deg,rgba(26,31,43,.97),rgba(12,15,22,.98));border:1px solid rgba(255,255,255,.12);box-shadow:0 14px 40px rgba(0,0,0,.55),0 0 0 1px rgba(0,0,0,.4);animation:tzb-in .5s var(--ease) both}
+  .toast{display:flex;align-items:center;gap:12px;padding:10px 20px 10px 10px;min-width:260px;border-radius:999px;color:#fff;background:linear-gradient(180deg,rgba(13,24,36,.97),rgba(6,11,17,.98));border:1px solid rgba(255,255,255,.12);box-shadow:0 14px 40px rgba(0,0,0,.55),0 0 0 1px rgba(0,0,0,.4);animation:tzb-in .5s var(--ease) both}
   .toast.out{animation:tzb-out .45s ease-in both}
-  .toast .ti{flex:none;display:grid;place-items:center;width:34px;height:34px;border-radius:50%;font-size:17px;font-weight:800;background:var(--up);color:#06231a;box-shadow:0 0 0 0 rgba(46,204,143,.5);animation:tzb-ripple 1.6s ease-out .3s 2}
+  .toast .ti{flex:none;display:grid;place-items:center;width:34px;height:34px;border-radius:50%;font-size:17px;font-weight:800;background:var(--up);color:#06231a;box-shadow:0 0 0 0 rgba(61,220,31,.5);animation:tzb-ripple 1.6s ease-out .3s 2}
   .toast.dn .ti{background:var(--dn);color:#2b0a0c;box-shadow:0 0 0 0 rgba(255,92,100,.5)}.toast.draw .ti{background:#8a94a8;color:#10131a}
   .toast b{white-space:nowrap;display:block;font-size:14px;font-weight:750;letter-spacing:-.01em}.toast small{display:block;margin-top:1px;font-size:11.5px;color:#9aa4b8}
   @keyframes tzb-in{from{opacity:0;transform:translateY(-18px) scale(.94)}to{opacity:1;transform:none}}
   @keyframes tzb-out{to{opacity:0;transform:translateY(-12px) scale(.96)}}
-  @keyframes tzb-ripple{0%{box-shadow:0 0 0 0 rgba(46,204,143,.55)}100%{box-shadow:0 0 0 14px rgba(46,204,143,0)}}
+  @keyframes tzb-ripple{0%{box-shadow:0 0 0 0 rgba(61,220,31,.55)}100%{box-shadow:0 0 0 14px rgba(61,220,31,0)}}
   .toast.dn .ti{animation-name:tzb-rippled}@keyframes tzb-rippled{0%{box-shadow:0 0 0 0 rgba(255,92,100,.55)}100%{box-shadow:0 0 0 14px rgba(255,92,100,0)}}
   @media (prefers-reduced-motion:reduce){:host(.sys) *,:host(.sys) *::before,:host(.sys) *::after{animation-duration:.001s!important;animation-iteration-count:1!important;transition-duration:.001s!important}:host(.sys) .scan i{animation:none}}
   `;
@@ -1520,8 +1538,9 @@
     host = document.createElement('div'); host.id = 'tzb-host';
     root = host.attachShadow({ mode: 'open' });
     const tabsHtml = TABS.map(([id, t]) => `<button class="tab" data-a="tab" data-v="${id}">${t}</button>`).join('');
-    root.innerHTML = `<style>${CSS}</style><div class="w" id="w"><div class="h" id="h"><span class="logo">⚡</span><b>Tradzen Bot</b><span class="chip" id="chip"></span><span class="dot" id="dot"></span><span class="sp"></span><span class="mini" data-live="mini" title="Time left in the current candle"></span><button class="ib" id="min" title="Minimise" aria-label="Minimise">▾</button></div><div class="fold"><div class="inner"><div class="tabs" id="tabs">${tabsHtml}<i class="ind" id="ind"></i></div><div id="c"></div></div></div><div class="fx" id="fx"></div></div><div class="beam" id="beam"><i></i></div><div class="toasts" id="toasts"></div>`;
+    root.innerHTML = `<style>${CSS}</style><div class="w" id="w"><div class="h" id="h"><canvas class="logo" aria-hidden="true"></canvas><b>Trad<em>z</em>en Bot</b><span class="chip" id="chip"></span><span class="dot" id="dot"></span><span class="sp"></span><span class="mini" data-live="mini" title="Time left in the current candle"></span><button class="ib" id="min" title="Minimise" aria-label="Minimise">▾</button></div><div class="fold"><div class="inner"><div class="tabs" id="tabs">${tabsHtml}<i class="ind" id="ind"></i></div><div id="c"></div></div></div><div class="fx" id="fx"></div></div><div class="beam" id="beam"><i></i></div><div class="toasts" id="toasts"></div>`;
     document.documentElement.appendChild(host);
+    if (window.TZB_MARK) window.TZB_MARK(root.querySelector('canvas.logo'));
     const w = root.getElementById('w'), h = root.getElementById('h');
     try { w.animate([{ opacity: 0, transform: 'translateY(12px) scale(.97)' }, { opacity: 1, transform: 'none' }], { duration: 450, easing: 'cubic-bezier(.2,.8,.2,1)' }); } catch (_) { /* no animation support: it just appears */ }
     w.style.left = S.ui.x + 'px'; w.style.top = S.ui.y + 'px';
@@ -1577,8 +1596,7 @@
     const from = S.ui.statsFrom || 0, led = from ? S.ledger.filter((x) => x.ts >= from) : S.ledger;
     const t = C.todayStats(led, S.cfg.account, nowS()), p = S.current && S.current.d && S.current.d.payout, snap = snapshot(false), be = C.breakEven(p || snap.payout || (S.current && S.current.ev && S.current.ev.payout) || 85), n = t.wins + t.losses;
     const net = (t.net > 0 ? '+' : '') + C.money(t.net);
-    return `<div class="card stg" style="--i:5"><div class="grid g3"><div>Won / lost<b>${t.wins} / ${t.losses}</b></div><div>Win rate<b>${t.winRate === null ? '-' : C.pct(t.winRate, 1)}</b><em>need ${C.pct(be, 1)}</em></div><div>Result<b class="${t.net > 0 ? 'tone-win' : t.net < 0 ? 'tone-bad' : ''}">${net}</b>${t.open ? `<em>${t.open} open</em>` : ''}</div></div>
-      <div class="note">${n < 100 ? `Too early to judge: ${n} of 100 trades.` : `${n} trades: the win rate must beat ${C.pct(be, 1)} to break even.`} A few trades prove nothing.</div></div>`;
+    return `<div class="card stats stg" style="--i:3"><div class="grid g3"><div>Won / lost<b>${t.wins} / ${t.losses}</b></div><div>Win rate<b>${t.winRate === null ? '-' : C.pct(t.winRate, 1)}</b><em>need ${C.pct(be, 1)}</em></div><div>Result<b class="${t.net > 0 ? 'tone-win' : t.net < 0 ? 'tone-bad' : ''}">${net}</b></div></div>${n < 100 ? `<div class="note">Too early to judge: ${n} of 100 trades.</div>` : ''}</div>`;
   }
 
   /** The run in figures, at the payout of the pair on screen: each trade's stake, what the run makes if that one wins, and what stops it from going through. */
@@ -1617,18 +1635,48 @@
     const grp = (label, items) => (items.length ? `<optgroup label="${label}">${items.map(opt).join('')}</optgroup>` : '');
     return { list, html: `<select class="${cls}" data-strat aria-label="Strategy the bot follows"><option value="" ${a.strategies.length ? '' : 'selected'}>None: trades nothing</option>${grp('Live', list.filter((x) => x.status === 'live'))}${grp('Paper (demo only)', list.filter((x) => x.status === 'paper'))}${grp('Other', list.filter((x) => x.status !== 'live' && x.status !== 'paper'))}${gone.map((k) => `<option value="${esc(k)}" selected>${esc(k)} · no longer available</option>`).join('')}</select>` };
   }
-  /** The running candle (time left and progress), the strategy being watched, and while a trade is open that trade's own time left and progress. Numbers are painted by paintLive(), once a second. */
-  function stripHtml(a, snap) {
-    const tf = candleTf(), open = [...S.ledger].reverse().find((t) => t.status === 'open' && t.expireAt), sname = a.strategies[0] && S.known[a.strategies[0]] ? S.known[a.strategies[0]].name : null;
-    let h = `<div class="card strip stg" style="--i:4"><div class="row"><span class="lbl">Candle closes in <span class="mut">· ${tfLabel(tf)}</span></span><span class="mono" data-live="cleft"></span></div><div class="bar"><i data-live="cfill"></i></div>`;
-    // the words are folded away until asked for; what stops the bot from reading the chart (or from watching anything) stays in sight
+  /** The one card about now: the pair, what a trade on it would use, what the bot is doing with it, one clock and the last signal. Each fact is said once. */
+  function heroHtml(a, snap) {
+    const tf = candleTf(), state = stateOf(), open = [...S.ledger].reverse().find((t) => t.status === 'open' && t.expireAt);
+    const sname = a.strategies[0] && S.known[a.strategies[0]] ? S.known[a.strategies[0]].name : null;
+    const pay = snap.payout >= 1 && snap.payout <= 100 ? Math.round(snap.payout) : null, lowPay = pay !== null && pay < a.minPayout;
+    const stake = a.stakeKind === 'fixed' ? C.money(a.stake) : a.stakeKind === 'percent' ? a.stakePct + '%' : 'by advice';
+    // a trade or a signal is named only when it is about another pair than the one at the top
+    const elsewhere = (sym, name) => (sym && snap.pair ? sym !== symbolFor(snap.pair) : !!name && name !== snap.pair);
+    const bits = [sname ? esc(sname) : '', a.mode === 'auto' ? 'Auto' : 'Ask me', open ? '' : 'stake ' + stake,
+      a.recovery === 'off' ? '' : C.recoveryName(a) + ' ' + (C.noLimit(a) ? '∞' : a.mtgSteps), a.expiry === 'candle' ? '' : a.expirySec + ' s expiry',
+      snap.balance !== null ? `<span title="Balance on this page">bal ${C.money(snap.balance)}</span>` : ''].filter(Boolean).map((x) => `<i>${x}</i>`).join(' · ');
+    let h = `<div class="card hero pc stg" style="--i:1"><div class="row"><div class="pn ${S.pairFresh ? 'fresh' : ''}" title="The pair open on this page">${snap.pair ? esc(snap.pair) : '<span class="mut">No pair detected</span>'}</div><span class="pay ${lowPay ? 'low' : ''}" title="${lowPay ? 'Below your lowest payout: signals on this pair are skipped' : 'Payout'}">${pay ? '+' + pay + '%' : 'payout –'}</span></div>
+      <div class="meta">${snap.pair ? trendTag(readOf(snap.pair)) : ''}${bits}</div>`;
+    // ---- now: the open trade and its own clock, else what the bot is doing and the candle's clock
+    if (open) {
+      const up = open.side === 'CALL';
+      h += `<div class="now"><div class="row"><span class="act ${up ? 'up' : 'dn'}">${up ? '▲' : '▼'} ${esc(open.side)}<span class="amt">${C.money(open.stake)}</span></span><span class="tm"><small>${state[0]}</small><span class="clock" data-live="left" data-t1="${open.expireAt}"></span></span></div>${elsewhere(open.symbol, open.name) ? `<div class="msg">on ${esc(open.name || open.symbol)}</div>` : ''}<div class="bar tt ${up ? '' : 'd'}"><i data-live="fill" data-t0="${open.ts}" data-t1="${open.expireAt}"></i></div>`;
+    } else h += `<div class="now"><div class="row"><span class="act st ${state[1]}">${state[0]}</span><span class="tm"><small>${tfLabel(tf)} candle</small><span class="clock" data-live="cleft"></span></span></div><div class="bar"><i data-live="cfill"></i></div>`;
+    // ---- the status words, unless the card already says them
+    const cur = S.current, ex = cur && (cur.d.explain || C.explain(cur.ev, cur.ev.payout)), said = S.status.text || '', tone = S.status.tone;
+    const again = /^(Waiting for a signal…|Stopped\.)$/.test(said) || (open && (tone === 'open' || tone === 'work')) || (cur && cur.d.action !== 'trade' && cur.d.why && said.endsWith(cur.d.why)) || (S.result && (tone === 'win' || tone === 'bad') && said.startsWith(S.result.status.toUpperCase()));
+    if (open && !open.confirmed) h += '<div class="msg">Placed: waiting for the broker to confirm.</div>';
+    if (said && !again) h += `<div class="msg">${esc(said)}</div>`;
+    if (S.result) h += `<div class="res tone-${S.result.status === 'win' ? 'win' : 'bad'}">${S.result.status.toUpperCase()} ${S.result.net >= 0 ? '+' : ''}${C.money(S.result.net || 0)}${S.result.name && S.result.name !== snap.pair ? ' · ' + esc(S.result.name) : ''}</div>`;
+    h += '</div>';
+    // ---- the last signal. The one behind the open trade is that trade: its side and pair are not said again
+    if (cur) {
+      const up = ex.side === 'CALL', taken = cur.d.action === 'trade', ofTrade = !!(open && taken && String(open.sig) === String(cur.ev.id));
+      const who = [ofTrade ? '' : `<b class="${up ? 'up' : 'dn'}">${up ? '▲ CALL' : '▼ PUT'}</b>${elsewhere(cur.ev.symbol, cur.ev.name) ? ' ' + esc(cur.ev.name || cur.ev.symbol) : ''}`,
+        cur.ev.strategy && cur.ev.strategy !== sname ? esc(cur.ev.strategy) : '', 'tier ' + esc(cur.ev.tier || '?'), cur.ev.strength ? 'strength ' + Math.round(+cur.ev.strength) : '', agoSpan(cur.at)].filter(Boolean).map((x) => `<i>${x}</i>`).join(' · ');
+      h += `<div class="sig"><div class="row"><span class="mut sm">${who}</span>${ofTrade ? '' : `<span class="tag ${taken ? 't' : 's'}">${taken ? 'TRADE' : 'SKIPPED'}</span>`}</div>${taken ? '' : `<div class="sm tone-ask">${esc(cur.d.why)}</div>`}</div>`;
+    }
+    // ---- the long words are folded away until asked for; what stops the bot from reading the chart (or from watching anything) stays in sight
+    const why = cur ? `<div class="why">${esc(ex.text)}</div>` : '';
+    let check = '';
     if (!sname) h += '<div class="watch">No strategy picked, so nothing is watched. <button class="lnk" data-a="tab" data-v="set">Choose one in Settings</button></div>';
     else {
       const blind = S.cfg.enabled && S.judge && !S.judge.ok;
-      h += det('strip', `<span>Watching <b>${esc(snap.pair || 'the chart')}</b></span>`, `With <b>${esc(sname)}</b>. ${S.rx.n} signal${S.rx.n === 1 ? '' : 's'} so far${S.rx.n ? ` (${S.rx.mine} yours)` : ''}.${blind ? '' : judgeText()}${open && open.confirmed ? '<div>Open trade: the broker confirmed it.</div>' : ''}`, false, 'watch');
       if (blind) h += `<div class="watch">${judgeText()}</div>`;
+      check = `<div class="watch">${S.rx.n} signal${S.rx.n === 1 ? '' : 's'} so far${S.rx.n ? ` (${S.rx.mine} yours)` : ''}.${blind ? '' : judgeText()}${open && open.confirmed ? '<div>Open trade: the broker confirmed it.</div>' : ''}</div>`;
     }
-    if (open) { const up = open.side === 'CALL'; h += `<div class="trk"><div class="row"><span><span class="side ${up ? 'up' : 'dn'}">${up ? '▲' : '▼'} ${esc(open.side)}</span> <span class="mut sm">${esc(open.name || '')} · ${C.money(open.stake)}</span></span><span class="mono" data-live="left" data-t1="${open.expireAt}"></span></div><div class="bar tr ${up ? '' : 'd'}"><i data-live="fill" data-t0="${open.ts}" data-t1="${open.expireAt}"></i></div>${open.confirmed ? '' : '<div class="mut sm" style="margin-top:3px">Placed: waiting for the broker to confirm.</div>'}</div>`; }
+    if (why || check) h += det('strip', 'Details', why + check, false, 'more');
     return h + '</div>';
   }
 
@@ -1650,7 +1698,7 @@
     if (S.awaiting) return ['Your move', 'ask']; if (S.busyExec) return ['Placing…', 'work']; if (open) return ['In trade', 'open'];
     if (S.ledger.some((t) => t.status === 'open' && t.account === S.cfg.account)) return ['Awaiting result', 'open'];      // over by the clock, not yet by Quotex: nothing new is taken
     if (paused()) return ['Paused', 'bad'];
-    if (S.cfg.tradesPaused) return ['Watching only', 'ask'];
+    if (S.cfg.tradesPaused) return ['Trades paused', 'ask'];
     return acct().strategies.length ? ['Scanning', 'scan'] : ['No strategy', 'ask'];
   }
 
@@ -1661,8 +1709,7 @@
     if (!S.conn.ok && S.conn.ok !== null) h += `<div class="banner warn">Cannot reach Tradzen: ${esc(S.conn.err || 'no answer')}. Open the extension popup to set the address and token.</div>`;
     const why = !S.killed && paused();
     if (why) h += `<div class="banner bad">NOT TRADING: ${esc(why)}${live ? '' : '<button class="btn warn" style="margin-top:6px" data-a="testing">Keep trading (demo testing)</button>'}</div>`;
-    else if (a.testing) h += '<div class="banner warn">Demo testing: day limits are off, the bot does not pause.</div>';
-    if (S.cfg.tradesPaused) h += '<div class="banner warn">TRADES PAUSED: the bot can watch and scan, but places no trade.</div>';
+    else if (a.testing) h += '<div class="flag">Demo testing: day limits are off</div>';
     h += holdHtml();
     if (document.hidden) h += '<div class="banner warn">This tab is in the background. The bot may be late; keep Quotex in front.</div>';
     const pa = snap.account;
@@ -1670,44 +1717,25 @@
       h += `<div class="acc no stg" style="--i:1">${pa ? `✗ This page is on the ${pa.toUpperCase()} account` : '✗ Cannot tell which account this page is on'}</div>${!pa && snap.accountWhy ? `<div class="mut sm" style="margin:-3px 0 7px">${esc(snap.accountWhy)}</div>` : ''}`;
       const u = page.otherAccountUrl(kind); if (u) h += `<button class="btn stop" style="margin-bottom:7px" data-a="goto" data-v="${esc(u)}">Open the ${kind.toUpperCase()} account page</button>`;
     }
-    // the pair on the page, with what a trade would use
-    const cur0 = S.current && nowS() - (S.current.at || 0) < 90 ? S.current : null, curUp = cur0 && (cur0.ev.direction || (cur0.d.explain || {}).side) === 'CALL';
-    const other = !!(cur0 && cur0.ev.symbol && snap.pair && cur0.ev.symbol !== symbolFor(snap.pair));      // the ring sits beside the pair named here: another pair's signal does not belong there
-    const cur = cur0 && !other && !(cur0.d.action === 'skip' && ['strategy', 'strategy-not-bot', 'no-strategy'].includes(cur0.d.code)) ? cur0 : null;      // (a signal of a strategy this bot does not follow is not shown in the ring)
-    const state = stateOf(), len = a.expiry === 'candle' ? 'to candle end' : a.expirySec + ' s', stake = a.stakeKind === 'fixed' ? C.money(a.stake) : a.stakeKind === 'percent' ? a.stakePct + '%' : 'advice';
-    const pay = snap.payout >= 1 && snap.payout <= 100 ? Math.round(snap.payout) : null, lowPay = pay !== null && pay < a.minPayout;
-    h += `<div class="card pc stg" style="--i:1"><div class="bd ${cur ? (curUp ? 'up' : 'dn') : state[1] === 'scan' ? 'scan' : ''}"><svg viewBox="0 0 50 50" aria-hidden="true"><circle class="tr" cx="25" cy="25" r="21"/><circle class="pg" cx="25" cy="25" r="21" data-live="ring" data-mode="${cur ? 'sig' : 'candle'}" data-v="${cur ? Math.round(+cur.ev.strength || 0) : 0}"/></svg><div class="bt"><b>${cur ? Math.round(+cur.ev.strength || 0) : '–'}</b><small>${cur ? (curUp ? 'call' : 'put') : 'setup'}</small></div></div>
-      <div class="pi"><div class="pn ${S.pairFresh ? 'fresh' : ''}" title="The pair open on this page">${snap.pair ? esc(snap.pair) : '<span class="mut">No pair detected</span>'}</div>${snap.pair ? trendTag(readOf(snap.pair)) : ''}
-      <div class="chips"><span class="cp">⏱ ${len}</span><span class="cp">${stake}${a.recovery === 'off' ? '' : ' · ' + C.recoveryName(a) + ' ' + (C.noLimit(a) ? '∞' : a.mtgSteps)}</span><span class="cp ${lowPay ? 'warnc' : ''}" title="${lowPay ? 'Below your lowest payout: signals on this pair are skipped' : 'Payout'}">${pay ? '+' + pay + '%' : 'payout –'}</span><span class="cp">${a.mode === 'auto' ? 'Auto' : 'Ask me'}</span>${snap.balance !== null ? `<span class="cp mut" title="Balance on this page">${C.money(snap.balance)}</span>` : ''}</div></div></div>`;
+    h += heroHtml(a, snap);
     h += '<div class="meter" data-meter></div>';
-    h += `<div class="state ${state[1]} stg" style="--i:2"><b>${state[0]}</b><small>${esc(S.status.text)}</small></div>`;
     const lad = ladderNow();
     if (lad.step) {
-      const at = pay || a.minPayout || 70;
+      const at = (snap.payout >= 1 && snap.payout <= 100 ? Math.round(snap.payout) : 0) || a.minPayout || 70;
       const want = C.recoveryStake(a, lad.step, lad.owed, lad.base, at), next = C.noLimit(a) && ceiling() ? Math.min(want, ceiling()) : want, short = C.noLimit(a) && snap.balance !== null && next > snap.balance;
       h += `<div class="banner ${short ? 'bad' : 'warn'}">${C.recoveryName(a)} step ${lad.step}${C.noLimit(a) ? ' (no limit)' : ' of ' + a.mtgSteps}: ${C.money(lad.owed)} lost so far, next stake ${C.money(next)} at ${at}%.${next < want ? ' That is the most Quotex takes in one trade, so a win takes back part of it.' : ''}${short ? (a.testing ? ' That is more than your balance, so the next signal starts again from the first stake.' : ' That is more than your balance: no trade until you press Start over or add funds.') : ''} <button class="lnk" data-a="ladderreset">Start over</button></div>`;
     }
-    h += stripHtml(a, snap);
     if (S.awaiting) {
       const p = S.awaiting.plan;
       h += `<button class="btn go" data-a="take">Take trade ${p.d.side} · ${C.money(p.stake)}${p.d.step ? ' (' + C.recoveryName(a) + ' ' + p.d.step + ')' : ''} · ${p.sec}s  (<span data-cd="${S.awaiting.until}"></span>s left)</button><button class="btn stop" style="margin:5px 0 7px" data-a="drop">Skip this one</button>`;
     }
-    if (S.current) {
-      const ex = (S.current.d.explain) || C.explain(S.current.ev, S.current.ev.payout), up = ex.side === 'CALL', taken = S.current.d.action === 'trade';
-      h += `<div class="card stg" style="--i:5"><div class="row"><span><span class="side ${up ? 'up' : 'dn'}">${up ? '▲ CALL' : '▼ PUT'}</span> <span>${esc(S.current.ev.name || S.current.ev.symbol)}</span></span><span class="tag ${taken ? 't' : 's'}">${taken ? 'TRADE' : 'SKIPPED'}</span></div>
-        <div class="mut sm">${esc(S.current.ev.strategy || '')} · tier ${esc(S.current.ev.tier || '?')} · ${agoSpan(S.current.at)}</div>${taken ? '' : `<div class="sm tone-ask" style="margin-top:3px">${esc(S.current.d.why)}</div>`}
-        <details data-d="why" ${isOpen('why', false) ? 'open' : ''}><summary>Why</summary><div class="why">${esc(ex.text)}</div></details></div>`;
-    }
-    if (S.result) h += `<div class="card tone-${S.result.status === 'win' ? 'win' : 'bad'} big">${S.result.status.toUpperCase()} ${S.result.net >= 0 ? '+' : ''}${C.money(S.result.net || 0)} · ${esc(S.result.name)}</div>`;
     h += statsHtml();
     if (live) {
-      h += armed ? `<div class="banner warn">REAL MONEY armed until ${new Date((S.armedUntil) * 1000).toLocaleTimeString()}. <button class="ib" data-a="disarm">Disarm</button></div>` : '<div class="banner bad">Real-money trading is LOCKED. Arm it to allow trades.</div>';
-      if (!armed) h += '<button class="btn warn" data-a="arm" style="margin-bottom:7px">Arm real-money trading…</button>';
+      h += armed ? `<div class="banner warn">REAL MONEY armed until ${new Date((S.armedUntil) * 1000).toLocaleTimeString()}. <button class="ib" data-a="disarm">Disarm</button></div>` : '<button class="btn warn" data-a="arm" style="margin-bottom:6px" title="Real money is not armed yet: arm it to allow trades">Arm real-money trading…</button>';
     }
-    if (PV) h += `<button class="btn stop" data-a="preview" style="margin-bottom:6px" title="Our chart with demand / supply zones and signal candles, laid over the Quotex chart">${previewOn() ? 'Hide zone preview' : 'Show zone preview on chart'}</button>`;
-    h += `<button class="btn ${S.cfg.tradesPaused ? 'warn' : 'stop'}" data-a="trades" style="margin-bottom:6px" aria-pressed="${!!S.cfg.tradesPaused}" title="${S.cfg.tradesPaused ? 'Let the bot place trades again' : 'Keep watching and scanning, place no trade'}">${S.cfg.tradesPaused ? '▶ Resume trades' : '⏸ Pause trades'}</button>`;
     h += autoHtml(a);
-    h += `<div class="row stg" style="gap:6px;--i:6"><button class="btn ${S.cfg.enabled ? 'stop' : 'go'}" data-a="toggle" ${live && !armed && !S.cfg.enabled ? 'disabled' : ''}>${S.cfg.enabled ? 'Stop bot' : 'Start bot'}</button><button class="btn dang" style="width:auto;padding:8px 11px" data-a="kill" title="Stops everything immediately">KILL</button></div>`;
+    h += `<div class="row ctl stg" style="--i:4"><button class="btn ${S.cfg.enabled ? 'stop' : 'go'}" data-a="toggle" ${live && !armed && !S.cfg.enabled ? 'disabled' : ''}>${S.cfg.enabled ? 'Stop bot' : 'Start bot'}</button><button class="btn dang kill" data-a="kill" title="Stops everything immediately">KILL</button></div>`;
+    h += `<div class="row ctl"><button class="btn ghost ${S.cfg.tradesPaused ? 'on' : ''}" data-a="trades" aria-pressed="${!!S.cfg.tradesPaused}" title="${S.cfg.tradesPaused ? 'Let the bot place trades again' : 'Keep watching and scanning, place no trade'}">${S.cfg.tradesPaused ? '▶ Resume trades' : '⏸ Pause trades'}</button>${PV ? `<button class="btn ghost" data-a="preview" title="Our chart with demand / supply zones and signal candles, laid over the Quotex chart">${previewOn() ? 'Hide zones' : 'Show zones'}</button>` : ''}</div>`;
     h += `<div class="foot"><button class="lnk" data-a="resetstats" title="Restarts the counter on screen. The daily limits still count the whole day.">Reset win rate</button>${diagHtml(a)}</div>`;
     return h;
   }
@@ -1938,28 +1966,28 @@
   }
   function setupMeter() {
     const j = S.judge, book = window.TZB_BOOK;
-    if (!S.cfg.enabled || S.killed || !j || !j.ok || !j.watch || !book || j.symbol !== pageSymbol() || j.tf !== chartNow()) return '';
-    const rows = book.candles(j.symbol, j.tf, 6), live = rows.find((r) => r.t === j.t), closed = rows.find((r) => r.t === j.t - j.tf), left = j.t + j.tf - nowS();
-    if (book.now(j.symbol) >= j.t + j.tf) return card('', 'wait', 'Checking the candle that just closed…', '', '');
-    const rem = `<span class="mt-c">${left > 0 ? 'next candle in <b>' + mmss(left) + '</b>' : 'closing…'}</span>`, stop = paused();
+    if (!S.cfg.enabled || S.killed || S.ledger.some((t) => t.status === 'open' && t.expireAt > nowS()) || !j || !j.ok || !j.watch || !book || j.symbol !== pageSymbol() || j.tf !== chartNow()) return '';
+    const rows = book.candles(j.symbol, j.tf, 6), live = rows.find((r) => r.t === j.t), closed = rows.find((r) => r.t === j.t - j.tf);
+    if (book.now(j.symbol) >= j.t + j.tf) return card('', 'wait', 'Checking the candle that just closed…', '');
+    const stop = paused();
     if (j.dir === 'CALL' || j.dir === 'PUT') {                               // the candle before this one was the signal: this one is the trade
       const up = j.dir === 'CALL';
       const why = stop ? 'the bot is paused (see above).' : S.skip && S.skip.symbol === j.symbol && S.skip.t === j.t ? S.skip.why : '';
-      return card(up ? 'up' : 'dn', 'trade', `${up ? '▲ CALL' : '▼ PUT'} signal${why ? ': not traded' : ''}`, why ? 'Not traded: ' + why : 'The signal candle has closed. This is the trade candle.', rem,
+      return card(up ? 'up' : 'dn', 'trade', `${up ? '▲ CALL' : '▼ PUT'} signal${why ? ': not traded' : ''}`, why ? 'Not traded: ' + why : 'The signal candle has closed. This is the trade candle.',
         picture({ dir: j.dir, signal: closed, trade: live }), 100);
     }
     const wick = C.wickRead(live, j.wick);
     if (wick.ready) {                                                        // the long wick has the last word on this candle
       const call = wick.dir === 'CALL';
-      return card(call ? 'up' : 'dn', 'ready', `${call ? '▲ CALL' : '▼ PUT'} ready: long wick`, stop ? 'Ready, but the bot is paused and will not trade it.' : `If it closes like this, the bot ${call ? 'buys' : 'sells'} at the next open.`, rem,
+      return card(call ? 'up' : 'dn', 'ready', `${call ? '▲ CALL' : '▼ PUT'} ready: long wick`, stop ? 'Ready, but the bot is paused and will not trade it.' : `If it closes like this, the bot ${call ? 'buys' : 'sells'} at the next open.`,
         picture({ dir: wick.dir, signal: live }) + `<div class="mt-f">How much of your rule this candle meets now. Not a chance of winning.</div>`, 100);
     }
     const s = C.setupState(j.watch, live), up = s.dir === 'CALL', w = s.item;
     const trend = j.range ? `Sideways between ${price(j.range.bottom)} and ${price(j.range.top)}: it trades only when one side shows its strength at an edge (a strong candle, or a break that fails), nothing in the middle.`
       : j.trend > 0 ? 'Trend up: it only buys, until price breaks the structure downward.' : j.trend < 0 ? 'Trend down: it only sells, until price breaks the structure upward.' : '';
-    if (s.stage === 'none') return card('', 'none', j.range ? 'Sideways: price is between the edges' : 'Nothing can signal', `${trend} Watching the next candle.`.trim(), rem);
-    if (s.stage === 'zone') return card(up ? 'up' : 'dn', 'zone', `At a ${up ? 'demand' : 'supply'} zone`, `Waiting for a ${up ? 'red' : 'green'} candle to touch ${price(w.lo)} – ${price(w.hi)}.`, rem);
-    if (w.kind && w.kind !== 'zone') return otherCard(j, s, live, rem, stop, trend);
+    if (s.stage === 'none') return card('', 'none', j.range ? 'Sideways: price is between the edges' : 'Nothing can signal', `${trend} Watching the next candle.`.trim());
+    if (s.stage === 'zone') return card(up ? 'up' : 'dn', 'zone', `At a ${up ? 'demand' : 'supply'} zone`, `Waiting for a ${up ? 'red' : 'green'} candle to touch ${price(w.lo)} – ${price(w.hi)}.`);
+    if (w.kind && w.kind !== 'zone') return otherCard(j, s, live, stop, trend);
     const level = price(w.level), word = up ? 'above' : 'below';
     const title = s.stage === 'both' ? 'Both sides at once: no signal' : `${up ? '▲ CALL' : '▼ PUT'} ${s.stage === 'ready' ? 'ready' : s.stage === 'building' ? 'building' : 'waiting'}`;
     const byWick = s.reach !== null && s.reach !== undefined && !s.covered ? ` Or the wick reaches ${price(s.reach)}.` : '';
@@ -1969,11 +1997,11 @@
       : s.stage === 'waiting' ? `Needs a ${up ? 'green' : 'red'} candle that closes ${word} ${level}.${byWick}`
       : s.togo > 0 ? `${price(s.togo)} more to close ${word} ${level}.${byWick}` : (!s.checks.find((c) => c.k === 'body').ok ? 'Past the level, but the body is still small.' : 'Past the level, but the wick is too long.') + byWick;
     const chips = `<div class="mt-ch">${s.checks.map((c) => `<span class="${c.ok ? 'ok' : ''}">${c.ok ? '✓' : '○'} ${esc(c.label)}${c.k === 'beyond' ? ' ' + level : ''}</span>`).join('')}</div>`;
-    return card(up ? 'up' : 'dn', s.stage, title, need, rem, picture({ dir: s.dir, beat: w.ref && { o: w.ref[1], h: w.ref[2], l: w.ref[3], c: w.ref[4] }, beatName: s.first ? 'touched' : 'to beat', signal: live, zone: w, level: s.first ? null : w.level }) + chips +
+    return card(up ? 'up' : 'dn', s.stage, title, need, picture({ dir: s.dir, beat: w.ref && { o: w.ref[1], h: w.ref[2], l: w.ref[3], c: w.ref[4] }, beatName: s.first ? 'touched' : 'to beat', signal: live, zone: w, level: s.first ? null : w.level }) + chips +
       `<div class="mt-f">How much of your rule this candle meets now. Not a chance of winning.${w.left ? ` ${w.left} more candle${w.left === 1 ? '' : 's'} after this one may still do it.` : ''}</div>`, s.score);
   }
   /** The meter for a pin bar's wick waiting to be filled, a filled pullback being followed through, a breakout being covered again, a bounce about to be taken back or to fail, a candle / swing about to be filled, or a swing level come back to. */
-  function otherCard(j, s, live, rem, stop, trend) {
+  function otherCard(j, s, live, stop, trend) {
     const w = s.item, up = s.dir === 'CALL', brk = w.kind === 'break', retest = w.kind === 'retest', take = w.kind === 'take', kept = w.kind === 'held', pin = w.kind === 'pin', lower = w.kind === 'lower', momentum = w.kind === 'momentum', turn = w.kind === 'turn', rejected = w.kind === 'rejected', follow = w.kind === 'follow', filled = w.kind === 'open', what = w.what === 'swing' ? 'swing' : w.what === 'two' ? 'two candles' : 'candle';
     const title = s.stage === 'both' ? 'Both sides at once: no signal' : `${up ? '▲ CALL' : '▼ PUT'} ${s.stage === 'ready' ? 'ready' : s.stage === 'building' ? 'building' : 'waiting'}`;
     const colour = up ? 'green' : 'red', swing = up ? 'swing high' : 'swing low';
@@ -1982,7 +2010,7 @@
         : s.stage === 'ready' ? (stop ? 'Ready, but the bot is paused and will not trade it.' : `Price is turning at the ${end} of the range. If it closes like this, the bot ${up ? 'buys' : 'sells'} at the next open.`)
         : !s.reached ? (w.sweep ? `Needs a break that fails: price ${up ? 'below' : 'above'} ${price(w.reach)}, then a strong ${colour} candle closing back inside.` : `Needs to come ${up ? 'down' : 'up'} to ${price(w.reach)} first, then a strong ${colour} candle.`) : !s.inside && (up ? live.c > w.room : live.c < w.room) ? `Already too far from the ${end}: the middle is not traded.`
           : `At the ${end} of the range: needs a strong ${colour} candle.`;
-      return card(up ? 'up' : 'dn', s.stage, title, line, rem,
+      return card(up ? 'up' : 'dn', s.stage, title, line,
         picture({ dir: s.dir, beat: { o: w.ref[1], h: w.ref[2], l: w.ref[3], c: w.ref[4] }, beatName: 'last', signal: live, zone: null, level: w.reach }) + `<div class="mt-ch">${s.checks.map((c) => `<span class="${c.ok ? 'ok' : ''}">${c.ok ? '✓' : '○'} ${esc(c.label)}</span>`).join('')}</div>`
         + `<div class="mt-f">How much of your rule this candle meets now. Not a chance of winning. ${esc(trend)}</div>`, s.score);
     }
@@ -2005,35 +2033,35 @@
       : s.far ? `Gone too far past the last ${what}: no longer a pullback.`
       : `${up ? 'Up' : 'Down'}-trend: a ${up ? 'red' : 'green'} candle reaching ${price(w.level)} fills the last ${what}.`;
     const chips = `<div class="mt-ch">${s.checks.map((c) => `<span class="${c.ok ? 'ok' : ''}">${c.ok ? '✓' : '○'} ${esc(c.label)}</span>`).join('')}</div>`;
-    return card(up ? 'up' : 'dn', s.stage, title, need, rem,
+    return card(up ? 'up' : 'dn', s.stage, title, need,
       picture({ dir: s.dir, beat: { o: w.ref[1], h: w.ref[2], l: w.ref[3], c: w.ref[4] }, beatName: rejected ? 'engulfing' : momentum || lower || turn ? 'last' : pin ? 'pin bar' : kept ? 'breakout' : follow ? 'fill' : filled ? `last ${up ? 'green' : 'red'}` : brk ? 'weak bounce' : take ? 'bounce' : retest ? `last ${up ? 'red' : 'green'}` : 'last ' + what, signal: live, zone: brk || take || rejected ? w : null, level: brk || follow ? null : w.level }) + chips +
       `<div class="mt-f">How much of your rule this candle meets now. Not a chance of winning. ${esc(trend)}</div>`, s.score);
   }
   const price = (v) => +(+v).toFixed(v >= 100 ? 3 : 5);
-  function card(side, stage, title, line, rem, extra = '', score = null) {
-    return `<div class="card mt ${side} ${stage}"><div class="mt-h"><span class="mt-t">Setup meter</span>${rem}</div>
+  function card(side, stage, title, line, extra = '', score = null) {
+    return `<div class="card mt ${side} ${stage}">
       <div class="mt-top">${score === null ? '' : `<div class="mt-n"><b>${score}</b><small>%</small></div>`}<div class="mt-s"><b>${esc(title)}</b>${line ? `<span>${esc(line)}</span>` : ''}</div></div>
       ${score === null ? '' : `<div class="mt-bar"><i style="width:${score}%"></i></div>`}${extra}</div>`;
   }
-  /** Three places, left to right: the candle to beat, the SIGNAL candle (boxed in yellow, as on the chart preview) and the candle the trade is taken on. */
+  /** Three places, left to right: the candle to beat, the SIGNAL candle (boxed in cyan, as on the chart preview) and the candle the trade is taken on. */
   function picture({ dir, beat, beatName = 'to beat', signal, trade, zone, level }) {
     const all = [beat, signal, trade].filter(Boolean);
     if (!all.length) return '';
     let lo = Math.min(...all.map((c) => c.l), ...(zone ? [zone.lo] : []), ...(level ? [level] : [])), hi = Math.max(...all.map((c) => c.h), ...(zone ? [zone.hi] : []), ...(level ? [level] : []));
     const pad = (hi - lo) * 0.08 || 1e-6; lo -= pad; hi += pad;
     const y = (v) => (6 + (hi - v) / (hi - lo) * 70).toFixed(1), up = dir === 'CALL';
-    const candle = (c, x) => { const col = c.c >= c.o ? '#2ecc8f' : '#ff5c64'; return `<line x1="${x}" x2="${x}" y1="${y(c.h)}" y2="${y(c.l)}" stroke="${col}" stroke-width="1.5"/><rect x="${x - 9}" width="18" y="${y(Math.max(c.o, c.c))}" height="${Math.max(1, y(Math.min(c.o, c.c)) - y(Math.max(c.o, c.c))).toFixed(1)}" rx="1.5" fill="${col}"/>`; };
+    const candle = (c, x) => { const col = c.c >= c.o ? '#3ddc1f' : '#ff5c64'; return `<line x1="${x}" x2="${x}" y1="${y(c.h)}" y2="${y(c.l)}" stroke="${col}" stroke-width="1.5"/><rect x="${x - 9}" width="18" y="${y(Math.max(c.o, c.c))}" height="${Math.max(1, y(Math.min(c.o, c.c)) - y(Math.max(c.o, c.c))).toFixed(1)}" rx="1.5" fill="${col}"/>`; };
     let s = '<svg class="mt-pic" viewBox="0 0 260 96" role="img" aria-label="The candle to beat, the signal candle and the trade candle">';
-    if (zone) s += `<rect x="4" width="252" y="${y(zone.hi)}" height="${Math.max(1, y(zone.lo) - y(zone.hi)).toFixed(1)}" fill="${up ? 'rgba(46,204,143,.13)' : 'rgba(255,92,100,.13)'}" stroke="${up ? 'rgba(46,204,143,.45)' : 'rgba(255,92,100,.45)'}" stroke-width=".75"/>`;
-    if (level) s += `<line x1="28" x2="256" y1="${y(level)}" y2="${y(level)}" stroke="#f5b942" stroke-width="1" stroke-dasharray="4 3"/>`;
+    if (zone) s += `<rect x="4" width="252" y="${y(zone.hi)}" height="${Math.max(1, y(zone.lo) - y(zone.hi)).toFixed(1)}" fill="${up ? 'rgba(61,220,31,.13)' : 'rgba(255,92,100,.13)'}" stroke="${up ? 'rgba(61,220,31,.45)' : 'rgba(255,92,100,.45)'}" stroke-width=".75"/>`;
+    if (level) s += `<line x1="28" x2="256" y1="${y(level)}" y2="${y(level)}" stroke="#c2f23a" stroke-width="1" stroke-dasharray="4 3"/>`;
     if (beat) s += candle(beat, 46) + `<text x="46" y="92">${beatName}</text>`;
     if (signal) {
       const x = beat ? 120 : 70;
-      s += `<rect class="mt-sig" x="${x - 14}" width="28" y="${(+y(signal.h) - 4).toFixed(1)}" height="${(y(signal.l) - y(signal.h) + 8).toFixed(1)}" rx="3" fill="none" stroke="#ffd23f" stroke-width="1.5"/>` + candle(signal, x) + `<text x="${x}" y="92" class="sg">signal candle</text>`;
+      s += `<rect class="mt-sig" x="${x - 14}" width="28" y="${(+y(signal.h) - 4).toFixed(1)}" height="${(y(signal.l) - y(signal.h) + 8).toFixed(1)}" rx="3" fill="none" stroke="#37e6ff" stroke-width="1.5"/>` + candle(signal, x) + `<text x="${x}" y="92" class="sg">signal candle</text>`;
     }
     const tx = beat ? 200 : 170;
     if (trade) s += candle(trade, tx) + `<text x="${tx}" y="92">trade candle</text>`;
-    else s += `<rect x="${tx - 11}" width="22" y="22" height="40" rx="3" fill="none" stroke="#8a94a8" stroke-dasharray="3 3"/><text x="${tx}" y="47" class="ar" fill="${up ? '#2ecc8f' : '#ff5c64'}">${up ? '▲' : '▼'}</text><text x="${tx}" y="92">trade</text>`;
+    else s += `<rect x="${tx - 11}" width="22" y="22" height="40" rx="3" fill="none" stroke="#8a94a8" stroke-dasharray="3 3"/><text x="${tx}" y="47" class="ar" fill="${up ? '#3ddc1f' : '#ff5c64'}">${up ? '▲' : '▼'}</text><text x="${tx}" y="92">trade</text>`;
     return s + '</svg>';
   }
 
@@ -2053,27 +2081,20 @@
   function fx(kind) {
     if (!root || S.ui.min) return;
     try {
-      if (kind === 'win') root.getElementById('fx').animate([{ boxShadow: 'inset 0 0 0 2px rgba(46,204,143,.9), inset 0 0 40px rgba(46,204,143,.35)' }, { boxShadow: 'inset 0 0 0 2px rgba(46,204,143,0), inset 0 0 0 rgba(46,204,143,0)' }], { duration: 1100, easing: 'ease-out' });
+      if (kind === 'win') root.getElementById('fx').animate([{ boxShadow: 'inset 0 0 0 2px rgba(61,220,31,.9), inset 0 0 40px rgba(61,220,31,.35)' }, { boxShadow: 'inset 0 0 0 2px rgba(61,220,31,0), inset 0 0 0 rgba(61,220,31,0)' }], { duration: 1100, easing: 'ease-out' });
       else root.getElementById('w').animate([{ transform: 'none' }, { transform: 'translateX(-6px)' }, { transform: 'translateX(6px)' }, { transform: 'translateX(-3px)' }, { transform: 'none' }], { duration: 420, easing: 'ease-in-out' });
     } catch (_) { /* no animation support */ }
   }
 
-  /** The progress bars and the ring, painted from the clock on every animation frame, so they move continuously instead of stepping once a second (and do not rely on CSS transitions,
-   *  which a "reduce motion" system setting switches off). The ring eases towards its target; a new pair starts it from empty; a candle that ends snaps it back. */
+  /** The progress bars, painted from the clock on every animation frame, so they move continuously instead of stepping once a second (and do not rely on CSS transitions,
+   *  which a "reduce motion" system setting switches off). */
   function paintBars() {
     if (!root || S.ui.min) return;
-    const n = nowS(), tf = candleTf(), into = n % tf, rem = tf - into, C0 = 131.95;
-    for (const el of root.querySelectorAll('[data-live="cfill"],[data-live="fill"],[data-live="ring"]')) {
+    const n = nowS(), tf = candleTf(), into = n % tf, rem = tf - into;
+    for (const el of root.querySelectorAll('[data-live="cfill"],[data-live="fill"]')) {
       const k = el.dataset.live;
       if (k === 'cfill') { el.style.width = ((into / tf) * 100).toFixed(2) + '%'; el.classList.toggle('hot', rem <= 5); }
-      else if (k === 'fill') el.style.width = Math.max(0, Math.min(100, ((n - +el.dataset.t0) / Math.max(1, +el.dataset.t1 - +el.dataset.t0)) * 100)).toFixed(2) + '%';
-      else {
-        const target = Math.max(0, Math.min(100, el.dataset.mode === 'sig' ? +el.dataset.v : (into / tf) * 100));
-        let sh = typeof S.ringShown === 'number' ? S.ringShown : 0;
-        if (target < sh - 30) sh = target; else sh += (target - sh) * 0.2;
-        if (Math.abs(target - sh) < 0.05) sh = target;
-        S.ringShown = sh; el.style.strokeDashoffset = (C0 * (1 - sh / 100)).toFixed(2);
-      }
+      else el.style.width = Math.max(0, Math.min(100, ((n - +el.dataset.t0) / Math.max(1, +el.dataset.t1 - +el.dataset.t0)) * 100)).toFixed(2) + '%';
     }
   }
   /** Everything that counts with the clock is painted here, once a second, without redrawing the panel (so an open drop-down or a field you are typing in is left alone). */
@@ -2090,7 +2111,7 @@
     paintBars();
   }
 
-  /** One amber sweep over the chart, twice, then gone: shown when the pair or the chart changes (and when the bot starts). It is fitted to the chart: the page's biggest canvas, running on to the right as far as the trade panel. */
+  /** One cyan sweep over the chart, twice, then gone: shown when the pair or the chart changes (and when the bot starts). It is fitted to the chart: the page's biggest canvas, running on to the right as far as the trade panel. */
   function playBeam() {
     const el = root && root.getElementById('beam'); if (!el) return;
     const W = window.innerWidth || 1280, H = window.innerHeight || 800;
@@ -2126,7 +2147,7 @@
     if (S.locked) { lastHtml = ''; bodyEl.innerHTML = '<div class="b"><div class="banner bad">Sign in again in the Tradzen Bot popup: your access token is not accepted.</div></div>'; return; }
     const scanning = stateOf()[1] === 'scan'; w.classList.toggle('scanning', scanning);
     { const pr = snapshot(false).pair || null, tfk = chartNow() || 0;
-      if (lastPair !== null && pr !== lastPair) { S.ringShown = 0; S.pairFresh = true; S.pairPop = true; setTimeout(() => { S.pairFresh = false; }, 700); }
+      if (lastPair !== null && pr !== lastPair) { S.pairFresh = true; setTimeout(() => { S.pairFresh = false; }, 700); }
       if ((lastPair !== null && pr !== lastPair) || (lastTf !== null && tfk !== lastTf)) { playBeam(); loadStrategies(true); }       // a new pair or a new chart: one sweep, twice, over the chart
       lastPair = pr; lastTf = tfk; }
     if (previewOn()) preview.update(pageSymbol(), chartNow());                  // another pair or timeframe: the preview follows at once
@@ -2146,7 +2167,6 @@
     lastHtml = html; bodyEl.innerHTML = html;
     if (swap) { bodyEl.classList.remove('swap'); void bodyEl.offsetWidth; bodyEl.classList.add('swap'); setTimeout(() => bodyEl.classList.remove('swap'), 900); }
     S.settingsDirty = false; lastTab = tab;
-    if (S.pairPop) { S.pairPop = false; const bd = bodyEl.querySelector('.bd'); if (bd) { bd.classList.remove('pop'); void bd.offsetWidth; bd.classList.add('pop'); } }
     meterHtml = ''; paintMeter();
     paintLive();
   }
@@ -2237,7 +2257,7 @@
       if (kind === 'live' && S.cfg.enabled && JSON.stringify(was) !== JSON.stringify(S.cfg.live)) { S.cfg.enabled = false; setStatus('idle', 'Live settings changed: the bot stopped. Press Start to continue.'); }
     }
     else if (g) { S.cfg = C.normalizeConfig({ ...S.cfg, [g]: el.value }); }
-    else if (s) { S.cfg.selectors = { ...S.cfg.selectors, [s]: el.value.trim() }; page = PG.create(document, window, S.cfg.selectors); }
+    else if (s) { S.cfg.selectors = { ...S.cfg.selectors, [s]: el.value.trim() }; page = newPage(); }
     await saveCfg(); if (g === 'voice' || g === 'voiceName' || g === 'voiceLang') voice.warm(); S.settingsDirty = true; render(true);
   }
 
@@ -2249,9 +2269,10 @@
     S.known = v.known && typeof v.known === 'object' ? v.known : {};
     S.cfg = C.normalizeConfig(v.cfg); S.ledger = Array.isArray(v.ledger) ? v.ledger : []; S.decisions = Array.isArray(v.decisions) ? v.decisions : []; S.ui = { ...S.ui, ...(v.ui || {}) };
     if (S.cfg.enabled) { S.cfg.enabled = false; await saveCfg(); }                   // a page load never resumes trading by itself: you press Start
-    page = PG.create(document, window, S.cfg.selectors);
+    page = newPage();
+    window.postMessage({ __tzbAsk: 'account' }, '*');                           // (the page may have connected before this panel started)
     setStatus('idle', 'Stopped. Choose the account, check the page, then press Start.');
-    try { chrome.storage.onChanged.addListener((ch, area) => { if (area === 'local' && ch.cfg && !S.busyExec) { const nv = C.normalizeConfig(ch.cfg.newValue); if (JSON.stringify(nv) !== JSON.stringify(S.cfg)) { S.cfg = nv; page = PG.create(document, window, S.cfg.selectors); S.settingsDirty = true; render(true); } } }); } catch (_) { /* ignore */ }
+    try { chrome.storage.onChanged.addListener((ch, area) => { if (area === 'local' && ch.cfg && !S.busyExec) { const nv = C.normalizeConfig(ch.cfg.newValue); if (JSON.stringify(nv) !== JSON.stringify(S.cfg)) { S.cfg = nv; page = newPage(); S.settingsDirty = true; render(true); } } }); } catch (_) { /* ignore */ }
     loadStrategies(true).catch(() => {});
     voice.warm();
     checkAccess().catch(() => {});

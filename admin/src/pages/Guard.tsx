@@ -27,14 +27,14 @@ export interface GuardStatus {
   alerts: { ts: number; level: 'success' | 'info' | 'warn' | 'danger'; rule: string; title: string; message: string }[];
 }
 
-const UP = '#22c55e', DOWN = '#ef4444', WARN = '#f59e0b', ACC = '#8b5cf6', MUT = '#8a93b2', INFO = '#38bdf8';
+const UP = '#3ddc1f', DOWN = '#ef4444', WARN = '#c2f23a', ACC = '#17a8ff', MUT = '#8697ac', INFO = '#38bdf8';
 const STATE: Record<GuardStatus['state'], { tone: string; color: string; icon: string; label: string; glow: string }> = {
-  ok: { tone: 'acc', color: ACC, icon: '✓', label: 'ON TRACK', glow: 'rgba(139,92,246,.18)' },
-  target: { tone: 'up', color: UP, icon: '🎯', label: 'TARGET REACHED', glow: 'rgba(34,197,94,.22)' },
+  ok: { tone: 'acc', color: ACC, icon: '✓', label: 'ON TRACK', glow: 'rgba(23,168,255,.18)' },
+  target: { tone: 'up', color: UP, icon: '🎯', label: 'TARGET REACHED', glow: 'rgba(61,220,31,.22)' },
   stop: { tone: 'down', color: DOWN, icon: '⛔', label: 'STOP FOR TODAY', glow: 'rgba(239,68,68,.24)' },
   cooldown: { tone: 'warn', color: INFO, icon: '⏸', label: 'COOLING DOWN', glow: 'rgba(56,189,248,.2)' },
   overtrading: { tone: 'down', color: DOWN, icon: '⚠', label: 'OVERTRADING', glow: 'rgba(239,68,68,.24)' },
-  caution: { tone: 'warn', color: WARN, icon: '!', label: 'BE CAREFUL', glow: 'rgba(245,158,11,.2)' },
+  caution: { tone: 'warn', color: WARN, icon: '!', label: 'BE CAREFUL', glow: 'rgba(194,242,58,.2)' },
 };
 const LVL: Record<string, { c: string; icon: string }> = { success: { c: UP, icon: '✓' }, info: { c: INFO, icon: 'ℹ' }, warn: { c: WARN, icon: '!' }, danger: { c: DOWN, icon: '⛔' } };
 
@@ -59,11 +59,11 @@ function Gauge({ g }: { g: GuardStatus }) {
       <line x1={x(0)} x2={x(0)} y1={y - 8} y2={y + th + 8} stroke="#fff" strokeOpacity={0.5} />
       {/* filled part from zero to the result */}
       <rect x={Math.min(x(0), mx)} y={y + 3} width={Math.abs(mx - x(0))} height={th - 6} rx={4} fill={col} />
-      <circle cx={mx} cy={y + th / 2} r={11} fill="#0a0e1f" stroke={col} strokeWidth={3} />
+      <circle cx={mx} cy={y + th / 2} r={11} fill="#060a10" stroke={col} strokeWidth={3} />
       <circle cx={mx} cy={y + th / 2} r={4} fill={col} />
       <g transform={`translate(${Math.min(W - 60, Math.max(60, mx))},${y - 20})`}>
         <rect x={-52} y={-18} width={104} height={24} rx={8} fill={col} /><path d="M-6,6 h12 l-6,7 z" fill={col} />
-        <text x={0} y={-1.5} textAnchor="middle" fontSize={14} fontWeight={800} fill="#0a0e1f">{money(net, true)}</text>
+        <text x={0} y={-1.5} textAnchor="middle" fontSize={14} fontWeight={800} fill="#060a10">{money(net, true)}</text>
       </g>
       <text x={L} y={y + th + 28} fontSize={13} fontWeight={700} fill={DOWN}>{loss ? `Loss limit ${money(-loss)}` : 'No loss limit'}</text>
       <text x={x(0)} y={y + th + 28} textAnchor="middle" fontSize={13} fill={MUT}>0</text>
@@ -142,7 +142,7 @@ export default function Guard() {
         right={<Toggle on={draft.enabled} onChange={(v) => { patch({ enabled: v }); put.mutate({ enabled: v }); }} label={draft.enabled ? 'Guard is on' : 'Guard is off'} />} />
 
       {/* ---- status hero ---- */}
-      <section className="relative overflow-hidden rounded-2xl border border-line p-5" style={{ background: `radial-gradient(900px 260px at 12% -20%, ${st.glow}, transparent 60%), #111830` }}>
+      <section className="relative overflow-hidden rounded-2xl border border-line p-5" style={{ background: `radial-gradient(900px 260px at 12% -20%, ${st.glow}, transparent 60%), #0c1420` }}>
         <div className="grid gap-6 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
           <div>
             <div className="flex items-center gap-3">

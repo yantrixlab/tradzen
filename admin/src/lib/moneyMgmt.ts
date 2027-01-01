@@ -28,15 +28,15 @@ export const DEFAULT_SETTINGS: MmSettings = {
 };
 
 export interface Theme { color: string; glow: string; icon: string; label: string; tone: 'up' | 'warn' | 'down' | 'mut' }
-const UP = '#22c55e', WARN = '#f59e0b', DOWN = '#ef4444', MUT = '#8a93b2';
+const UP = '#3ddc1f', WARN = '#c2f23a', DOWN = '#ef4444', MUT = '#8697ac';
 
 /** Colour and wording of the big card: green = go, amber = careful, red = stop. Reaching the daily target is a stop, but a happy one (green); no balance yet is neutral. */
 export function theme(status: MmStatus, kind: MmKind): Theme {
   if (kind === 'no_balance') return { color: MUT, glow: 'rgba(138,147,178,.16)', icon: '…', label: 'WAITING', tone: 'mut' };
-  if (kind === 'target') return { color: UP, glow: 'rgba(34,197,94,.22)', icon: '🎯', label: 'STOP - KEEP THE WIN', tone: 'up' };
+  if (kind === 'target') return { color: UP, glow: 'rgba(61,220,31,.22)', icon: '🎯', label: 'STOP - KEEP THE WIN', tone: 'up' };
   if (status === 'stop') return { color: DOWN, glow: 'rgba(239,68,68,.24)', icon: '⛔', label: 'STOP FOR TODAY', tone: 'down' };
-  if (status === 'careful') return { color: WARN, glow: 'rgba(245,158,11,.2)', icon: '!', label: 'CAREFUL', tone: 'warn' };
-  return { color: UP, glow: 'rgba(34,197,94,.2)', icon: '✓', label: 'GO', tone: 'up' };
+  if (status === 'careful') return { color: WARN, glow: 'rgba(194,242,58,.2)', icon: '!', label: 'CAREFUL', tone: 'warn' };
+  return { color: UP, glow: 'rgba(61,220,31,.2)', icon: '✓', label: 'GO', tone: 'up' };
 }
 
 /** How full a risk meter is: green below half, amber up to 80%, red beyond. */

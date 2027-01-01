@@ -134,7 +134,7 @@ export function SignalHistory({ strategyId }: { strategyId?: number }) {
                 const on = sort?.key === c.key;
                 return (
                   <th key={c.key} className={`th ${SECONDARY.includes(c.key) ? 'max-md:hidden' : ''}`} aria-sort={on ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'} title={`${c.title} - click to sort the whole list`}>
-                    <button className={`whitespace-nowrap uppercase tracking-wide hover:text-fg ${on ? 'text-[#c4b5fd]' : ''}`} onClick={() => clickSort(c)}>
+                    <button className={`whitespace-nowrap uppercase tracking-wide hover:text-fg ${on ? 'text-[#8fdcff]' : ''}`} onClick={() => clickSort(c)}>
                       {c.label}{on ? (sort.dir === 'asc' ? ' ▲' : ' ▼') : ''}</button></th>);
               })}</tr></thead>
               <tbody>

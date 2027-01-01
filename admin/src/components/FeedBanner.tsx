@@ -14,7 +14,7 @@ export function FeedBanner({ health }: { health: FeedHealth | undefined }) {
           <div className="text-sm font-semibold">{r.title}</div>
           <div className="mt-0.5 text-xs leading-relaxed text-mut">{r.detail}</div>
           {r.need ? <div className="mt-1.5 h-1.5 overflow-hidden rounded bg-line"><div className="h-full bg-acc" style={{ width: `${Math.min(100, (100 * (r.have ?? 0)) / r.need)}%` }} /></div> : null}
-          {r.fix && <div className="mt-1.5 rounded-lg bg-white/5 px-2.5 py-1.5 text-xs leading-relaxed"><b className="text-[#c4b5fd]">What to do:</b> {r.fix}</div>}
+          {r.fix && <div className="mt-1.5 rounded-lg bg-white/5 px-2.5 py-1.5 text-xs leading-relaxed"><b className="text-[#8fdcff]">What to do:</b> {r.fix}</div>}
         </div>))}
       {notes.length > 0 && (
         <details className="mt-2 text-xs"><summary className="cursor-pointer text-mut">Also good to know ({notes.length})</summary>

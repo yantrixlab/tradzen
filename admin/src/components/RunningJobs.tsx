@@ -96,10 +96,10 @@ export default function RunningJobs({ rail }: { rail: boolean }) {
   return (
     <div ref={box} className="relative px-2 pb-2">
       <button type="button" aria-expanded={open} aria-controls="running-jobs" onClick={() => setOpen(!open)} title={rail ? label : 'See what is running and stop it'}
-        className={`relative flex min-h-[44px] w-full items-center gap-2.5 rounded-lg border border-acc/50 bg-acc/10 px-3 py-2 text-left text-sm font-semibold text-[#c4b5fd] transition hover:bg-acc/20 lg:min-h-0 ${rail ? 'lg:justify-center lg:px-0' : ''}`}>
+        className={`relative flex min-h-[44px] w-full items-center gap-2.5 rounded-lg border border-acc/50 bg-acc/10 px-3 py-2 text-left text-sm font-semibold text-[#8fdcff] transition hover:bg-acc/20 lg:min-h-0 ${rail ? 'lg:justify-center lg:px-0' : ''}`}>
         <Spinner />
         <span className={`min-w-0 flex-1 truncate ${rail ? 'lg:hidden' : ''}`}>{label}</span>
-        <span className={`grid h-5 min-w-[1.25rem] place-items-center rounded-full bg-acc px-1 text-[11px] font-extrabold text-white ${rail ? 'lg:absolute lg:-right-1 lg:-top-1 lg:h-4 lg:min-w-[1rem] lg:text-[9px]' : ''}`} aria-hidden="true">{jobs.length}</span>
+        <span className={`grid h-5 min-w-[1.25rem] place-items-center rounded-full bg-acc2 px-1 text-[11px] font-extrabold text-white ${rail ? 'lg:absolute lg:-right-1 lg:-top-1 lg:h-4 lg:min-w-[1rem] lg:text-[9px]' : ''}`} aria-hidden="true">{jobs.length}</span>
         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className={`shrink-0 transition-transform ${open ? '' : 'rotate-180'} ${rail ? 'lg:hidden' : ''}`}><path d="M6 9l6 6 6-6" /></svg>
       </button>
       <span className="sr-only" role="status" aria-live="polite">{label}</span>
@@ -128,5 +128,5 @@ export function RunningChip({ onOpen }: { onOpen: () => void }) {
   if (!n) return null;
   return (
     <button type="button" onClick={onOpen} aria-label={`${headline(n)}: open the menu to see and stop them`}
-      className="mr-1 inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-acc/50 bg-acc/10 px-2.5 text-xs font-bold text-[#c4b5fd]"><Spinner size={14} />{n}</button>);
+      className="mr-1 inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-acc/50 bg-acc/10 px-2.5 text-xs font-bold text-[#8fdcff]"><Spinner size={14} />{n}</button>);
 }

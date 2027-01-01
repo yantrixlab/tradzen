@@ -10,7 +10,7 @@ import { NETWORKS, money, readImage, refProblem, type Catalog, type Order, type 
 
 const Crown = () => <svg viewBox="0 0 24 24" className="h-7 w-7" fill="currentColor" aria-hidden="true"><path d="M3 8l4.5 4L12 5l4.5 7L21 8l-2 10H5L3 8zm2.6 12h12.8v2H5.6z" /></svg>;
 const Tick = ({ className = 'h-3.5 w-3.5' }: { className?: string }) => <svg viewBox="0 0 24 24" className={className} fill="none" stroke="currentColor" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>;
-const Bolt = () => <svg viewBox="0 0 24 24" className="h-4 w-4 text-amber-400" fill="currentColor" aria-hidden="true"><path d="M13 2 4 14h6l-1 8 9-12h-6z" /></svg>;
+const Bolt = () => <svg viewBox="0 0 24 24" className="h-4 w-4 text-lime-400" fill="currentColor" aria-hidden="true"><path d="M13 2 4 14h6l-1 8 9-12h-6z" /></svg>;
 const Shield = () => <svg viewBox="0 0 24 24" className="h-4 w-4" fill="currentColor" aria-hidden="true"><path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5l-8-3zm-1 14-4-4 1.4-1.4L11 13.2l4.6-4.6L17 10l-6 6z" /></svg>;
 
 function Copy({ text }: { text: string }) {
@@ -18,7 +18,7 @@ function Copy({ text }: { text: string }) {
   return <button type="button" className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-[11px] font-semibold text-slate-200 hover:bg-white/10" onClick={async () => { try { await navigator.clipboard.writeText(text); setDone(true); setTimeout(() => setDone(false), 1500); } catch { /* clipboard blocked */ } }}>{done ? 'Copied ✓' : 'Copy'}</button>;
 }
 
-const kindTone = (k: string) => (k === 'usdt' ? 'bg-amber-500/15 text-amber-300' : k === 'upi' ? 'bg-sky-500/15 text-sky-300' : 'bg-slate-500/20 text-slate-300');
+const kindTone = (k: string) => (k === 'usdt' ? 'bg-lime-500/15 text-lime-300' : k === 'upi' ? 'bg-sky-500/15 text-sky-300' : 'bg-slate-500/20 text-slate-300');
 
 interface Props { plans: PlanOffer[]; initialPlanId: number | null; cat: Catalog; pending: Order | null; onClose: () => void }
 
@@ -79,8 +79,8 @@ export default function CheckoutModal({ plans, initialPlanId, cat, pending, onCl
         {/* left: what you get */}
         <aside className="relative flex flex-col gap-5 bg-gradient-to-b from-[#1b2540] via-[#0b1124] to-[#050914] p-6 md:p-8">
           <div className="flex items-center gap-4 md:block">
-            <div className="grid h-14 w-14 shrink-0 place-items-center rounded-2xl bg-gradient-to-br from-amber-300 to-orange-500 text-white shadow-[0_10px_30px_rgba(249,115,22,.45),inset_0_1px_0_rgba(255,255,255,.5)] md:h-16 md:w-16"><Crown /></div>
-            <h2 id="co-title" className="text-[26px] font-extrabold leading-[1.1] tracking-tight text-white md:mt-6 md:text-[34px]">Elevate Your <span className="block bg-gradient-to-r from-amber-300 to-orange-500 bg-clip-text text-transparent">Trading Edge</span></h2>
+            <div className="grid h-14 w-14 shrink-0 place-items-center rounded-2xl bg-gradient-to-br from-lime-300 to-green-500 text-white shadow-[0_10px_30px_rgba(0,213,192,.45),inset_0_1px_0_rgba(255,255,255,.5)] md:h-16 md:w-16"><Crown /></div>
+            <h2 id="co-title" className="text-[26px] font-extrabold leading-[1.1] tracking-tight text-white md:mt-6 md:text-[34px]">Elevate Your <span className="block bg-gradient-to-r from-lime-300 to-green-500 bg-clip-text text-transparent">Trading Edge</span></h2>
           </div>
           <div className="text-sm font-semibold text-slate-300">{plan.name} plan{price ? ` · ${price.days} days` : ''}</div>
           <ul className="hidden space-y-3.5 md:block">
@@ -152,7 +152,7 @@ export default function CheckoutModal({ plans, initialPlanId, cat, pending, onCl
                     <button type="button" className="mt-4 rounded-xl border border-white/15 bg-white/10 px-5 py-2.5 text-sm font-bold text-white hover:bg-white/15" onClick={onClose}>Close</button>
                   </div>
                 ) : pending ? (
-                  <div className="rounded-2xl border border-amber-500/40 bg-amber-500/10 p-4 text-sm text-amber-200">You already have a payment of <b>{money(pending.amount, pending.currency)}</b> waiting to be checked. You can send another one after it has been reviewed, or cancel it under <b>My payments</b>.</div>
+                  <div className="rounded-2xl border border-lime-500/40 bg-lime-500/10 p-4 text-sm text-lime-200">You already have a payment of <b>{money(pending.amount, pending.currency)}</b> waiting to be checked. You can send another one after it has been reviewed, or cancel it under <b>My payments</b>.</div>
                 ) : (
                   <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); setTouched(true); if (!problem && accept && !fileErr) submit.mutate(); }}>
                     {method.instructions && <div className="whitespace-pre-line rounded-2xl border border-white/10 bg-white/[.04] p-3.5 text-[13px] leading-relaxed text-slate-300">{method.instructions}</div>}

@@ -91,7 +91,7 @@ export default function Sweeps() {
             <Field label="Martingale (MTG)" hint="Off = judge plain trades by win rate. On = every losing trade is followed by up to N re-entries at a bigger stake, and each strategy is judged on its average profit per ladder.">
               <div className="flex items-center gap-2">
                 <div className="flex overflow-hidden rounded-lg border border-line">{[0, 1, 2, 3].map((s) => (
-                  <button key={s} type="button" className={`px-3 py-1 text-sm ${s === mtgSteps ? 'bg-acc text-white' : 'bg-panel2 text-mut hover:text-fg'}`} onClick={() => setMtgSteps(s)}>{s === 0 ? 'off' : `${s} step${s > 1 ? 's' : ''}`}</button>))}</div>
+                  <button key={s} type="button" className={`px-3 py-1 text-sm ${s === mtgSteps ? 'bg-acc2 text-white' : 'bg-panel2 text-mut hover:text-fg'}`} onClick={() => setMtgSteps(s)}>{s === 0 ? 'off' : `${s} step${s > 1 ? 's' : ''}`}</button>))}</div>
                 {mtgSteps > 0 && <label className="flex items-center gap-1 text-mut">stake ×<input className="input !w-16" type="number" min={1} max={10} step={0.1} value={mtgMult} onChange={(e) => setMtgMult(Math.min(10, Math.max(1, Number(e.target.value) || 2.2)))} /></label>}
               </div></Field>
             <Field label="Label (optional)"><input className="input" value={label} onChange={(e) => setLabel(e.target.value)} /></Field>

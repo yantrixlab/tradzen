@@ -50,6 +50,7 @@ import Features from './pages/Features';
 import Library from './pages/Library';
 import { Card, ErrorBox, Spinner } from './components/ui';
 import { ApiError } from './api';
+import mark from './assets/mark.png';
 
 type Role = Me['user']['role'];
 /** [path, label, icon, lowest role that may open it]. The server enforces the same rules on every API call (see backend/app/auth.py): hiding a menu is only a courtesy. */
@@ -153,8 +154,8 @@ function Shell({ me }: { me: Me }) {
       {!compact && <aside id="app-nav" aria-label="Main menu"
         className={`pt-safe pl-safe pb-safe fixed inset-y-0 left-0 z-50 flex w-72 max-w-[85vw] flex-col border-r border-line bg-panel2 shadow-2xl max-lg:transition-[transform,visibility] max-lg:duration-200 lg:visible lg:static lg:z-auto ${rail ? 'lg:w-14' : 'lg:w-56'} lg:max-w-none lg:translate-x-0 lg:shrink-0 lg:shadow-none ${menu ? 'visible translate-x-0' : 'invisible -translate-x-full'}`}>
         <div className={`flex items-center gap-2 px-4 py-3 lg:py-4 ${rail ? 'lg:flex-col lg:px-0' : ''}`}>
-          <div className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-gradient-to-br from-acc to-acc2 text-lg">⚡</div>
-          <div className={`flex-1 ${rail ? 'lg:hidden' : ''}`}><div className="font-bold leading-tight">Tradzen</div><div className="text-[10px] font-semibold uppercase tracking-widest text-mut">{role}</div></div>
+          <img src={mark} alt="" className="h-9 w-9 shrink-0 rounded-lg" />
+          <div className={`flex-1 ${rail ? 'lg:hidden' : ''}`}><div className="font-bold leading-tight">Trad<span className="text-up">z</span>en</div><div className="text-[10px] font-semibold uppercase tracking-widest text-mut">{role}</div></div>
           <button type="button" className="hidden h-8 w-8 place-items-center rounded-lg text-mut hover:bg-panel hover:text-fg lg:grid" aria-label={rail ? 'Expand the menu' : 'Collapse the menu to icons'} title={rail ? 'Expand the menu' : 'Collapse the menu to icons'} aria-pressed={rail} onClick={() => setRail(!rail)}>
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{rail ? <path d="M9 6l6 6-6 6" /> : <path d="M15 6l-6 6 6 6" />}</svg>
           </button>

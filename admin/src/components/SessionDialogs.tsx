@@ -53,7 +53,7 @@ export function SessionDialogs({ enabled }: { enabled: boolean }) {
   if (!dlg) return null;
   const start = dlg.kind === 'start';
   const stats = dlg.kind === 'end' ? dlg.summary?.stats : null;
-  const glow = start ? '244, 63, 94' : '139, 92, 246';
+  const glow = start ? '244, 63, 94' : '23, 168, 255';
   const go = () => { setDlg(null); nav('/sessions' + (isPanel() ? window.location.search : '')); };
   return (
     <div className="dlg-back fixed inset-0 z-[300] grid place-items-center bg-black/60 p-4 backdrop-blur-sm" onMouseDown={(e) => { if (e.target === e.currentTarget) setDlg(null); }}>
@@ -78,7 +78,7 @@ export function SessionDialogs({ enabled }: { enabled: boolean }) {
           {!start && stats && stats.total > 0 && <div className="mt-4 flex justify-center rounded-xl border border-line bg-panel2 px-4 py-3"><SessionTally stats={stats} /></div>}
           <div className="mt-6 grid grid-cols-2 gap-2.5">
             <button className="btn justify-center" onClick={() => setDlg(null)}>{start ? 'Not now' : 'Close'}</button>
-            <button ref={primary} className="btn btn-primary justify-center font-bold" onClick={go} style={start ? { boxShadow: '0 0 18px rgba(139,92,246,0.5)' } : undefined}>{start ? 'Join the session' : 'See the results'}</button>
+            <button ref={primary} className="btn btn-primary justify-center font-bold" onClick={go} style={start ? { boxShadow: '0 0 18px rgba(23,168,255,0.5)' } : undefined}>{start ? 'Join the session' : 'See the results'}</button>
           </div>
         </div>
       </div>

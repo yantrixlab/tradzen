@@ -76,7 +76,7 @@ function OpSlot({ op, onChange }: { op: Op; onChange: (o: Op) => void }) {
   const drop = useDrop((p) => p.t === 'op', (p) => p.t === 'op' && onChange(p.op));
   return (
     <div {...drop.props} className={`rounded-lg border border-line bg-bg px-1.5 py-1 ${dropRing(drop)}`}>
-      <select className="bg-transparent text-sm font-semibold text-[#c4b5fd] outline-none" value={op} onChange={(e) => onChange(e.target.value as Op)}>
+      <select className="bg-transparent text-sm font-semibold text-[#8fdcff] outline-none" value={op} onChange={(e) => onChange(e.target.value as Op)}>
         {OPS.map((o) => <option key={o.op} value={o.op}>{o.label}</option>)}
       </select>
     </div>
@@ -118,7 +118,7 @@ function ClauseRow({ c, onChange, onRemove, prefix }: { c: Clause; onChange: (c:
         <span className="ml-auto flex items-center gap-1">
           {m?.error ? <span className="chip border-down/40 text-down" title={m.error}>error</span>
             : hits !== null ? <span className="chip border-line text-mut" title="how many of the charted candles this is true on">{hits}/{n}</span> : null}
-          <button className={`btn btn-sm ${pinnedKey === key ? 'border-acc text-[#c4b5fd]' : ''}`} title="Show where this is true on the chart (click to keep it shown)" disabled={!text} onClick={() => pin(mine)}>👁</button>
+          <button className={`btn btn-sm ${pinnedKey === key ? 'border-acc text-[#8fdcff]' : ''}`} title="Show where this is true on the chart (click to keep it shown)" disabled={!text} onClick={() => pin(mine)}>👁</button>
           <button className="btn btn-sm btn-danger" title="Remove this condition" onClick={onRemove}>✕</button>
         </span>
       </div>
@@ -172,13 +172,13 @@ export function ConditionEditor({ value, onChange, side, prefix, title, onExprs,
         <span className={`text-sm font-extrabold ${side === 'call' ? 'text-up' : 'text-down'}`}>{side === 'call' ? '▲ BUY / CALL when' : '▼ SELL / PUT when'}</span>
         {g.clauses.length > 1 && (
           <span className="inline-flex overflow-hidden rounded-lg border border-line text-xs">
-            {(['and', 'or'] as const).map((md) => <button key={md} className={`px-2 py-1 ${g.mode === md ? 'bg-acc text-white' : 'bg-panel2 text-mut hover:text-fg'}`} onClick={() => update({ ...g, mode: md })}>{md === 'and' ? 'ALL of these' : 'ANY of these'}</button>)}
+            {(['and', 'or'] as const).map((md) => <button key={md} className={`px-2 py-1 ${g.mode === md ? 'bg-acc2 text-white' : 'bg-panel2 text-mut hover:text-fg'}`} onClick={() => update({ ...g, mode: md })}>{md === 'and' ? 'ALL of these' : 'ANY of these'}</button>)}
           </span>
         )}
         <span className="ml-auto flex items-center gap-1">
           {m?.error ? <span className="chip border-down/40 text-down" title={m.error}>error</span>
             : hits !== null && whole ? <span className="chip border-line text-mut" title={`${sideName} fires on this many of the ${n} charted candles`}>fires on {hits}/{n}</span> : null}
-          <button className={`btn btn-sm ${pinnedKey === prefix ? 'border-acc text-[#c4b5fd]' : ''}`} disabled={!whole} title="Show the whole condition on the chart (click to keep it shown)" onClick={() => pin(mine)}>👁</button>
+          <button className={`btn btn-sm ${pinnedKey === prefix ? 'border-acc text-[#8fdcff]' : ''}`} disabled={!whole} title="Show the whole condition on the chart (click to keep it shown)" onClick={() => pin(mine)}>👁</button>
           <button className="btn btn-sm" onClick={() => setTextMode(!textMode)}>{textMode ? 'Back to blocks' : 'Edit as text'}</button>
         </span>
       </div>

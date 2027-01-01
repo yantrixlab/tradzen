@@ -4,7 +4,7 @@ import { PointerEvent, ReactNode, useState } from 'react';
 import { useBoxWidth } from '../lib/useBoxWidth';
 import { short, ticks, WEEKDAYS } from '../lib/botStats';
 
-const UP = '#22c55e', DOWN = '#ef4444', GRID = '#1e2747', ZERO = '#3a4470', MUT = '#8a93b2', PANEL = '#111830';
+const UP = '#3ddc1f', DOWN = '#ef4444', GRID = '#18283a', ZERO = '#3a4470', MUT = '#8697ac', PANEL = '#0c1420';
 
 export const Legend = ({ items }: { items: [string, string][] }) => (
   <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-mut">
@@ -154,7 +154,7 @@ export function RateBar({ rate, need }: { rate: number | null; need: number | nu
   return (
     <span className="flex items-center gap-2" title={need === null ? undefined : `break-even ${(need * 100).toFixed(1)}%`}>
       <span className="relative h-2 w-20 overflow-hidden rounded-full bg-panel2 sm:w-28" aria-hidden="true">
-        <span className="absolute inset-y-0 left-0 rounded-full" style={{ width: `${rate * 100}%`, background: need !== null && rate >= need ? UP : '#8b5cf6' }} />
+        <span className="absolute inset-y-0 left-0 rounded-full" style={{ width: `${rate * 100}%`, background: need !== null && rate >= need ? UP : '#17a8ff' }} />
         {need !== null && <span className="absolute inset-y-0 w-0.5 bg-fg" style={{ left: `${need * 100}%` }} />}
       </span>
       <span className="tabular-nums">{(rate * 100).toFixed(0)}%</span>
@@ -182,7 +182,7 @@ export function HeatMap({ cells, money }: { cells: { dow: number; hour: number; 
             ...Array.from({ length: 24 }, (_, h) => {
               const c = by.get(`${d}-${h}`), k = c ? Math.abs(c.net) / max : 0;
               return <button key={`${d}-${h}`} type="button" aria-label={read(d, h)} title={read(d, h)} onMouseEnter={() => setAt(read(d, h))} onFocus={() => setAt(read(d, h))}
-                className="h-6 rounded-[3px] border border-transparent hover:border-fg/60" style={{ background: !c ? '#0d1328' : c.net >= 0 ? `rgba(34,197,94,${0.18 + 0.82 * k})` : `rgba(239,68,68,${0.18 + 0.82 * k})` }} />;
+                className="h-6 rounded-[3px] border border-transparent hover:border-fg/60" style={{ background: !c ? '#09101a' : c.net >= 0 ? `rgba(61,220,31,${0.18 + 0.82 * k})` : `rgba(239,68,68,${0.18 + 0.82 * k})` }} />;
             }),
           ])}
         </div>
@@ -206,7 +206,7 @@ export function RateColumns({ rows, overall, height = 230 }: { rows: { k: number
           const cx = slot * i + slot / 2;
           return (
             <g key={r.k}>
-              <rect x={cx - bar / 2} y={sy(rates[i])} width={bar} height={sy(0) - sy(rates[i])} rx="4" fill="#8b5cf6" opacity={r.n < 30 ? 0.5 : 1}><title>{`After ${r.k} in a row: ${r.wins} of ${r.n} won`}</title></rect>
+              <rect x={cx - bar / 2} y={sy(rates[i])} width={bar} height={sy(0) - sy(rates[i])} rx="4" fill="#17a8ff" opacity={r.n < 30 ? 0.5 : 1}><title>{`After ${r.k} in a row: ${r.wins} of ${r.n} won`}</title></rect>
               <text x={cx} y={sy(rates[i]) - 5} fill="#e5e9f5" fontSize="12" fontWeight="700" textAnchor="middle">{(rates[i] * 100).toFixed(0)}%</text>
               <text x={cx} y={H - 22} fill={MUT} fontSize="11" textAnchor="middle">{r.k} {slot > 56 ? (r.k === 1 ? 'loss' : 'losses') : 'L'}</text>
               <text x={cx} y={H - 8} fill={MUT} fontSize="10" textAnchor="middle">{r.wins}{slot > 56 ? ' of ' : '/'}{r.n}</text>

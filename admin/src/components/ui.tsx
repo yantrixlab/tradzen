@@ -26,7 +26,7 @@ export const Stat = ({ label, value, sub, tone }: { label: string; value: ReactN
 
 const TONES: Record<string, string> = {
   up: 'border-up/40 bg-up/10 text-up', down: 'border-down/40 bg-down/10 text-down', warn: 'border-warn/40 bg-warn/10 text-warn',
-  acc: 'border-acc/50 bg-acc/15 text-[#c4b5fd]', mut: 'border-line bg-panel2 text-mut',
+  acc: 'border-acc/50 bg-acc/15 text-[#8fdcff]', mut: 'border-line bg-panel2 text-mut',
 };
 export const Badge = ({ tone = 'mut', children, title }: { tone?: string; children: ReactNode; title?: string }) => (
   <span className={`chip ${TONES[tone] ?? TONES.mut}`} title={title}>{children}</span>
@@ -51,7 +51,7 @@ export const VerdictBadge = ({ settled, lo, hi, be }: { settled: number; lo: num
 
 /** small green bubble with the number of streaming pairs, pinned to the top-right corner of a (relative) tab button; hidden when 0 */
 export const StreamBubble = ({ n }: { n: number }) => n > 0 ? (
-  <span title={`${n} streaming now`} className="absolute -right-1.5 -top-2 grid h-5 min-w-5 place-items-center rounded-full border-2 border-bg bg-up px-1 text-[11px] font-bold leading-none text-[#04210f] shadow-[0_0_8px_#22c55e99]">{n}</span>
+  <span title={`${n} streaming now`} className="absolute -right-1.5 -top-2 grid h-5 min-w-5 place-items-center rounded-full border-2 border-bg bg-up px-1 text-[11px] font-bold leading-none text-[#04210f] shadow-[0_0_8px_#3ddc1f99]">{n}</span>
 ) : null;
 
 export const Spinner = ({ label = 'Loading…' }: { label?: string }) => <div className="p-6 text-center text-mut">{label}</div>;

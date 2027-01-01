@@ -40,5 +40,13 @@ const wait = () => new Promise((r) => setTimeout(r, 10));
   ws.send('42["whatever",{}]'); assert.deepStrictEqual(ws.sent, ['42["whatever",{}]']);
   // housekeeping frames are ignored
   text('2'); text('0{"sid":"x"}');
+  // which account the page says it is on: the one number, never the session beside it
+  const before = posted.length;
+  ws.send('42["authorization",{"session":"SECRETSESSION","isDemo":0,"tournamentId":0}]');
+  ws.send('42["account/change",{"demo":1,"tournamentId":0}]');
+  ws.send('42["authorization",{"session":"SECRETSESSION"}]');
+  await wait();
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(posted.slice(before).map((p) => [p.kind, p.n, p.d]))), [['account', 'authorization', { isDemo: 0 }], ['account', 'account/change', { isDemo: 1 }]]);
+  assert(!JSON.stringify(posted).includes('SECRET'), 'the session stays in the page');
   console.log('bot-hook tests passed');
 })().catch((e) => { console.error(e); process.exit(1); });

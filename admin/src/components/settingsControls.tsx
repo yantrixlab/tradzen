@@ -28,7 +28,7 @@ export function Num({ value, onChange, prefix, suffix, min = 0, max, step = 1, d
 export function Seg<T extends string>({ value, options, onChange, label }: { value: T; options: [T, string][]; onChange: (v: T) => void; label: string }) {
   return (
     <div className="inline-flex overflow-hidden rounded-lg border border-line" role="group" aria-label={label}>
-      {options.map(([k, l]) => <button key={k} type="button" className={`px-2.5 py-1.5 text-xs font-semibold transition ${value === k ? 'bg-acc text-white' : 'bg-panel2 text-mut hover:text-fg'}`} onClick={() => onChange(k)}>{l}</button>)}
+      {options.map(([k, l]) => <button key={k} type="button" className={`px-2.5 py-1.5 text-xs font-semibold transition ${value === k ? 'bg-acc2 text-white' : 'bg-panel2 text-mut hover:text-fg'}`} onClick={() => onChange(k)}>{l}</button>)}
     </div>
   );
 }

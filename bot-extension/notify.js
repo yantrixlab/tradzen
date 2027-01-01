@@ -16,7 +16,7 @@
   .stack.tc { top: 76px; left: 50%; transform: translateX(-50%); flex-wrap: wrap; align-items: flex-start; justify-content: center; }
   .stack.tr { top: 76px; right: 12px; flex-direction: row-reverse; flex-wrap: wrap; align-items: flex-start; }
   /* glossy glass card, tinted by the direction (green = call, red = put), with a sheen, a curved glow at the bottom and a faint candle backdrop */
-  .card { flex: none; width: 344px; max-width: calc(100vw - 24px); pointer-events: auto; position: relative; overflow: hidden; border-radius: 22px; --c: #22c55e; --cs: rgba(34,197,94,.24);
+  .card { flex: none; width: 344px; max-width: calc(100vw - 24px); pointer-events: auto; position: relative; overflow: hidden; border-radius: 22px; --c: #3ddc1f; --cs: rgba(61,220,31,.24);
           background: radial-gradient(120% 70% at 0% 0%, color-mix(in srgb, var(--c) 26%, transparent), transparent 62%), linear-gradient(180deg, color-mix(in srgb, var(--c) 9%, #0b1124), #070a15);
           border: 1px solid color-mix(in srgb, var(--c) 58%, transparent);
           box-shadow: 0 24px 64px rgba(0,0,0,.65), 0 0 0 1px rgba(0,0,0,.5), 0 0 36px var(--cs), inset 0 1px 0 rgba(255,255,255,.16), inset 0 0 30px color-mix(in srgb, var(--c) 10%, transparent);
@@ -27,17 +27,18 @@
                  border-top: 2px solid color-mix(in srgb, var(--c) 70%, transparent); box-shadow: 0 -10px 28px color-mix(in srgb, var(--c) 30%, transparent); opacity: .5; }
   .card.put { --c: #ef4444; --cs: rgba(239,68,68,.24); }
   .card.out { animation: out .28s ease-in both; }
-  .card.win { --c: #22c55e; } .card.loss { --c: #ef4444; } .card.draw { --c: #94a3b8; --cs: rgba(148,163,184,.12); }
+  .card.win { --c: #3ddc1f; } .card.loss { --c: #ef4444; } .card.draw { --c: #94a3b8; --cs: rgba(148,163,184,.12); }
   .bgc { position: absolute; left: 0; right: 0; bottom: 0; width: 100%; height: 86px; z-index: 0; pointer-events: none; opacity: .2; }
   .bgc rect, .bgc line { fill: var(--c); stroke: var(--c); }
   .accent { height: 3px; background: linear-gradient(90deg, var(--c), transparent 85%); position: relative; z-index: 2; }
   .pad { position: relative; z-index: 2; padding: 13px 16px 11px; }
   .top { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
   .brand { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 800; letter-spacing: .1em; color: #e3e8fb; }
-  .brand svg { width: 14px; height: 14px; fill: #fb923c; filter: drop-shadow(0 0 4px rgba(251,146,60,.7)); }
+  .brand .mark { width: 18px; height: 18px; border-radius: 5px; }
+  .brand svg { width: 14px; height: 14px; fill: #c2f23a; filter: drop-shadow(0 0 4px rgba(194,242,58,.7)); }
   .tier { font-size: 10px; font-weight: 800; letter-spacing: .08em; padding: 3px 9px; border-radius: 999px; border: 1px solid; }
-  .tier.A { color: #ddd6fe; border-color: rgba(139,92,246,.7); background: linear-gradient(180deg, rgba(139,92,246,.34), rgba(139,92,246,.14)); box-shadow: inset 0 1px 0 rgba(255,255,255,.16); }
-  .tier.B { color: #fde68a; border-color: rgba(245,158,11,.6); background: linear-gradient(180deg, rgba(245,158,11,.26), rgba(245,158,11,.1)); box-shadow: inset 0 1px 0 rgba(255,255,255,.14); }
+  .tier.A { color: #c9edff; border-color: rgba(23,168,255,.7); background: linear-gradient(180deg, rgba(23,168,255,.34), rgba(23,168,255,.14)); box-shadow: inset 0 1px 0 rgba(255,255,255,.16); }
+  .tier.B { color: #e9fbb0; border-color: rgba(194,242,58,.6); background: linear-gradient(180deg, rgba(194,242,58,.26), rgba(194,242,58,.1)); box-shadow: inset 0 1px 0 rgba(255,255,255,.14); }
   .live { margin-left: auto; display: flex; align-items: center; gap: 6px; font-size: 11px; color: #b4bcd9; letter-spacing: .06em; }
   .live i { width: 8px; height: 8px; border-radius: 50%; background: var(--c); box-shadow: 0 0 8px var(--c); animation: pulse 1.6s infinite; }
   .sig { display: inline-flex; align-items: flex-end; gap: 2px; height: 13px; margin-left: 2px; }
@@ -75,7 +76,7 @@
   .more { all: unset; box-sizing: border-box; cursor: pointer; width: 100%; display: flex; align-items: center; justify-content: center; gap: 7px; padding: 6px 0 3px;
           color: #aab2d0; font-size: 12px; font-weight: 700; letter-spacing: .03em; }
   .more .ic { display: inline-grid; place-items: center; width: 15px; height: 15px; border-radius: 50%; border: 1.5px solid currentColor; font-size: 9px; font-weight: 800; line-height: 1; }
-  .more:hover { color: #fff; } .more:focus-visible { outline: 2px solid #8b5cf6; outline-offset: 2px; border-radius: 6px; }
+  .more:hover { color: #fff; } .more:focus-visible { outline: 2px solid #17a8ff; outline-offset: 2px; border-radius: 6px; }
   .more .car { display: inline-block; transition: transform .2s; } .card.open .more .car { transform: rotate(180deg); }
   .details { display: none; padding-top: 8px; } .card.open .details { display: block; }
   .chip { font-size: 12px; font-weight: 700; padding: 4px 10px; border-radius: 11px; background: linear-gradient(180deg, rgba(255,255,255,.1), rgba(255,255,255,.04)); color: #d3d9ee; border: 1px solid rgba(255,255,255,.12); box-shadow: inset 0 1px 0 rgba(255,255,255,.08); }
@@ -90,9 +91,9 @@
   .acc .t { flex: 1; min-width: 0; } .acc .l { font-size: 9.5px; letter-spacing: .09em; color: #7f88ac; font-weight: 700; }
   .acc .v { font-size: 13px; font-weight: 700; margin-top: 1px; } .acc .v small { font-weight: 500; color: #9aa3c4; }
   .badge { flex: none; font-size: 10px; font-weight: 800; letter-spacing: .05em; padding: 4px 8px; border-radius: 8px; white-space: nowrap; }
-  .badge.good { color: #86efac; background: rgba(34,197,94,.14); } .badge.bad { color: #fca5a5; background: rgba(239,68,68,.14); }
-  .badge.mid { color: #cbd5e1; background: rgba(148,163,184,.14); } .badge.wait { color: #fcd34d; background: rgba(245,158,11,.14); }
-  .chip.strat { color: #c4b5fd; background: rgba(139,92,246,.12); border-color: rgba(139,92,246,.3); max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .badge.good { color: #86efac; background: rgba(61,220,31,.14); } .badge.bad { color: #fca5a5; background: rgba(239,68,68,.14); }
+  .badge.mid { color: #cbd5e1; background: rgba(148,163,184,.14); } .badge.wait { color: #e2fa96; background: rgba(194,242,58,.14); }
+  .chip.strat { color: #8fdcff; background: rgba(23,168,255,.12); border-color: rgba(23,168,255,.3); max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .also { font-size: 11px; color: #9aa3c4; margin: -2px 0 10px; } .also b { color: #cbd2ee; font-weight: 700; }
   .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
   .chips .f { font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 8px; background: rgba(255,255,255,.05); color: #cbd2ee; }
@@ -107,11 +108,11 @@
   .result .det { color: #cbd2ee; font-size: 12px; flex: 1; min-width: 0; }
   .result .rec { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: -2px; padding-top: 9px; border-top: 1px solid color-mix(in srgb, var(--c) 28%, transparent); font-size: 11.5px; color: #b8c0dc; }
   .result .rec b { color: #fff; font-weight: 800; }
-  .result .rec .v { font-size: 13px; font-weight: 800; } .result .rec .v.good { color: #86efac; } .result .rec .v.bad { color: #fca5a5; } .result .rec .v.mid { color: #e2e8f0; } .result .rec .v.wait { color: #fcd34d; }
+  .result .rec .v { font-size: 13px; font-weight: 800; } .result .rec .v.good { color: #86efac; } .result .rec .v.bad { color: #fca5a5; } .result .rec .v.mid { color: #e2e8f0; } .result .rec .v.wait { color: #e2fa96; }
   .result .rec .nm { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   /* trading guard card */
-  .card.g-success { --c: #22c55e; --cs: rgba(34,197,94,.16); } .card.g-info { --c: #38bdf8; --cs: rgba(56,189,248,.14); }
-  .card.g-warn { --c: #f59e0b; --cs: rgba(245,158,11,.16); } .card.g-danger { --c: #ef4444; --cs: rgba(239,68,68,.2); }
+  .card.g-success { --c: #3ddc1f; --cs: rgba(61,220,31,.16); } .card.g-info { --c: #38bdf8; --cs: rgba(56,189,248,.14); }
+  .card.g-warn { --c: #c2f23a; --cs: rgba(194,242,58,.16); } .card.g-danger { --c: #ef4444; --cs: rgba(239,68,68,.2); }
   .card.g-danger { animation: in .42s cubic-bezier(.18,.9,.28,1.15) both, shake .5s .45s 1; }
   .lvl { font-size: 10px; font-weight: 800; letter-spacing: .08em; padding: 2px 7px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--c) 55%, transparent); color: var(--c); background: color-mix(in srgb, var(--c) 14%, transparent); }
   .gmain { display: flex; gap: 11px; align-items: flex-start; margin: 4px 0 8px; }
@@ -126,7 +127,7 @@
   .dlg { --dc: #f43f5e; width: 410px; max-width: 100%; text-align: center; overflow: hidden; border-radius: 22px; position: relative;
          background: linear-gradient(180deg, #1a2140, #0b0f20); border: 1px solid color-mix(in srgb, var(--dc) 55%, transparent);
          box-shadow: 0 30px 90px rgba(0,0,0,.65), 0 0 0 1px rgba(0,0,0,.5), 0 0 64px color-mix(in srgb, var(--dc) 32%, transparent); animation: dlgin .4s cubic-bezier(.18,.9,.28,1.15) both; }
-  .dlg.end { --dc: #8b5cf6; }
+  .dlg.end { --dc: #17a8ff; }
   .dlg .top3 { height: 3px; background: linear-gradient(90deg, transparent, var(--dc), transparent); }
   .dlg .body { padding: 22px 26px 22px; }
   .dlg .ic { position: relative; width: 66px; height: 66px; margin: 0 auto 14px; display: grid; place-items: center; }
@@ -141,15 +142,15 @@
   .dlg h2 { margin: 0; font-size: 20px; font-weight: 900; letter-spacing: -.01em; color: #fff; }
   .dlg .who { display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 7px; color: #c5cbe6; font-weight: 700; }
   .dlg .who span { font-size: 10px; font-weight: 800; letter-spacing: .08em; padding: 2px 8px; border-radius: 999px; border: 1px solid rgba(255,255,255,.18); color: #9aa3c4; }
-  .dlg .who span.prem { color: #fbbf24; border-color: rgba(245,158,11,.55); background: rgba(245,158,11,.1); }
+  .dlg .who span.prem { color: #d4f75e; border-color: rgba(194,242,58,.55); background: rgba(194,242,58,.1); }
   .dlg p { margin: 12px auto 0; max-width: 300px; font-size: 12.5px; color: #aab2d0; }
   .dlg .res { display: flex; justify-content: center; gap: 8px; margin-top: 14px; }
   .dlg .res .m { min-width: 70px; text-align: center; }
   .dlg .btns { display: grid; grid-template-columns: 1fr 1.4fr; gap: 10px; margin-top: 20px; }
   .dlg button { all: unset; box-sizing: border-box; cursor: pointer; text-align: center; padding: 11px 12px; border-radius: 12px; font-weight: 800; font-size: 13px; color: #cbd2ee;
                 border: 1px solid rgba(255,255,255,.14); background: rgba(255,255,255,.05); }
-  .dlg button:hover { background: rgba(255,255,255,.1); color: #fff; } .dlg button:focus-visible { outline: 2px solid #8b5cf6; outline-offset: 2px; }
-  .dlg button.go { color: #fff; border-color: #8b5cf6; background: linear-gradient(145deg, #8b5cf6, #6d4ae0); box-shadow: 0 0 22px rgba(139,92,246,.5); }
+  .dlg button:hover { background: rgba(255,255,255,.1); color: #fff; } .dlg button:focus-visible { outline: 2px solid #17a8ff; outline-offset: 2px; }
+  .dlg button.go { color: #fff; border-color: #17a8ff; background: linear-gradient(145deg, #17a8ff, #0a74d9); box-shadow: 0 0 22px rgba(23,168,255,.5); }
   .dlg button.go:hover { filter: brightness(1.1); }
   .dlg .auto { position: absolute; left: 0; bottom: 0; height: 3px; background: var(--dc); opacity: .75; transform-origin: left; }
   @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
@@ -173,6 +174,7 @@
   const pct = (x) => (x * 100).toFixed(1) + '%';
   const TFN = { 60: '1 min', 300: '5 min', 900: '15 min' };
   const C = 2 * Math.PI * 25;
+  const MARK = '<canvas class="mark" aria-hidden="true"></canvas>';
   const BOLT = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4 14h6l-1 8 9-12h-6z"/></svg>';
   const HOUR = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12M6 21h12M7 3c0 5 4 6 5 9-1 3-5 4-5 9M17 3c0 5-4 6-5 9 1 3 5 4 5 9"/></svg>';
   // a faint row of candles behind the card (decoration only; an inline SVG, so the page's CSP cannot block it)
@@ -230,7 +232,7 @@
     return `
       ${CANDLES}
       <div class="pad">
-        <div class="top"><span class="brand">${BOLT}${sess ? 'LIVE SESSION' : 'TRADZEN'}</span><span class="tier ${esc(ev.tier)}">${sess ? (ev.session_tier === 'premium' ? 'PREMIUM' : 'SESSION') : 'TIER ' + esc(ev.tier)}</span>
+        <div class="top"><span class="brand">${sess ? BOLT : MARK}${sess ? 'LIVE SESSION' : 'TRADZEN'}</span><span class="tier ${esc(ev.tier)}">${sess ? (ev.session_tier === 'premium' ? 'PREMIUM' : 'SESSION') : 'TIER ' + esc(ev.tier)}</span>
           <span class="live"><i></i>LIVE</span>${sig}<button class="x" title="Dismiss" aria-label="Dismiss">×</button></div>
         <div class="main">
           <div class="arrow"><svg viewBox="0 0 24 24" aria-hidden="true">${call ? '<path d="M12 4 22 19H2z"/>' : '<path d="M12 20 2 5h20z"/>'}</svg></div>
@@ -293,6 +295,7 @@
     el.className = 'card ' + (ev.direction === 'CALL' ? 'call' : 'put');
     el.setAttribute('role', 'alert');
     el.innerHTML = signalHtml(ev);
+    { const m = el.querySelector('canvas.mark'); if (m && window.TZB_MARK) window.TZB_MARK(m); }
     el.querySelector('.x').addEventListener('click', () => dismiss(ev.id));
     el.querySelector('.more').addEventListener('click', () => setDetails(!detailsOpen));
     paintDetails(el);
@@ -300,7 +303,7 @@
     // The card counts down to the candle's end on the server's clock. A live session's signal is sent by hand at any moment, so `ev.now` is the server's clock at that moment and
     // `skew` (server clock minus this computer's, measured by the worker on every answer) is the better offset: it does not include the seconds the event spent on its way here.
     const offset = ev.session_id != null && skew !== null ? skew : ev.now ? ev.now - Date.now() / 1000 : 0;
-    cards.set(ev.id, { el, ev, offset, dismissAt: ev.expire_t + 25 });
+    cards.set(ev.id, { el, ev, offset, dismissAt: ev.brief ? Date.now() / 1000 + 10 : ev.expire_t + 25 });       // (brief: a signal that cannot be traded goes by itself)
     const sk = [...cards.keys()].filter((k) => !cards.get(k).guard);
     while (sk.length > 3) dismiss(sk.shift());
     start();

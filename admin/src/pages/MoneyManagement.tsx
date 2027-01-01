@@ -10,7 +10,7 @@ import {
   clampSettings, dots, LEVEL_COLOR, meterLevel, MmSettings, MmWhat, MoneyMgmt as Data, presetOf, PRESETS, share, stakePct, streakText, theme,
 } from '../lib/moneyMgmt';
 
-const UP = '#22c55e', DOWN = '#ef4444', WARN = '#f59e0b';
+const UP = '#3ddc1f', DOWN = '#ef4444', WARN = '#c2f23a';
 const noAccount = ({ account: _a, ...rest }: MmSettings) => rest;                      // eslint-disable-line @typescript-eslint/no-unused-vars
 
 /** A thin bar with a label above it: how much of a limit is used (green, amber from half, red from 80%). */
@@ -96,7 +96,7 @@ export default function MoneyManagement() {
         </>} />
 
       {/* ---- the answer ---- */}
-      <section className="relative overflow-hidden rounded-2xl border p-4 sm:p-6" style={{ borderColor: `${th.color}55`, background: `radial-gradient(900px 300px at 10% -25%, ${th.glow}, transparent 62%), #111830` }} aria-live="polite">
+      <section className="relative overflow-hidden rounded-2xl border p-4 sm:p-6" style={{ borderColor: `${th.color}55`, background: `radial-gradient(900px 300px at 10% -25%, ${th.glow}, transparent 62%), #0c1420` }} aria-live="polite">
         <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,440px)] lg:gap-8">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">

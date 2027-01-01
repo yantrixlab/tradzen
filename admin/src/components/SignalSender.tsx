@@ -81,12 +81,12 @@ export function SignalSender({ any = false, showList = true }: { any?: boolean; 
     area_lo: lo === '' ? null : Number(lo), area_hi: hi === '' ? null : Number(hi), area_label: label, note,
   });
   const call = dir === 'CALL';
-  const accent = call ? '#22c55e' : '#ef4444';
+  const accent = call ? '#3ddc1f' : '#ef4444';
   const fill = () => { if (last) { setLo(String(last.l)); setHi(String(last.h)); } };
   const chips = [2, 3, 5, 10, 15].map((k) => here + k * tf).filter((t) => t - here <= MAX_AHEAD);
   const modeCard = (m: EntryMode, title: string, sub: React.ReactNode, hint: string) => (
     <button key={m} type="button" onClick={() => setMode(m)} title={hint}
-      className={`rounded-xl border px-3 py-2 text-left transition ${mode === m ? 'border-acc bg-acc/15 shadow-[0_0_0_1px_rgba(139,92,246,0.5)]' : 'border-line bg-panel2 hover:border-acc/60'}`}>
+      className={`rounded-xl border px-3 py-2 text-left transition ${mode === m ? 'border-acc bg-acc/15 shadow-[0_0_0_1px_rgba(23,168,255,0.5)]' : 'border-line bg-panel2 hover:border-acc/60'}`}>
       <div className="flex items-center justify-between text-[13px] font-bold">{title}{m === 'current' && <span className="rounded bg-rose-500/20 px-1 text-[9px] font-extrabold tracking-wider text-rose-300">NOW</span>}</div>
       <div className="mt-0.5 text-[11px] text-mut">{sub}</div>
     </button>
@@ -109,11 +109,11 @@ export function SignalSender({ any = false, showList = true }: { any?: boolean; 
       <div className="space-y-3.5 p-3 sm:p-4">
         <div className="grid grid-cols-2 gap-2.5">
           {(['CALL', 'PUT'] as const).map((x) => {
-            const on = dir === x, c = x === 'CALL' ? '#22c55e' : '#ef4444';
+            const on = dir === x, c = x === 'CALL' ? '#3ddc1f' : '#ef4444';
             return (
               <button key={x} type="button" onClick={() => setDir(x)} aria-pressed={on}
                 className="rounded-xl border py-3 text-lg font-extrabold tracking-wide transition active:scale-[0.98]"
-                style={on ? { borderColor: c, background: `${c}26`, color: c, boxShadow: `0 0 20px ${c}40` } : { borderColor: 'var(--line, #1f2747)', color: '#8a93b2', background: 'transparent' }}>
+                style={on ? { borderColor: c, background: `${c}26`, color: c, boxShadow: `0 0 20px ${c}40` } : { borderColor: 'var(--line, #1f2747)', color: '#8697ac', background: 'transparent' }}>
                 {x === 'CALL' ? '▲ CALL' : '▼ PUT'}
               </button>);
           })}
@@ -140,13 +140,13 @@ export function SignalSender({ any = false, showList = true }: { any?: boolean; 
           <div>
             <div className="label">Runs for</div>
             <div className="inline-flex w-full overflow-hidden rounded-lg border border-line sm:w-auto [&>button]:flex-1 sm:[&>button]:flex-none">{[1, 2, 3].map((n) => (
-              <button key={n} type="button" onClick={() => setExpiry(n)} className={`px-4 py-2.5 text-sm font-semibold transition sm:py-1.5 ${expiry === n ? 'bg-acc text-white' : 'bg-panel2 text-mut hover:text-fg'}`}>{n} candle{n > 1 ? 's' : ''}</button>))}</div>
+              <button key={n} type="button" onClick={() => setExpiry(n)} className={`px-4 py-2.5 text-sm font-semibold transition sm:py-1.5 ${expiry === n ? 'bg-acc2 text-white' : 'bg-panel2 text-mut hover:text-fg'}`}>{n} candle{n > 1 ? 's' : ''}</button>))}</div>
           </div>
           <div>
             <div className="label flex items-center justify-between">Entry price
               <span className="inline-flex overflow-hidden rounded-md border border-line normal-case tracking-normal">
-                <button type="button" onClick={() => setDefinePx(false)} className={`px-3 py-1.5 text-[11px] sm:px-2 sm:py-0.5 ${!definePx ? 'bg-acc text-white' : 'bg-panel2 text-mut'}`}>Auto</button>
-                <button type="button" onClick={() => { setDefinePx(true); if (px === '' && livePx !== null) setPx(String(livePx)); }} className={`px-3 py-1.5 text-[11px] sm:px-2 sm:py-0.5 ${definePx ? 'bg-acc text-white' : 'bg-panel2 text-mut'}`}>Define</button></span></div>
+                <button type="button" onClick={() => setDefinePx(false)} className={`px-3 py-1.5 text-[11px] sm:px-2 sm:py-0.5 ${!definePx ? 'bg-acc2 text-white' : 'bg-panel2 text-mut'}`}>Auto</button>
+                <button type="button" onClick={() => { setDefinePx(true); if (px === '' && livePx !== null) setPx(String(livePx)); }} className={`px-3 py-1.5 text-[11px] sm:px-2 sm:py-0.5 ${definePx ? 'bg-acc2 text-white' : 'bg-panel2 text-mut'}`}>Define</button></span></div>
             {definePx
               ? <div className="flex gap-1.5"><input className="input font-mono" inputMode="decimal" value={px} onChange={(e) => setPx(e.target.value)} placeholder="price" aria-invalid={pxBad} />
                 <button type="button" className="btn btn-sm whitespace-nowrap" onClick={() => livePx !== null && setPx(String(livePx))} disabled={livePx === null} title="Use the live price">Live</button></div>

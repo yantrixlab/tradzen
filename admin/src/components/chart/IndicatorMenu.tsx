@@ -6,12 +6,12 @@ export interface CatalogItem { key: string; name: string; type: string; params: 
 const C = (key: string, name: string, type: string, params: Record<string, number>, color: string, pane: boolean, group: string, hint: string): CatalogItem => ({ key, name, type, params, color, pane, group, hint });
 
 export const CATALOG: CatalogItem[] = [
-  C('ema9', 'EMA 9', 'ema', { n: 9 }, '#fbbf24', false, 'Moving averages', 'Fast exponential average of the close'),
+  C('ema9', 'EMA 9', 'ema', { n: 9 }, '#d4f75e', false, 'Moving averages', 'Fast exponential average of the close'),
   C('ema21', 'EMA 21', 'ema', { n: 21 }, '#38bdf8', false, 'Moving averages', 'Exponential average, 21 candles'),
   C('ema50', 'EMA 50', 'ema', { n: 50 }, '#e879f9', false, 'Moving averages', 'Exponential average, 50 candles'),
   C('ema200', 'EMA 200', 'ema', { n: 200 }, '#e5e7eb', false, 'Moving averages', 'The long-term trend line'),
   C('sma20', 'SMA 20', 'sma', { n: 20 }, '#34d399', false, 'Moving averages', 'Simple average, 20 candles'),
-  C('sma50', 'SMA 50', 'sma', { n: 50 }, '#fb923c', false, 'Moving averages', 'Simple average, 50 candles'),
+  C('sma50', 'SMA 50', 'sma', { n: 50 }, '#22d3ee', false, 'Moving averages', 'Simple average, 50 candles'),
   C('sma200', 'SMA 200', 'sma', { n: 200 }, '#a78bfa', false, 'Moving averages', 'Simple average, 200 candles'),
   C('boll', 'Bollinger Bands (20, 2)', 'bollinger', { n: 20, k: 2 }, '#60a5fa', false, 'Bands and trend', 'Average ± 2 standard deviations: stretched price touches the outer bands'),
   C('donch', 'Donchian Channel (20)', 'donchian', { n: 20 }, '#2dd4bf', false, 'Bands and trend', 'Highest high and lowest low of the last 20 candles'),
@@ -19,11 +19,11 @@ export const CATALOG: CatalogItem[] = [
   C('psar', 'Parabolic SAR', 'psar', { step: 0.02, maximum: 0.2 }, '#f472b6', false, 'Bands and trend', 'Dots that trail price and flip when the trend turns'),
   C('rsi', 'RSI (14)', 'rsi', { n: 14 }, '#c084fc', true, 'Momentum', 'Relative strength, 0–100: above 70 stretched up, below 30 stretched down'),
   C('macd', 'MACD (12, 26, 9)', 'macd', { fast: 12, slow: 26, signal: 9 }, '#38bdf8', true, 'Momentum', 'Difference of two averages, its signal line and histogram'),
-  C('stoch', 'Stochastic (14, 3, 3)', 'stoch', { k: 14, smooth: 3, d: 3 }, '#fbbf24', true, 'Momentum', 'Where the close sits in the recent range, 0–100'),
+  C('stoch', 'Stochastic (14, 3, 3)', 'stoch', { k: 14, smooth: 3, d: 3 }, '#d4f75e', true, 'Momentum', 'Where the close sits in the recent range, 0–100'),
   C('cci', 'CCI (20)', 'cci', { n: 20 }, '#fb7185', true, 'Momentum', 'Commodity channel index: beyond ±100 is stretched'),
   C('will', 'Williams %R (14)', 'williams', { n: 14 }, '#2dd4bf', true, 'Momentum', 'Like stochastic, from −100 to 0'),
   C('roc', 'Rate of change (10)', 'roc', { n: 10 }, '#a3e635', true, 'Momentum', 'Percent change over 10 candles'),
-  C('adx', 'ADX (14)', 'adx', { n: 14 }, '#f97316', true, 'Strength', 'Trend strength: above 25 is trending, with the +DI / −DI lines'),
+  C('adx', 'ADX (14)', 'adx', { n: 14 }, '#34d399', true, 'Strength', 'Trend strength: above 25 is trending, with the +DI / −DI lines'),
   C('atr', 'ATR (14)', 'atr', { n: 14 }, '#94a3b8', true, 'Strength', 'Average true range: how big the candles are'),
 ];
 export const catalogItem = (key: string) => CATALOG.find((c) => c.key === key);
@@ -51,7 +51,7 @@ export function IndicatorMenu({ picked, onChange }: { picked: string[]; onChange
   return (
     <div ref={box} className="relative">
       <button type="button" className={`btn btn-sm ${picked.length ? '!border-acc/70 !bg-acc/15' : ''}`} aria-haspopup="true" aria-expanded={open} onClick={() => setOpen(!open)} title="Add indicators to the chart: moving averages, Bollinger, RSI, MACD ...">
-        <span className="font-serif italic">ƒx</span> Indicators{picked.length > 0 && <span className="rounded-full bg-acc px-1.5 text-[10px] font-bold leading-4 text-white">{picked.length}</span>}
+        <span className="font-serif italic">ƒx</span> Indicators{picked.length > 0 && <span className="rounded-full bg-acc2 px-1.5 text-[10px] font-bold leading-4 text-white">{picked.length}</span>}
       </button>
       {open && (
         <div className="fixed inset-x-2 bottom-2 z-[250] overflow-hidden sm:absolute sm:inset-x-auto sm:bottom-auto sm:left-0 sm:top-full sm:z-30 sm:mt-1.5 sm:w-[320px] sm:max-w-[88vw] rounded-xl border border-line bg-panel shadow-2xl">
@@ -72,7 +72,7 @@ export function IndicatorMenu({ picked, onChange }: { picked: string[]; onChange
                       <span className="inline-block h-2.5 w-2.5 shrink-0 rounded-sm" style={{ background: c.color }} />
                       <span className="flex-1 font-medium">{c.name}</span>
                       <span className="text-[10px] uppercase tracking-wide text-mut">{c.pane ? 'pane' : 'on price'}</span>
-                      <span className={`grid h-4 w-4 place-items-center rounded border text-[10px] ${on ? 'border-acc bg-acc text-white' : 'border-line'}`}>{on ? '✓' : ''}</span>
+                      <span className={`grid h-4 w-4 place-items-center rounded border text-[10px] ${on ? 'border-acc bg-acc2 text-white' : 'border-line'}`}>{on ? '✓' : ''}</span>
                     </button>);
                 })}
               </div>))}

@@ -108,7 +108,7 @@ export default function Markets() {
               <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
                 {left !== null && status !== 'closed' && <div className="text-right"><div className="note">Candle closes in</div><div className="text-2xl font-bold tabular-nums" aria-live="off">{countdown(left)}</div></div>}
                 <div className="inline-flex overflow-hidden rounded-lg border border-line text-sm font-semibold" role="group" aria-label="Timeframe">
-                  {TFS.map((t) => <button key={t} onClick={() => setTf(t)} aria-pressed={tf === t} className={`border-r border-line px-3 py-1.5 last:border-r-0 ${tf === t ? 'bg-acc text-white' : 'bg-panel2 text-mut hover:text-fg'}`}>{tfName(t)}</button>)}
+                  {TFS.map((t) => <button key={t} onClick={() => setTf(t)} aria-pressed={tf === t} className={`border-r border-line px-3 py-1.5 last:border-r-0 ${tf === t ? 'bg-acc2 text-white' : 'bg-panel2 text-mut hover:text-fg'}`}>{tfName(t)}</button>)}
                 </div>
               </div>
             </div>
