@@ -8,7 +8,9 @@ export interface CompareUser {
   counts: Report['counts']; kpi: Report['kpi']; pairs: Report['pairs'] | null; setups: Keyed[] | null; sides: Keyed[] | null; hours: Report['hours'] | null; days: Report['days'] | null;
   trend: Keyed[] | null; steps: Keyed[] | null; strategies: Keyed[] | null; delay: Keyed[] | null;
   streaks: { win: number; loss: number } | null; usual_stake: number | null; looked_at: number; taken: number; trades: BotTrade[];
+  by_strategy?: StrategyCount[];
 }
+export interface StrategyCount { strategy: string; finished: number; wins: number; losses: number }
 export interface CompareData { now: number; source: 'bot' | 'quotex'; account: string; users: CompareUser[] }
 
 export interface Row { key: string; entries: number; cells: (Group | null)[] }
@@ -40,3 +42,13 @@ export type SharedTrade = BotTrade & { uid: number; username: string };
 /** The newest trades of all accounts in one list. */
 export const mergeTrades = (users: CompareUser[], max = 100): SharedTrade[] =>
   users.flatMap((u) => u.trades.map((t) => ({ ...t, uid: u.id, username: u.username }))).sort((a, b) => b.ts - a.ts).slice(0, max);
+
+/** Each strategy's finished trades over all the accounts, the one with most first. Counts only: money of different accounts is never added up. */
+export function strategyTogether(lists: StrategyCount[][]): (StrategyCount & { win_rate: number | null })[] {
+  const all = new Map<string, StrategyCount>();
+  for (const r of lists.flat()) {
+    const g = all.get(r.strategy) ?? { strategy: r.strategy, finished: 0, wins: 0, losses: 0 };
+    all.set(r.strategy, { strategy: r.strategy, finished: g.finished + r.finished, wins: g.wins + r.wins, losses: g.losses + r.losses });
+  }
+  return [...all.values()].map((g) => ({ ...g, win_rate: g.finished ? g.wins / g.finished : null })).sort((a, b) => b.finished - a.finished || a.strategy.localeCompare(b.strategy));
+}

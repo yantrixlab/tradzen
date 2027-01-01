@@ -5,6 +5,7 @@ import { botState, codeLabel } from '../lib/bot';
 import { UserReportData } from '../lib/userWatch';
 import { DecisionRow, TradeRow } from '../pages/Bot';
 import BotReport, { ReportTab } from './BotReport';
+import StrategyPanel from './StrategyPanel';
 import { BOT_TABS, useBotFilters } from './botFilters';
 import { useMoneyFor } from './UsersLive';
 import { Badge, Card, DirBadge, Empty, ErrorBox, PageTitle, ResultBadge, Spinner, Stat, Tabs } from './ui';
@@ -14,10 +15,10 @@ const net = (v: number) => (v > 0 ? 'text-up' : v < 0 ? 'text-down' : 'text-mut'
 /** One user's trading record for the admin: balances, what their bot is doing, the same analysis their Bot page shows, and every trade. Read-only. */
 export default function UserReport({ id, onBack, keep = 'userpage' }: { id: number; onBack: () => void; keep?: string }) {
   const moneyFor = useMoneyFor();
-  const { source, acct, tab, setTab, period, controls } = useBotFilters(keep, 'Real');
+  const { source, acct, tab, setTab, period, controls, strategy, setStrategy, strategyQuery } = useBotFilters(keep, 'Real');
   const q = useQuery({
-    queryKey: ['user-report', id, source, acct, period.key], refetchInterval: 10000, placeholderData: (p) => (p?.user.id === id ? p : undefined),
-    queryFn: () => api<UserReportData>(`/api/users/${id}/report?source=${source}&account=${acct}${period.query}&tz=${-new Date().getTimezoneOffset()}`),
+    queryKey: ['user-report', id, source, acct, period.key, strategy], refetchInterval: 10000, placeholderData: (p) => (p?.user.id === id ? p : undefined),
+    queryFn: () => api<UserReportData>(`/api/users/${id}/report?source=${source}&account=${acct}${period.query}${strategyQuery}&tz=${-new Date().getTimezoneOffset()}`),
   });
   const back = <button type="button" className="btn btn-sm mb-3" onClick={onBack}>‹ All users</button>;
   if (q.isError && !q.data) return <>{back}<ErrorBox error={q.error} /></>;
@@ -48,6 +49,8 @@ export default function UserReport({ id, onBack, keep = 'userpage' }: { id: numb
         <Stat label="Bot trades today" value={o.today.trades} sub={o.today.trades ? <>{o.today.wins}W · {o.today.losses}L · <span className={net(o.today.net)}>{money(o.today.net, true)}</span></> : 'none'} />
       </div>
       {acct === 'all' && total && <p className="note mb-3">Demo and real money are added together here; pick an account to see one.</p>}
+
+      {source === 'bot' && <div className="mb-4"><StrategyPanel rows={o.by_strategy} value={strategy} onChange={setStrategy} money={money} /></div>}
 
       <Tabs tabs={BOT_TABS.map(([key, label]) => ({ key, label: key === 'activity' ? 'Trades' : label }))} value={tab} onChange={setTab} />
       {tab !== 'activity' && <BotReport r={d.report} tab={tab as ReportTab} money={money} />}

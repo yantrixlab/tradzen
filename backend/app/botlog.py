@@ -88,6 +88,10 @@ def break_even(payout_pct: float | None) -> float | None:
     return None if not payout_pct or payout_pct <= 0 else 1.0 / (1.0 + payout_pct / 100.0)
 
 
+# the strategy a row was reported with, as the per-strategy record names it (a row without one is "unknown")
+STRATEGY_SQL = "COALESCE(NULLIF(json_extract(data, '$.strategy'), ''), 'unknown')"
+
+
 class BotLog:
     def __init__(self, db: sqlite3.Connection) -> None:
         self.db = db
@@ -122,8 +126,10 @@ class BotLog:
         return n
 
     # ------------------------------------------------------------------ reading
-    def _rows(self, kind: str, account: str, since: float | None, limit: int, offset: int = 0, until: float | None = None) -> list[dict]:
+    def _rows(self, kind: str, account: str, since: float | None, limit: int, offset: int = 0, until: float | None = None, strategy: str = "", most: int = 1000) -> list[dict]:
         q, args = "SELECT data FROM bot_log WHERE kind=?", [kind]
+        if strategy:
+            q += " AND " + STRATEGY_SQL + "=?"; args.append(strategy)
         if account in ACCOUNTS:
             q += " AND account=?"; args.append(account)
         if since:
@@ -131,7 +137,7 @@ class BotLog:
         if until:
             q += " AND ts<?"; args.append(until)
         q += " ORDER BY ts DESC LIMIT ? OFFSET ?"
-        args += [max(1, min(limit, 1000)), max(0, offset)]
+        args += [max(1, min(limit, most)), max(0, offset)]
         return [json.loads(r[0]) for r in self.db.execute(q, args)]
 
     @staticmethod
@@ -152,6 +158,13 @@ class BotLog:
                 "refunds": sum(1 for t in trades if t["status"] == "refund"), "unconfirmed": sum(1 for t in trades if t["status"] in ("unconfirmed", "unknown")),
                 "staked": round(staked, 2), "net": round(net, 2), "win_rate": (wins / len(done)) if done else None, "lo": lo, "hi": hi, "break_even": be, "verdict": verdict}
 
+    def by_strategy(self, account: str, since: float | None, until: float | None = None) -> list[dict]:
+        """The totals of each strategy that has a trade in the period, the one with the most finished trades first."""
+        strat: dict[str, list[dict]] = {}
+        for t in self._rows("trade", account, since, KEEP["trade"], until=until, most=KEEP["trade"]):
+            strat.setdefault(t.get("strategy") or "unknown", []).append(t)
+        return sorted(({"strategy": k, **self.totals(v)} for k, v in strat.items()), key=lambda r: (-r["finished"], r["strategy"]))
+
     def by_account(self, since: float) -> dict:
         """The totals of the trades since `since`, on the demo and on the live account."""
         trades = self._rows("trade", "all", since, 1000)
@@ -165,12 +178,13 @@ class BotLog:
         return {**s, "online": now - (s.get("seen") or 0) < ONLINE_WITHIN, "age": round(now - (s.get("seen") or now), 1)}
 
     def overview(self, account: str = "all", tz_min: int = 0, days: float = 0, limit: int = 100, now: float | None = None,
-                 since: float | None = None, until: float | None = None) -> dict:
-        """The record of a period: since / until (epoch seconds, until excluded) when given, else the last `days` days (0 = everything). `today` is always the whole of today."""
+                 since: float | None = None, until: float | None = None, strategy: str = "") -> dict:
+        """The record of a period: since / until (epoch seconds, until excluded) when given, else the last `days` days (0 = everything). `today` is always the whole of today.
+        strategy: count that strategy only; `by_strategy` still lists them all, so one can be picked."""
         now = time.time() if now is None else now
         since = since or (now - days * 86400 if days > 0 else None)
-        trades = self._rows("trade", account, since, 1000, until=until)
-        decisions = self._rows("decision", account, since, 1000, until=until)
+        trades = self._rows("trade", account, since, 1000, until=until, strategy=strategy)
+        decisions = self._rows("decision", account, since, 1000, until=until, strategy=strategy)
         tz = timezone(timedelta(minutes=max(-840, min(840, tz_min))))
         day = lambda ts: datetime.fromtimestamp(ts, tz).strftime("%Y-%m-%d")      # noqa: E731
         today = day(now)
@@ -183,13 +197,10 @@ class BotLog:
         for d in decisions:
             if d["action"] == "skip":
                 skips[d["code"]] = skips.get(d["code"], 0) + 1
-        strat: dict[str, list[dict]] = {}
-        for t in trades:
-            strat.setdefault(t.get("strategy") or "unknown", []).append(t)
-        by_strategy = sorted(({"strategy": k, **self.totals(v)} for k, v in strat.items()), key=lambda r: (-r["finished"], r["strategy"]))
+        by_strategy = self.by_strategy(account, since, until)
         by_acct = {a: self.totals([t for t in trades if t["account"] == a]) for a in ACCOUNTS}
         return {"now": now, "status": self.status(now), "account": account, "days": days,
-                "today": self.totals([t for t in self._rows("trade", account, datetime.fromtimestamp(now, tz).replace(hour=0, minute=0, second=0, microsecond=0).timestamp(), 1000) if day(t["ts"]) == today]),
+                "today": self.totals([t for t in self._rows("trade", account, datetime.fromtimestamp(now, tz).replace(hour=0, minute=0, second=0, microsecond=0).timestamp(), 1000, strategy=strategy) if day(t["ts"]) == today]),
                 "all": self.totals(trades), "by_account": by_acct, "by_strategy": by_strategy, "per_day": sorted(per_day.values(), key=lambda r: r["day"])[-60:],
                 "trades": trades[:limit], "decisions": decisions[:limit], "skips": sorted(({"code": k, "n": v} for k, v in skips.items()), key=lambda r: -r["n"]),
                 "taken": sum(1 for d in decisions if d["action"] == "trade"), "looked_at": len(decisions)}

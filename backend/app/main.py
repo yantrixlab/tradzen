@@ -1220,16 +1220,16 @@ async def bot_chart(body: BotChart, request: Request) -> dict:
 
 
 @app.get("/api/bot")
-async def bot_overview(request: Request, account: str = "all", tz: int = 0, days: float = 0, limit: int = 100, since: float = 0, until: float = 0) -> dict:
+async def bot_overview(request: Request, account: str = "all", tz: int = 0, days: float = 0, limit: int = 100, since: float = 0, until: float = 0, strategy: str = "") -> dict:
     """The Bot page: the bot's state, its record (trades, win rate against break-even, per day) on the demo and the live account, the trades with the reason given for each
     and the signals it looked at with why it took or skipped them. account: all | demo | live. since / until (epoch seconds) pick an exact range and win over days."""
     if account not in ("all", "demo", "live"):
         raise HTTPException(400, "account must be all, demo or live")
-    return _bot(request).overview(account, tz, days, limit, since=since if since > 0 else None, until=until if until > 0 else None)
+    return _bot(request).overview(account, tz, days, limit, since=since if since > 0 else None, until=until if until > 0 else None, strategy=strategy[:80])
 
 
 @app.get("/api/bot/analytics")
-async def bot_analytics(request: Request, source: str = "bot", account: str = "all", tz: int = 0, days: float = 0, since: float = 0, until: float = 0) -> dict:
+async def bot_analytics(request: Request, source: str = "bot", account: str = "all", tz: int = 0, days: float = 0, since: float = 0, until: float = 0, strategy: str = "") -> dict:
     """Streaks, stakes, pairs, days, hours and direction over finished trades (app/botstats.py). source: bot = what the bot extension reported; quotex = every order seen on
     your Quotex account, your own clicks included (needs the Trades page). account: all | demo | live."""
     if account not in ("all", "demo", "live") or source not in ("bot", "quotex"):
@@ -1237,7 +1237,7 @@ async def bot_analytics(request: Request, source: str = "bot", account: str = "a
     lo = since if since > 0 else (time.time() - days * 86400 if days > 0 else None)
     hi = until if until > 0 else None
     if source == "bot":
-        rows, other = botstats.bot_rows(_ctx(request).db, account, lo, hi)
+        rows, other = botstats.bot_rows(_ctx(request).db, account, lo, hi, strategy[:80])
     else:
         if not features.can(_user(request), "menu.trades"):
             raise HTTPException(403, "your account does not include the Trades page")
@@ -1274,7 +1274,7 @@ def _note_viewed(request: Request, uid: int, what: str) -> None:
 
 
 @app.get("/api/users/compare")
-async def users_compare(request: Request, source: str = "bot", account: str = "all", tz: int = 0, days: float = 0, since: float = 0, until: float = 0) -> dict:
+async def users_compare(request: Request, source: str = "bot", account: str = "all", tz: int = 0, days: float = 0, since: float = 0, until: float = 0, strategy: str = "") -> dict:
     """Every account's trading record side by side. source: bot | quotex; account: all | demo | live. Money is per account and never added up across them."""
     if account not in ("all", "demo", "live") or source not in ("bot", "quotex"):
         raise HTTPException(400, "source must be bot or quotex, account all, demo or live")
@@ -1283,7 +1283,7 @@ async def users_compare(request: Request, source: str = "bot", account: str = "a
     lo = since if since > 0 else (now - days * 86400 if days > 0 else None)
     hi = until if until > 0 else None
     names = {s: i.get("name", s) for s, i in engine.instruments.items()}
-    rows = [userwatch.compare_row(u, ctx, source, account, lo, hi, tz, names, now) for u in auth.list_users() if (ctx := engine.peek_user(u["id"])) is not None]
+    rows = [userwatch.compare_row(u, ctx, source, account, lo, hi, tz, names, now, strategy[:80]) for u in auth.list_users() if (ctx := engine.peek_user(u["id"])) is not None]
     return {"now": now, "source": source, "account": account, "users": rows}
 
 
@@ -1310,7 +1310,7 @@ async def users_live(tz: int = 0) -> dict:
 
 
 @app.get("/api/users/{uid}/report")
-async def user_report(uid: int, request: Request, source: str = "bot", account: str = "all", tz: int = 0, days: float = 0, since: float = 0, until: float = 0) -> dict:
+async def user_report(uid: int, request: Request, source: str = "bot", account: str = "all", tz: int = 0, days: float = 0, since: float = 0, until: float = 0, strategy: str = "") -> dict:
     """One user's trading record: balances, the bot's state, the trades and the same analysis their own Bot page shows. source: bot | quotex; account: all | demo | live.
     Opening it is written to the admin activity log (once an hour per user)."""
     if account not in ("all", "demo", "live") or source not in ("bot", "quotex"):
@@ -1327,7 +1327,7 @@ async def user_report(uid: int, request: Request, source: str = "bot", account: 
     status = log.status(now)
     trades = None
     if source == "bot":
-        rows, other = botstats.bot_rows(ctx.db, account, lo, hi)
+        rows, other = botstats.bot_rows(ctx.db, account, lo, hi, strategy[:80])
     else:
         names = {s: i.get("name", s) for s, i in engine.instruments.items()}
         rows, other = botstats.quotex_rows(ctx.db, account, lo, names, hi)
@@ -1335,7 +1335,7 @@ async def user_report(uid: int, request: Request, source: str = "bot", account: 
         trades = {"total": q["total"], "summary": q["summary"],
                   "rows": [{**{k: t[k] for k in ("id", "t", "symbol", "direction", "amount", "payout", "profit", "status", "is_demo")}, "name": names.get(t["symbol"], t["symbol"])} for t in q["trades"]]}
     return {"now": now, "user": {k: u[k] for k in ("id", "username", "role", "active")}, "bot_allowed": features.can(u, "menu.bot"), "balances": userwatch.balances(ctx, status),
-            "overview": log.overview(account, tz, days, 100, now, since=lo, until=hi), "quotex": trades, "report": {"source": source, "account": account, "days": days, **botstats.build(rows, other, tz)}}
+            "overview": log.overview(account, tz, days, 100, now, since=lo, until=hi, strategy=strategy[:80] if source == "bot" else ""), "quotex": trades, "report": {"source": source, "account": account, "days": days, **botstats.build(rows, other, tz)}}
 
 
 @app.get("/api/jobs")

@@ -9,6 +9,7 @@ import { Badge, Card, DirBadge, Empty, ErrorBox, PageTitle, Spinner, Stat, Tabs 
 import BotReport, { ReportTab } from '../components/BotReport';
 import BotCompare from '../components/BotCompare';
 import BotTradeChart from '../components/BotTradeChart';
+import StrategyPanel from '../components/StrategyPanel';
 import UserReport from '../components/UserReport';
 import { BOT_TABS, useBotFilters } from '../components/botFilters';
 import { usePref } from '../prefs';
@@ -114,11 +115,11 @@ function MyBot() {
   const qc = useQueryClient();
   const money = useMoney();
   const admin = useMe().data?.user.role === 'admin';
-  const { source, acct, tab, setTab, period, controls } = useBotFilters('botpage');
+  const { source, acct, tab, setTab, period, controls, strategy, setStrategy, strategyQuery } = useBotFilters('botpage');
   const tz = -new Date().getTimezoneOffset();
-  const q = useQuery({ queryKey: ['bot', acct, period.key], queryFn: () => api<BotOverview>(`/api/bot?account=${acct}${period.query}&tz=${tz}&limit=100`), refetchInterval: 4000, placeholderData: (p) => p });
+  const q = useQuery({ queryKey: ['bot', acct, period.key, strategy], queryFn: () => api<BotOverview>(`/api/bot?account=${acct}${period.query}${strategyQuery}&tz=${tz}&limit=100`), refetchInterval: 4000, placeholderData: (p) => p });
   const report = useQuery({
-    queryKey: ['bot-analytics', source, acct, period.key], queryFn: () => api<Report>(`/api/bot/analytics?source=${source}&account=${acct}${period.query}&tz=${tz}`),
+    queryKey: ['bot-analytics', source, acct, period.key, strategy], queryFn: () => api<Report>(`/api/bot/analytics?source=${source}&account=${acct}${period.query}${strategyQuery}&tz=${tz}`),
     refetchInterval: 15000, placeholderData: (p) => p,
   });
   const clear = useMutation({ mutationFn: () => api('/api/bot/log', { method: 'DELETE' }), onSuccess: () => { qc.invalidateQueries({ queryKey: ['bot'] }); qc.invalidateQueries({ queryKey: ['bot-analytics'] }); } });
@@ -167,6 +168,8 @@ function MyBot() {
           </ol>
         )}
       </section>
+
+      {source === 'bot' && <Rise i={1} className="mt-5"><StrategyPanel rows={d.by_strategy} value={strategy} onChange={setStrategy} money={money} /></Rise>}
 
       <Rise i={1} className="mt-5">
         <Tabs tabs={BOT_TABS.map(([key, label]) => ({ key, label }))} value={tab} onChange={setTab} />

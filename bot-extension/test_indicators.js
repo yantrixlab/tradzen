@@ -11,8 +11,23 @@ for (let n = 0; n < 3; n++) path.push(10, 12, 14, 16, 18, 20, 18, 16, 14, 12);
 path.push(10, 12, 14, 16, 15, 14);    // the last one is still running
 const swinging = flat(path);
 const lv = I.levels(swinging).sort((a, b) => a.price - b.price);
-assert.deepStrictEqual(lv.map((l) => [l.price, l.touches]), [[9.5, 3], [20.5, 3]]);
+assert.deepStrictEqual(lv.map((l) => [l.price, l.touches, l.both]), [[9.5, 2, false], [20.5, 3, false]]);
 assert.deepStrictEqual(I.levels(swinging.slice(0, 5)), [], 'too few candles');
+assert.deepStrictEqual(I.levels(flat([...Array(40).keys()])), [], 'a straight trend turns nowhere');
+// one turn that price ran far from is a key level; a small wiggle is not
+const spike = flat([10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 20, 18, 16, 14, 12, 10, 9, 9, 10, 10, 11, 11, 10, 10]);
+assert.deepStrictEqual(I.levels(spike).map((l) => [l.price, l.touches]), [[22.5, 1]]);
+// price cutting back and forth through a level takes it off the chart
+const churn = swinging.slice(0, -1).concat(flat([20, 22, 23, 18, 17, 23, 22, 18, 17, 23, 23, 18, 18, 23, 22, 18, 18, 23, 22, 18, 17, 15, 14, 14]).map((k, i) => ({ ...k, time: (35 + i) * 60 })));
+assert(!I.levels(churn).some((l) => Math.abs(l.price - 20.5) < 0.6), 'cut through again and again: not a key level');
+// never more than two a side, and apart from each other
+const many = [];
+let seed = 7, at = 100;
+for (let i = 0; i < 400; i++) { seed = (seed * 1103515245 + 12345) % 2147483648; const next = at + ((seed >> 16) % 9) - 4; many.push(K(i, at, next, Math.max(at, next) + 1, Math.min(at, next) - 1)); at = next; }
+for (let end = 60; end <= 400; end += 20) {
+  const got = I.levels(many.slice(0, end)), now = many[end - 2].exitValue;
+  assert(got.filter((l) => l.price > now).length <= 2 && got.filter((l) => l.price <= now).length <= 2, 'at most two a side');
+}
 
 // ---- zones: down to a low, a strong move away, then (second case) a close back under it
 const up = flat([20, 19, 18, 17, 16]);

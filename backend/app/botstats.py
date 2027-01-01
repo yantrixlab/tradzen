@@ -13,7 +13,7 @@ import time
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 
-from .botlog import break_even
+from .botlog import STRATEGY_SQL, break_even
 from .stats_util import wilson
 
 MAX_ROWS = 5000
@@ -34,8 +34,10 @@ def pretty(symbol: str) -> str:
 
 
 # ------------------------------------------------------------------ rows
-def bot_rows(db, account: str = "all", since: float | None = None, until: float | None = None) -> tuple[list[dict], dict]:
+def bot_rows(db, account: str = "all", since: float | None = None, until: float | None = None, strategy: str = "") -> tuple[list[dict], dict]:
     q, args = "SELECT data FROM bot_log WHERE kind='trade'", []
+    if strategy:
+        q += " AND " + STRATEGY_SQL + "=?"; args.append(strategy)
     if account in ("demo", "live"):
         q += " AND account=?"; args.append(account)
     if since:

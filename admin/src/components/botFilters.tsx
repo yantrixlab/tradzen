@@ -19,6 +19,9 @@ export function useBotFilters(keep: string, liveLabel = 'Live') {
   const acct = oneOf(rawAcct, ['all', 'demo', 'live'], 'all');
   const tab = oneOf(rawTab, BOT_TABS.map(([k]) => k), 'full');
   const period = usePeriod(`${keep}.period`);
+  const [rawStrategy, setStrategy] = usePref<string>(`${keep}.strategy`, '');
+  const strategy = source === 'bot' && typeof rawStrategy === 'string' ? rawStrategy : '';       // Quotex's own orders do not say which strategy they came from
+  const strategyQuery = strategy ? `&strategy=${encodeURIComponent(strategy)}` : '';
   const controls = (
     <>
       <Seg label="Trades counted" value={source} onChange={setSource} options={[['bot', 'Bot trades'], ['quotex', 'All Quotex trades']]} />
@@ -26,5 +29,5 @@ export function useBotFilters(keep: string, liveLabel = 'Live') {
       {period.controls}
     </>
   );
-  return { source, acct, tab, setTab, period, controls };
+  return { source, acct, tab, setTab, period, controls, strategy, setStrategy, strategyQuery };
 }

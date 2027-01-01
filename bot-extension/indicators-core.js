@@ -4,7 +4,7 @@
 (function (root) {
   'use strict';
   const LIST = [
-    { id: 'levels', name: 'Major Levels', about: 'Support and resistance: prices the chart has turned at two times or more.' },
+    { id: 'levels', name: 'Major Levels', about: 'Key support and resistance only, two a side at most: prices the chart turned at and then ran far from.' },
     { id: 'zones', name: 'Supply & Demand Zones', about: 'Areas price left in a strong move, and broken zones that changed sides, with the trend.' },
     { id: 'wicks', name: 'Wick Ratio', about: 'How many bodies long each long wick is. CALL / PUT where the bot’s wick rule trades it.' },
   ];
@@ -31,21 +31,50 @@
   }
 
   // ---------------------------------------------------------------- Major Levels
-  /** `candles` oldest first, the running one last (it is left out). -> [{ price, touches, from, last }], strongest first. */
-  function levels(candles, { span = 4, width = 0.8, most = 6 } = {}) {
-    const c = (candles || []).slice(0, -1);
-    if (c.length < span * 2 + 1) return [];
-    const tol = width * average(c);
-    const swings = swingsOf(c, span).sort((a, b) => a.price - b.price);
-    const groups = [];
-    for (const s of swings) {
-      const g = groups[groups.length - 1];
-      if (g && s.price - g[0].price <= tol) g.push(s); else groups.push([s]);      // measured from the group's lowest, so a group cannot creep
+  /** Only the key levels. `candles` oldest first, the running one last (it is left out); the newest `window` are read.
+   *  A turn counts when price then closed `away` average candles from it within `within` candles. Turns within `width` of each other are one level. It scores more for each such turn and
+   *  the further price ran, for turning price from above AND from below, for being the high or the low of the newest `recent` candles, and for being recent; it loses for every time price has cut through it. Of those scoring `least` or more, the best
+   *  `sides` above and below the price are kept, `apart` from each other. -> [{ price, touches, both, from, last, score }], strongest first. */
+  function levels(candles, { span = 5, width = 1, away = 3, within = 15, sides = 2, apart = 3, flip = 2, cross = 2, fresh = 0.5, least = 4, window = 300, edge = 2, recent = 120 } = {}) {
+    const c = (candles || []).slice(0, -1).slice(-window), n = c.length;
+    if (n < span * 2 + 1) return [];
+    const avg = average(c);
+    if (!(avg > 0)) return [];
+    const turns = [];
+    for (const s of swingsOf(c, span)) {
+      const after = c.slice(s.i + 1, s.i + 1 + within).map((k) => k.exitValue);
+      const move = s.high ? s.price - Math.min(...after) : Math.max(...after) - s.price;
+      if (move >= away * avg) turns.push({ ...s, ran: move / avg });
     }
-    return groups.filter((g) => g.length > 1)
-      .map((g) => ({ price: g.reduce((s, x) => s + x.price, 0) / g.length, touches: g.length, from: Math.min(...g.map((x) => x.time)), last: Math.max(...g.map((x) => x.time)) }))
-      .sort((a, b) => b.touches - a.touches || b.last - a.last)
-      .slice(0, most);
+    turns.sort((a, b) => a.price - b.price);
+    const newest = c.slice(-recent), top = Math.max(...newest.map((k) => k.maxValue)), floor = Math.min(...newest.map((k) => k.minValue));
+    const groups = [];
+    for (const t of turns) {
+      const g = groups[groups.length - 1];
+      if (g && t.price - g[0].price <= width * avg) g.push(t); else groups.push([t]);      // measured from the group's lowest, so a group cannot creep
+    }
+    const found = [];
+    for (const g of groups) {
+      const price = g.reduce((s, x) => s + x.price * x.ran, 0) / g.reduce((s, x) => s + x.ran, 0);
+      const first = Math.min(...g.map((x) => x.i)), last = Math.max(...g.map((x) => x.i)), both = g.some((x) => x.high) && g.some((x) => !x.high);
+      let score = g.reduce((s, x) => s + Math.min(x.ran, 8), 0) / away * 2 + (both ? flip : 0), side = 0;
+      if (g.some((x) => x.price === (x.high ? top : floor))) score += edge;               // the edge of the range everyone is looking at
+      for (let i = first; i < n; i++) {
+        const gap = c[i].exitValue - price;
+        if (Math.abs(gap) <= 0.5 * avg) continue;
+        if (side && Math.sign(gap) !== side) score -= cross;
+        side = Math.sign(gap);
+      }
+      score *= 1 - fresh * (n - 1 - last) / n;
+      if (score >= least) found.push({ price, touches: g.length, both, from: c[first].time, last: c[last].time, score });
+    }
+    found.sort((a, b) => b.score - a.score);
+    const now = c[n - 1].exitValue;
+    return [true, false].flatMap((above) => {
+      const kept = [];
+      for (const z of found) if (kept.length < sides && (z.price > now) === above && !kept.some((k) => Math.abs(z.price - k.price) < apart * avg)) kept.push(z);
+      return kept;
+    }).sort((a, b) => b.score - a.score);
   }
 
   // ---------------------------------------------------------------- Supply & Demand

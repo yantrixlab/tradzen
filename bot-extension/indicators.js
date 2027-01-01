@@ -111,13 +111,13 @@
       ctx.globalAlpha = 0.14; ctx.fillRect(x0, at - half, right - x0, half * 2);
       ctx.globalAlpha = 0.35; ctx.fillRect(x0, at - half, right - x0, 1); ctx.fillRect(x0, at + half - 1, right - x0, 1);
       ctx.globalAlpha = 1;
-      ctx.lineWidth = Math.min(3, level.touches - 1);
+      ctx.lineWidth = Math.min(3, level.touches);
       ctx.beginPath(); ctx.moveTo(x0, at); ctx.lineTo(right, at); ctx.stroke();
-      label(ctx, `${side} ${level.price.toFixed(digits)} ×${level.touches}`, right - 4, at - half - 1);
+      label(ctx, `${side} ${level.price.toFixed(digits)} ×${level.touches}${level.both ? ' ⇅' : ''}`, right - 4, at - half - 1);
       shown++;
     }
     const off = found.levels.length - shown;
-    return found.levels.length ? `Levels: ${shown} shown${off ? `, ${off} off screen` : ''}` : 'Levels: none touched twice yet';
+    return found.levels.length ? `Levels: ${shown} shown${off ? `, ${off} off screen` : ''}` : 'Levels: no strong level right now';
   }
 
   /** Bands of one body each, from the body out to the wick's tip, fading; the ratio at the tip, and CALL / PUT under or over it where the bot's wick rule traded the candle. */

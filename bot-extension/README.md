@@ -254,7 +254,7 @@ Every few seconds the bot reports to your Tradzen server (the same address and t
 
 The **Indicators** tab, and the "Tradzen indicators" block in Quotex's own Indicators panel, switch these drawings on Quotex's chart. All start off. They place no trades and feed nothing to the bot.
 
-- **Major Levels**: prices the chart turned at two times or more (swings of 4 candles each side); each drawn as a soft band around its line; red `R` above the price, green `S` below.
+- **Major Levels**: the key levels only, two a side at most, from the newest 300 candles. A turn counts when price then ran 3 average candles from it; a level scores more for each such turn, for turning price from above and below (`⇅`), for being the recent high or low and for being recent, and loses for each time price cut through it. Each is a soft band around its line; red `R` above the price, green `S` below. On stored OTC candles price turned back at these no more often than at a random price: they are for reading the chart, not a signal.
 - **Supply & Demand Zones**: a swing candle price left by 2 average candle ranges within 6 candles. A close through it flips it to the other side once; a close back removes it. Up to 3 of each side, the nearest; "with trend" from the last two swing highs and lows.
 - **Wick Ratio**: the longer wick in bodies, shaded one body per band, from 2x. **CALL** / **PUT** is written only on candles the strategy's long-wick rule traded (the table above, so the drawing and the bot agree); it appears once the running bot has read the chart. This is the opposite of the usual "rejection" reading and is not tested as an edge.
 

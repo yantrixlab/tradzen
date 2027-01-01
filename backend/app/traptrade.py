@@ -25,11 +25,14 @@ THE MARKET'S STRUCTURE comes first (`structure`; the trend is read the way shift
 says. And two set-ups trade WITH it:
   bounce    a line throws price back with a long wick, the way the market is going -> with the rejection. (It takes the place of `reject`, which traded through the line.)
   follow    the pull-back of one to three candles is answered by an engulfing candle, or by one with a long wick against the pull-back -> with the trend.
+A STRONG PUSH decides the side (`surge`): a trade that would go against price having run `surge_atr` average candles from the newest `surge_n` candles' low (high) is turned
+round and taken WITH the push, whatever the picture or the structure says: selling at a line that price is racing into is what the beginner does. It makes no set-up of its own: only one the
+strategy saw is turned (one the one-way rule below would have dropped included). Thrown about both ways that far, there is no trade. (The trader's rule; on the stored candles the turned trades win as often as the rest.)
 Nor is there a trade AGAINST A ONE-WAY RUN (indicators.one_way): while price is falling hard no CALL, while it
 is climbing hard no PUT, whatever the picture. And none at all on a MESSY chart (long wicks or gaps on candle after candle): the trader changes the chart there.
 
-MEASURED (135,000 stored one-minute OTC candles): 49.9 wins in 100 over 26,017 signals, about as often as any candle does (before the structure rules: 50.2 over
-20,843). bounce 49.8, follow 49.8. The structure and "stay out" rules do not change that. It is a paper strategy for watching, not a proven edge."""
+MEASURED (135,000 stored one-minute OTC candles): 49.9 wins in 100 over 26,296 signals, about as often as any candle does. Neither the structure rules (50.2 over 20,843 before
+them) nor the push rule nor the "stay out" rules change that. It is a paper strategy for watching, not a proven edge."""
 from __future__ import annotations
 
 from types import SimpleNamespace
@@ -44,10 +47,11 @@ FIELDS = ["call", "put", "res", "sup"]
 DEFAULTS = {"swing": 8, "away": 3.0, "keep": 120, "atr_n": 14, "brk_atr": 0.05, "strong": 0.8, "big": 1.2, "small": 0.6, "tol": 0.15,
             "reclaim": 3, "retest": 15, "gap": 2, "oneway_n": 10, "oneway_atr": 3.0, "oneway_er": 0.45,
             "wick": 0.5, "doji": 0.15, "near": 1.0, "trend_n": 20, "trend_atr": 3.0, "messy_wick": 0.65, "messy_gap": 0.3,
-            "structure": 1, "bounce": 1, "follow": 1, "pull": 3, "answer_body": 0.6, "answer_wick": 0.45}
-PICTURES = ("bounce", "follow", "creep", "reclaim", "tried", "retest", "reject", "doji", "short", "push", "big", "turnback")
+            "structure": 1, "bounce": 1, "follow": 1, "pull": 3, "answer_body": 0.6, "answer_wick": 0.45, "surge_n": 12, "surge_atr": 2.0}
+PICTURES = ("surge", "bounce", "follow", "creep", "reclaim", "tried", "retest", "reject", "doji", "short", "push", "big", "turnback")
 
 WHY = {
+    "surge": "Price is pushing hard one way, into the other side of the set-up. The trade goes with the push, not against it.",
     "bounce": "A line threw price back with a long wick, the way the market is already going. The trade follows the rejection.",
     "follow": "The pull-back was answered by a strong candle the trend's way. The trade continues the trend.",
     "creep": "A strong candle broke the line and a small candle came back, offering the break a better price. The trap trade goes against the break.",
@@ -64,7 +68,7 @@ WHY = {
 
 
 def analyse(df: pd.DataFrame, **params) -> dict:
-    """{"signals": [{"i", "dir", "why", "price"}], "lines": [...], "atr": array, "oneway": array, "trend": array}. `dir` is +1 for CALL, -1 for PUT."""
+    """{"signals": [{"i", "dir", "why", "price"}], "lines": [...], "atr": array, "oneway": array, "trend": array, "surge": array}. `dir` is +1 for CALL, -1 for PUT."""
     p = {**DEFAULTS, **params}
     o, h, l, c = (df[k].to_numpy(float) for k in ("open", "high", "low", "close"))
     n, k = len(c), int(p["swing"])
@@ -80,6 +84,8 @@ def analyse(df: pd.DataFrame, **params) -> dict:
     res, sup = np.full(n, np.nan), np.full(n, np.nan)
     oneway = ind.one_way(c, atr, p["oneway_n"], p["oneway_atr"], p["oneway_er"])
     trend = shiftzones._ways(df, shiftzones.DEFAULTS) if p["structure"] and n else np.zeros(n, dtype=int)
+
+    surge = np.zeros(n, dtype=int)                              # +1: price is pushing hard up, -1: hard down
 
     def draw(lo: float, hi: float, born: int, turn: int) -> None:
         if not any(z["lo"] <= hi and z["hi"] >= lo for z in lines):
@@ -195,17 +201,29 @@ def analyse(df: pd.DataFrame, **params) -> dict:
         sides = {way for ways in found.values() for way in ways}
         if t:
             sides &= {t}                                              # never against the market's structure
+        first = max(0, i - int(p["surge_n"]) + 1)
+        up, down = (c[i] - l[first:i + 1].min()) / A, (h[first:i + 1].max() - c[i]) / A
+        turned = None                                               # the picture a strong push has turned round: (name, the side it pointed)
+        if len(sides) == 1:
+            way = next(iter(sides))
+            if (up if way < 0 else down) >= p["surge_atr"]:                       # the trade would go against the push
+                if (down if way < 0 else up) >= p["surge_atr"]:
+                    sides = set()                                                 # thrown about both ways
+                else:
+                    turned = (next(w for w in PICTURES if way in found.get(w, {})), way)
+                    sides = {-way}
+        surge[i] = 1 if up >= p["surge_atr"] and up > down else -1 if down >= p["surge_atr"] and down > up else 0
         messy = i >= 10 and (share[i - 9:i + 1].mean() >= p["messy_wick"] or gaps[i - 9:i + 1].mean() >= p["messy_gap"] * A)
         if messy:
             sides = set()
         if len(sides) == 1 and -oneway[i] not in sides:           # never against a one-way run
             way = sides.pop()
-            why = next(w for w in PICTURES if way in found.get(w, {}))
-            signals.append({"i": i, "dir": way, "why": why, "price": found[why][way]})
+            why = "surge" if turned else next(w for w in PICTURES if way in found.get(w, {}))
+            signals.append({"i": i, "dir": way, "why": why, "price": found[turned[0]][turned[1]] if turned else found[why][way]})
         over = [z["lo"] for z in lines if z["lo"] > c[i]]
         under = [z["hi"] for z in lines if z["hi"] < c[i]]
         res[i], sup[i] = (min(over) if over else np.nan), (max(under) if under else np.nan)
-    return {"signals": signals, "lines": done + lines, "atr": atr, "res": res, "sup": sup, "oneway": oneway, "trend": trend}
+    return {"signals": signals, "lines": done + lines, "atr": atr, "res": res, "sup": sup, "oneway": oneway, "trend": trend, "surge": surge}
 
 
 def compute(df: pd.DataFrame, **params) -> SimpleNamespace:

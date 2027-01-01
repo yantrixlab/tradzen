@@ -1,11 +1,12 @@
 import { ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../api';
-import { CompareData, CompareUser, matrix, mergeTrades, Row, together } from '../lib/botCompare';
+import { CompareData, CompareUser, matrix, mergeTrades, Row, strategyTogether, together } from '../lib/botCompare';
 import { SETUP_NAME, SIDE_NAME, stepName, WEEKDAYS } from '../lib/botStats';
 import { botState } from '../lib/bot';
 import { TradeRow } from '../pages/Bot';
 import { BOT_TABS, useBotFilters } from './botFilters';
+import StrategyPanel from './StrategyPanel';
 import { useMoneyFor } from './UsersLive';
 import { Badge, Card, Empty, ErrorBox, PageTitle, Spinner, Tabs } from './ui';
 
@@ -50,10 +51,10 @@ function Matrix({ title, rows, users, name = (k: string) => k, money }: { title:
 /** For the admin: every account's bot performance side by side, under the same filters as one account's report. */
 export default function BotCompare({ onOpen }: { onOpen: (id: number) => void }) {
   const money = useMoneyFor();
-  const { source, acct, tab, setTab, period, controls } = useBotFilters('botpage');
+  const { source, acct, tab, setTab, period, controls, strategy, setStrategy, strategyQuery } = useBotFilters('botpage');
   const q = useQuery({
-    queryKey: ['users-compare', source, acct, period.key], refetchInterval: 15000, placeholderData: (p: CompareData | undefined) => p,
-    queryFn: () => api<CompareData>(`/api/users/compare?source=${source}&account=${acct}${period.query}&tz=${-new Date().getTimezoneOffset()}`),
+    queryKey: ['users-compare', source, acct, period.key, strategy], refetchInterval: 15000, placeholderData: (p: CompareData | undefined) => p,
+    queryFn: () => api<CompareData>(`/api/users/compare?source=${source}&account=${acct}${period.query}${strategyQuery}&tz=${-new Date().getTimezoneOffset()}`),
   });
   const title = <PageTitle title="All accounts" sub="Every account's record side by side, as their own extensions reported it. You can only look; click an account to open everything it has." right={controls} />;
   if (q.isError && !q.data) return <>{title}<ErrorBox error={q.error} /></>;
@@ -66,6 +67,7 @@ export default function BotCompare({ onOpen }: { onOpen: (id: number) => void })
   return (
     <>
       {title}
+      {source === 'bot' && <div className="mb-4"><StrategyPanel rows={strategyTogether(users.map((u) => u.by_strategy ?? []))} value={strategy} onChange={setStrategy} /></div>}
       <Tabs tabs={BOT_TABS.map(([key, label]) => ({ key, label: key === 'activity' ? 'Trades' : label }))} value={tab} onChange={setTab} />
       {users.length === 0 ? <Empty>No account has connected a bot yet.</Empty> : (
         <>

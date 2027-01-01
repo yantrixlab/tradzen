@@ -1682,7 +1682,7 @@ class Engine:
         for it in (x for x in spec.get("indicators", []) if x.get("type") == "trap"):
             seen = evaluator.build_df(evaluator.tail_for(spec, rows, rows[-400:]))
             an = traptrade.analyse(seen, **{k: v for k, v in it.items() if k in traptrade.DEFAULTS})
-            out["oneway"] = int(an["oneway"][-1])                                      # price running hard one way: the bot repeats no trade against it
+            out["oneway"] = int(an["oneway"][-1] or an["surge"][-1])                   # price running or pushing hard one way: the bot repeats no trade against it
             if an["trend"].any():
                 out["trend"] = int(an["trend"][-1])                                    # the structure it trades with: the bot repeats no trade against that either
             setup = next((f"trap-{x['why']}" for x in an["signals"] if x["i"] == len(seen) - 1), setup)

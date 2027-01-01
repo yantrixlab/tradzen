@@ -3,6 +3,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from app import botstats
 from app import auth, botlog as B  # noqa: E402
 from app.db import open_db, open_user_db  # noqa: E402
 
@@ -128,6 +129,11 @@ def test_the_record_is_also_totalled_per_strategy():
     assert set(by) == {"Zone", "Scalper", "unknown"} and by["Zone"]["finished"] == 2 and by["Zone"]["wins"] == 1 and by["Zone"]["net"] == -1.5
     assert o["by_strategy"][0]["strategy"] == "Zone", "the one with most finished trades first"
     assert o["decisions"][0]["strategy"] == "Scalper"
+    z = b.overview(now=NOW, strategy="Zone")
+    assert z["all"]["finished"] == 2 and {t["strategy"] for t in z["trades"]} == {"Zone"} and z["looked_at"] == 0
+    assert {r["strategy"] for r in z["by_strategy"]} == {"Zone", "Scalper", "unknown"}, "every strategy stays listed, so another can be picked"
+    assert b.overview(now=NOW, strategy="unknown")["all"]["finished"] == 1 and b.overview(now=NOW, strategy="Scalper")["looked_at"] == 1
+    assert [r["strategy"] for r in botstats.bot_rows(b.db, strategy="Zone")[0]] == ["Zone", "Zone"]
 
 
 def test_a_strategy_is_not_available_to_the_bot_until_someone_makes_it_so():

@@ -50,22 +50,22 @@ PARTS = ("counts", "kpi", "pairs", "setups", "sides", "hours", "days", "trend", 
 TRADES_EACH = 40                             # newest trades of each account in the merged list
 
 
-def compare_row(user: dict, ctx, source: str, account: str, since: float | None, until: float | None, tz_min: int, names: dict, now: float) -> dict:
+def compare_row(user: dict, ctx, source: str, account: str, since: float | None, until: float | None, tz_min: int, names: dict, now: float, strategy: str = "") -> dict:
     """One account beside the others: the same analysis its own Bot page shows, without the long series. source: bot | quotex."""
     log = BotLog(ctx.db)
     status = log.status(now)
     if source == "bot":
-        rows, other = botstats.bot_rows(ctx.db, account, since, until)
+        rows, other = botstats.bot_rows(ctx.db, account, since, until, strategy)
     else:
         rows, other = botstats.quotex_rows(ctx.db, account, since, names, until)
     report = botstats.build(rows, other, tz_min)
     streaks = report.get("streaks")
-    view = log.overview(account, tz_min, 0, TRADES_EACH, now, since=since, until=until)
+    view = log.overview(account, tz_min, 0, TRADES_EACH, now, since=since, until=until, strategy=strategy if source == "bot" else "")
     return {"id": user["id"], "username": user["username"], "role": user["role"], "status": status, "balances": balances(ctx, status),
             **{k: report.get(k) for k in PARTS},
             "streaks": None if not streaks else {"win": streaks["win"]["max"], "loss": streaks["loss"]["max"]},
             "usual_stake": report["stakes"]["base"] if report.get("stakes") else None,
-            "looked_at": view["looked_at"], "taken": view["taken"], "trades": view["trades"]}
+            "looked_at": view["looked_at"], "taken": view["taken"], "trades": view["trades"], "by_strategy": view["by_strategy"]}
 
 
 def counts(rows: list[dict]) -> dict:

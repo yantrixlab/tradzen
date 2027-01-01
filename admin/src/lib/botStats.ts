@@ -36,7 +36,7 @@ export const SETUP_NAME: Record<string, string> = {
   follow: 'Trend answers a fill', held: 'Level held', retest: 'Level retested', bounce: 'Bounce failed', taken: 'Bounce taken back', rejected: 'Rejected at a zone',
   momentum: 'Momentum off a zone', grip: 'Buyers / sellers took over', edge: 'Edge of a sideways box', wick: 'Long wick (3× the body)',
   'trap-creep': 'Trap: break, then a better price', 'trap-reclaim': 'Trap: line taken back', 'trap-tried': 'Trap: line broken at last', 'trap-retest': 'Trap: retest',
-  'trap-bounce': 'Trap: rejection at a line, with the trend', 'trap-follow': 'Trap: continuation after a pull-back',
+  'trap-surge': 'Trap: with a strong push', 'trap-bounce': 'Trap: rejection at a line, with the trend', 'trap-follow': 'Trap: continuation after a pull-back',
   'trap-push': 'Trap: second push at a line', 'trap-big': 'Trap: big candle at a line', 'trap-reject': 'Trap: thrown back off a line',
   'trap-doji': 'Trap: doji on a line', 'trap-short': 'Trap: turned back short of a line', 'trap-turnback': 'Trap: reversal offered after a long move',
 };
