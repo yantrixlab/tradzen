@@ -42,7 +42,8 @@ def path(start, steps):
 TOP = path(100.0, [0.1, -0.1] * 10 + [0.6] * 8 + [-0.9] * 6 + [0.1, -0.1] * 6 + [0.7] * 6)
 
 
-PICTURE_ONLY = {"oneway_atr": 999, "messy_wick": 9}          # the hand-drawn charts are tiny and steep: the two "stay out" rules are tested on their own below
+PICTURE_ONLY = {"oneway_atr": 999, "messy_wick": 9, "structure": 0, "bounce": 0, "follow": 0}          # the hand-drawn charts are tiny and steep: the "stay out" rules and the
+                                                                                                       # structure set-ups are tested on their own below
 
 
 def said(cs, **params):
@@ -94,15 +95,65 @@ def test_nothing_looks_ahead_and_the_mirrored_chart_gives_the_mirrored_trade():
         assert [(i, why, -way) for i, why, way in said(mirror(cs))] == whole, seed
 
 
+def answer(cs):
+    v = validate_spec({**B["spec"], "indicators": [{"id": "tp", "type": "trap", "oneway_atr": 999, "messy_wick": 9}]})
+    assert v["ok"], v["errors"]
+    rows = [{"t": T0 + 60 * i, "o": o, "h": h, "l": l, "c": c, "n": 5} for i, (o, h, l, c) in enumerate(cs)]
+    return evaluator.evaluate(v["spec"], rows).direction
+
+
 def test_the_built_in_strategy_answers_with_the_picture_on_the_newest_candle():
     assert validate_spec(B["spec"])["ok"] and B["status"] == "paper"
-    v = validate_spec({**B["spec"], "indicators": [{"id": "tp", "type": "trap", **PICTURE_ONLY}]})
-    assert v["ok"], v["errors"]
-    broke, back = candle(104.2, 105.8), candle(105.8, 105.6)
-    cs = path(100.0, [0.1, -0.1] * 15) + TOP + [broke, back]              # enough candles for the strategy to speak
-    rows = [{"t": T0 + 60 * i, "o": o, "h": h, "l": l, "c": c, "n": 5} for i, (o, h, l, c) in enumerate(cs)]
-    res = evaluator.evaluate(v["spec"], rows)
-    assert res.direction == ("PUT" if last(cs)[0][1] < 0 else "CALL"), (res, last(cs))
+    # the break answered by a small candle (a PUT on its own, above) comes in an up structure here: nothing is traded against it
+    assert answer(path(100.0, [0.1, -0.1] * 15) + TOP + [candle(104.2, 105.8), candle(105.8, 105.6)]) == "SKIP"
+    cs = walk(0)
+    signals = [x for x in said(cs, structure=1, bounce=1, follow=1) if x[0] > 200]
+    for i, _, way in signals[:5]:
+        assert answer(cs[:i + 1]) == ("CALL" if way > 0 else "PUT"), (i, way)
+    assert signals
+
+
+# ------------------------------------------------------------------ the market's structure: no trade against it, and two set-ups that go with it
+def walk(seed, n=600):
+    rnd, at, cs = random.Random(seed), 100.0, []
+    for i in range(n):
+        step = rnd.gauss(0.08 if (i // 150) % 2 == 0 else -0.08, 0.5)           # stretches that drift up, then down
+        cs.append(candle(at, at + step, up=abs(rnd.gauss(0, 0.3)), down=abs(rnd.gauss(0, 0.3))))
+        at += step
+    return cs
+
+
+def test_no_trade_goes_against_the_structure_and_the_trend_set_ups_are_what_they_say():
+    seen = {"bounce": 0, "follow": 0}
+    for seed in range(8):
+        cs = walk(seed)
+        an = traptrade.analyse(frame(cs), messy_wick=9)
+        assert an["trend"].any()
+        for s in an["signals"]:
+            i, d, t = s["i"], s["dir"], int(an["trend"][s["i"]])
+            assert t in (0, d), (seed, s, t)
+            assert s["why"] != "reject"
+            o, h, l, c = cs[i]
+            tail = (min(o, c) - l) if d > 0 else (h - max(o, c))
+            if s["why"] == "bounce":
+                line = an["sup" if d > 0 else "res"][i - 1]
+                assert t == d and (c - line) * d > 0 and tail >= 0.5 * (h - l) - 1e-9 and ((l if d > 0 else h) - line) * d <= 0.15 * an["atr"][i] + 1e-9, (seed, s)
+                seen["bounce"] += 1
+            if s["why"] == "follow":
+                before = cs[i - 1]
+                assert t == d and (c - o) * d > 0 and (before[3] - before[0]) * d < 0, (seed, s)
+                seen["follow"] += 1
+    assert seen["bounce"] > 3 and seen["follow"] > 3, seen
+
+
+def test_with_the_structure_rules_on_nothing_looks_ahead_and_the_mirror_still_holds():
+    rules = {"structure": 1, "bounce": 1, "follow": 1}
+    for seed in range(4):
+        cs = walk(seed)
+        whole = said(cs, **rules)
+        assert whole, seed
+        assert said(cs[:400], **rules) == [x for x in whole if x[0] < 400], seed
+        assert [(i, why, -way) for i, why, way in said(mirror(cs), **rules)] == whole, seed
 
 
 # ------------------------------------------------------------------ no trade against a one-way run

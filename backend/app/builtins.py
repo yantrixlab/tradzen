@@ -270,9 +270,10 @@ BUILTINS: list[dict] = [
                     "AT LAST: a line that had turned price away is finally broken by a strong candle: against the break. RETEST: price comes back to a broken line and holds: against "
                     "the break. SECOND PUSH: price pushes again at a line that had turned it away and looks ready to break: away from the line. BIG CANDLE: a big candle at a line "
                     "that does not close through it: against that candle. LONG WICK off a line: through the line. DOJI on a line: through the line. TURN SHORT of a line: a small candle turns back "
-                    "just before it: on to the line. REVERSAL OFFERED: after a long fall (climb) a hammer or engulfing candle: with the fall (climb). STAY OUT: two pictures that point "
+                    "just before it: on to the line. REVERSAL OFFERED: after a long fall (climb) a hammer or engulfing candle: with the fall (climb). THE MARKET'S STRUCTURE comes first: while it is up there is no PUT, while it is down no CALL. WITH it: a line that throws price back with a long wick (this takes the place of "
+                    "trading through such a wick), and a pull-back of one to three candles answered by an engulfing candle or a long wick. STAY OUT: two pictures that point "
                     "different ways; any trade against price running hard one way (3 average candles or more over the last 10, nearly in a straight line); a messy chart of long wicks "
-                    "or gaps. MEASURED on 135,000 stored one-minute OTC candles: 50.2 wins in 100 over 20,664 signals, the same as any candle, and under what a payout needs to break "
+                    "or gaps. MEASURED on 135,000 stored one-minute OTC candles: 49.9 wins in 100 over 26,017 signals, the same as any candle, and under what a payout needs to break "
                     "even. Ships in paper mode to be watched, not assumed to work.",
      "spec": _trap_trading()},
 

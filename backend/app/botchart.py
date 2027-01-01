@@ -100,7 +100,7 @@ def _facts(o: float, h: float, l: float, c: float, atr: float) -> dict:
 
 
 def read_trap(rows: list[dict], df) -> dict:
-    """Trap Trading on the signal candle (the last of `rows`), in the shape of the zone reading: its lines are the zones. It reads no trend."""
+    """Trap Trading on the signal candle (the last of `rows`), in the shape of the zone reading: its lines are the zones, its trend the structure it trades with."""
     an = traptrade.analyse(df)
     i = len(rows) - 1
     o, h, l, c = (float(df[k].iloc[i]) for k in ("open", "high", "low", "close"))
@@ -112,7 +112,7 @@ def read_trap(rows: list[dict], df) -> dict:
     zones = [{"kind": "supply" if z["lo"] > c else "demand", "lo": z["lo"], "hi": z["hi"], "t0": rows[z["from"]]["t"], "born": rows[z["born"]]["t"], "from": "line",
               "visits": len(z["turned"]), "answered": any(z["lo"] <= x["price"] <= z["hi"] for x in found)} for z in standing]
     return {
-        "ok": True, "trap": True, "trend": 0, "sideways": None,
+        "ok": True, "trap": True, "trend": int(an["trend"][i]), "sideways": None,
         "read": None if not found else "CALL" if found[0]["dir"] > 0 else "PUT",
         "setups": [{"key": f"trap-{x['why']}", "dir": "CALL" if x["dir"] > 0 else "PUT", "text": traptrade.WHY[x["why"]]} for x in found],
         "candle": _facts(o, h, l, c, atr), "zones": zones, "swings": [], "breaks": [],
