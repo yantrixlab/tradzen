@@ -253,6 +253,22 @@ def _setup_route_checks():
     assert adm.put(f"/api/users/{uid}/features", json={"overrides": {}}, headers=H).status_code == 200
     assert ext.get("/api/bot/signals?after=0", headers=tok).status_code == 200
 
+    # the bot's settings are saved to the account with the token, and only that account gets them back
+    got = ext.get("/api/bot/settings", headers=tok).json()
+    assert got == {"user": uid, "settings": {}}
+    demo = {"stake": 500, "recovery": "mtg", "mtgSteps": 1}
+    assert ext.post("/api/bot/settings", json={"settings": {"demo": demo, "panel": {"voice": "off"}}}, headers=tok).status_code == 200
+    assert ext.post("/api/bot/settings", json={"settings": {"panel": {"voice": "all"}}}, headers=tok).status_code == 200
+    assert ext.get("/api/bot/settings", headers=tok).json()["settings"] == {"demo": demo, "panel": {"voice": "all"}}, "only the groups sent are replaced"
+    assert tr.get("/api/bot/settings").json()["settings"]["demo"] == demo, "the same account, signed in on the website"
+    assert adm.get("/api/bot/settings").json()["settings"] == {}, "another account sees its own"
+    for bad in ({"settings": {"enabled": {"on": True}}}, {"settings": {"demo": {"allow": "x" * 5000}}}, {"settings": {"demo": "500"}}):
+        assert ext.post("/api/bot/settings", json=bad, headers=tok).status_code in (400, 422), bad
+    assert ext.get("/api/bot/settings").status_code == 401
+    assert adm.put(f"/api/users/{uid}/features", json={"overrides": {"menu.bot": False}}, headers=H).status_code == 200
+    assert ext.get("/api/bot/settings", headers=tok).status_code == 403, "the bot switched off for this user"
+    assert adm.put(f"/api/users/{uid}/features", json={"overrides": {}}, headers=H).status_code == 200
+
     # withdrawing it takes it off the list again
     assert adm.put(f"/api/strategies/{sid}/bot", json={"on": False}, headers=H).status_code == 200
     assert ext.get("/api/bot/setup", headers=tok).json()["strategies"] == []

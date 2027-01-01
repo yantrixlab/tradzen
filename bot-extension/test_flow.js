@@ -20,8 +20,9 @@ async function start({ cfg = {}, pageOpts = {} } = {}) {
   const mem = { cfg: cfg.__raw || { account: 'demo', demo: { mode: 'auto', proof: 'off', maxLate: 8 }, ...cfg } }, sent = [];
   const realST = w.setTimeout.bind(w);
   w.setTimeout = (f, ms, ...a) => realST(f, ms >= 8000 ? w.__confirmMs || 80 : ms, ...a);        // the 8 s "broker did not confirm" wait, shortened
+  const watchers = [];
   w.chrome = {
-    storage: { local: { get: (k, cb) => cb(JSON.parse(JSON.stringify(mem))), set: (o, cb) => { Object.assign(mem, JSON.parse(JSON.stringify(o))); cb && cb(); } }, onChanged: { addListener() {} } },
+    storage: { local: { get: (k, cb) => cb(JSON.parse(JSON.stringify(mem))), set: (o, cb) => { Object.assign(mem, JSON.parse(JSON.stringify(o))); cb && cb(); } }, onChanged: { addListener(f) { watchers.push(f); } } },
     runtime: { lastError: null, sendMessage: (m, cb) => { sent.push(m); const r = bg(m); cb && cb(r); } },
   };
   if (!cfg.__raw) for (const k of ['demo', 'live']) mem.cfg[k] = { strategies: ['7'], ...(mem.cfg[k] || {}) };       // the bot trades nothing until a strategy is ticked: these tests tick the one their signals come from
@@ -40,7 +41,9 @@ async function start({ cfg = {}, pageOpts = {} } = {}) {
   };
   for (const c of code) w.eval(c);
   await sleep(60);
-  return { w, d, log, page, bot: w.__tzb, mem, sent, state };
+  /** what sync.js does when the account's settings come in: writes them to storage, and Chrome tells the page */
+  const arrive = (values) => { const ch = {}; for (const [k, v] of Object.entries(values)) { mem[k] = v; ch[k] = { newValue: JSON.parse(JSON.stringify(v)) }; } watchers.forEach((f) => f(ch, 'local')); };
+  return { w, d, log, page, bot: w.__tzb, mem, sent, state, arrive };
 }
 const openMsg = (ev, o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/open', d: { id: 555, asset: ev.symbol, amount: 1, command: 0, isDemo: 1, ...o } });
 const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d: { deals: [{ id: 555, amount: 1, profit: 1.83, ...o }] } });
@@ -65,6 +68,22 @@ const closeMsg = (o = {}) => ({ kind: 'order', dir: 'in', n: 's_orders/close', d
     assert.strictEqual(p.log.buy + p.log.sell, 0, 'looking never trades');
     over().shadowRoot.querySelector('.x').click(); await sleep(20);
     assert(!over() && p.mem.tzbPreview === false && /Show zones/.test(btn().textContent));
+  }
+
+  // ---- 0a. settings kept with the account: asked for when the page loads, and what comes back is shown at once
+  {
+    const p = await start(), shadow = () => p.d.getElementById('tzb-host').shadowRoot, c = () => shadow().getElementById('c');
+    assert(p.sent.some((m) => m.t === 'sync'), 'the page asks for the account\'s settings');
+    assert.strictEqual(Object.keys(p.mem.ind).sort().join(), [...p.w.TZB_IND.LIST].map((d) => d.id).sort().join(), 'the indicator switches are kept with the settings');
+    p.bot.S.ui.tab = 'set'; p.bot.render(true);
+    assert(!/your account/.test(c().textContent), 'nothing is claimed before the first round');
+    p.arrive({ syncState: { ok: false, err: 'HTTP 401' } }); assert(/Not saved to your account yet \(HTTP 401\)/.test(c().textContent));
+    p.arrive({ syncState: { ok: true, err: '' } }); assert(/Saved to your account/.test(c().textContent));
+    p.arrive({ cfg: { ...p.mem.cfg, voice: 'off', demo: { ...p.mem.cfg.demo, stake: 777 } }, ui: { ...(p.mem.ui || {}), motion: 'system' }, ind: { wicks: true } });
+    assert.strictEqual(p.bot.S.cfg.demo.stake, 777); assert.strictEqual(p.bot.S.cfg.voice, 'off'); assert.strictEqual(p.bot.S.ui.motion, 'system');
+    assert.strictEqual(c().querySelector('input[data-k="stake"]').value, '777');
+    assert.strictEqual(p.w.TZB_IND.isOn('wicks'), true);
+    p.w.TZB_IND.setOn('wicks', false);
   }
 
   // ---- 0b. the Indicators tab (where the Log tab was): lists every indicator, switches it for this page; the log is under Settings

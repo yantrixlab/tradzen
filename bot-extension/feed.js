@@ -263,6 +263,7 @@ if (chrome.storage.onChanged) {
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== 'local') return;
     if (changes.token || changes.backendUrl) feedReset();
+    if (changes.ownFeed) feedSt.on = changes.ownFeed.newValue !== false;
     if (changes.sendTrades) { feedSt.sendTrades = changes.sendTrades.newValue !== false; if (!feedSt.sendTrades) feedPriv.clear(); }
   });
 }

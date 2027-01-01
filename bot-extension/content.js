@@ -1934,7 +1934,7 @@
     const stakeNow = a.stakeKind === 'fixed' ? C.money(a.stake) : a.stakeKind === 'percent' ? a.stakePct + '% of balance' : 'advice';
     const moves = [a.winSwitch && 'after a win', a.recovery !== 'off' && a.mtgSwitch && 'after a loss', a.autoSwitch && 'no setup'].filter(Boolean);
     const strategy = a.strategies.length ? ((S.known[a.strategies[0]] || {}).name || a.strategies[0]) : 'no strategy';
-    return `<div class="mut sm" style="margin-bottom:6px">Settings for the <b>${kind.toUpperCase()}</b> account (the other one has its own). Live defaults are strict on purpose.</div><div class="stg" style="--i:0">`
+    return `<div class="mut sm" style="margin-bottom:6px">Settings for the <b>${kind.toUpperCase()}</b> account (the other one has its own). Live defaults are strict on purpose.${syncLine()}</div><div class="stg" style="--i:0">`
       + group('s:trade', '▶', 'Trading', `${a.mode === 'auto' ? 'Automatic' : 'Asks first'} · ${esc(strategy)}`, trade, true)
       + group('s:auto', '■', 'Auto stop', C.stopRules(a).join(' · ') || 'off', auto, false)
       + group('s:stake', '₹', 'Stake &amp; recovery', `${stakeNow} · ${a.recovery === 'off' ? 'no recovery' : name}`, stake, false)
@@ -2168,6 +2168,27 @@
     preview.set(on);
   }
   const previewOn = () => !!preview && preview.isOn();
+
+  // ------------------------------------------------------------------ settings kept with your account (sync.js in the background sends and fetches them)
+  // The indicator switches live in the page's own storage (indicators.js draws from them), so a copy is kept beside the other settings.
+  const indNow = () => { const I = window.TZB_IND; return I ? Object.fromEntries(I.LIST.map((d) => [d.id, !!I.isOn(d.id)])) : null; };
+  function mirrorInd() { const now = indNow(), t = JSON.stringify(now); if (now && t !== S.indSeen) { S.indSeen = t; store.set({ ind: now }); } }      // (switched on the panel, or from Quotex's own indicator list)
+  function takeInd(v) {
+    const I = window.TZB_IND; if (!I) return;
+    let changed = false;
+    for (const d of I.LIST) { const on = !!(v && v[d.id]); if (!!I.isOn(d.id) !== on) { I.setOn(d.id, on); changed = true; } }
+    S.indSeen = JSON.stringify(indNow()); if (changed) render(true);
+  }
+  const syncLine = () => (!S.sync ? '' : S.sync.ok ? ' Saved to your account.' : ' <b>Not saved to your account yet</b> (' + esc(String(S.sync.err || 'no answer').slice(0, 80)) + ').');
+  /** What came back from the account (or another tab) is shown at once. */
+  function onStored(ch, area) {
+    if (area !== 'local') return;
+    if (ch.cfg && !S.busyExec) { const nv = C.normalizeConfig(ch.cfg.newValue); if (JSON.stringify(nv) !== JSON.stringify(S.cfg)) { S.cfg = nv; page = newPage(); S.settingsDirty = true; render(true); } }
+    if (ch.ui) { const m = (ch.ui.newValue || {}).motion; if (m !== S.ui.motion) { S.ui.motion = m; S.settingsDirty = true; render(true); } }
+    if (ch.tzbPreview && !!ch.tzbPreview.newValue !== previewOn()) { showPreview(!!ch.tzbPreview.newValue); render(true); }
+    if (ch.ind) takeInd(ch.ind.newValue);
+    if (ch.syncState) { const was = syncLine(); S.sync = ch.syncState.newValue || null; if (syncLine() !== was) { S.settingsDirty = true; render(true); } }
+  }
   let lastTab = null, lastHtml = '', lastPair = null, lastTf = null, beamTimer = 0;
   function render(force) {
     if (!host) mount();
@@ -2209,7 +2230,7 @@
     const a = el.dataset.a, v = el.dataset.v;
     if (a === 'opt') { const box = el.parentElement; box.value = v; box.dispatchEvent(new Event('change', { bubbles: true })); }
     else if (a === 'tab') { S.ui.tab = v; store.set({ ui: S.ui }); render(true); if (v === 'set') loadStrategies(false); }
-    else if (a === 'ind') { const I = window.TZB_IND; if (I) I.setOn(v, !I.isOn(v)); render(true); }
+    else if (a === 'ind') { const I = window.TZB_IND; if (I) I.setOn(v, !I.isOn(v)); mirrorInd(); render(true); }
     else if (a === 'acct') { await chooseAccount(v); render(true); }
     else if (a === 'scan') { scanNow(); render(true); }
     else if (a === 'scanmore') { scanMore(); render(true); }
@@ -2296,7 +2317,7 @@
 
   // ------------------------------------------------------------------ start
   async function init() {
-    const v = await store.get(['cfg', 'ledger', 'decisions', 'ui', 'known', 'tzbPreview', 'botLock', 'botLive']);
+    const v = await store.get(['cfg', 'ledger', 'decisions', 'ui', 'known', 'tzbPreview', 'botLock', 'botLive', 'ind', 'syncState']);
     S.locked = v.botLock === 'off' || v.botLock === 'signin' ? v.botLock : '';       // (a reload does not bring a switched-off bot back)
     S.liveOk = v.botLive === true;
     S.known = v.known && typeof v.known === 'object' ? v.known : {};
@@ -2305,7 +2326,11 @@
     page = newPage();
     window.postMessage({ __tzbAsk: 'account' }, '*');                           // (the page may have connected before this panel started)
     setStatus('idle', 'Stopped. Choose the account, check the page, then press Start.');
-    try { chrome.storage.onChanged.addListener((ch, area) => { if (area === 'local' && ch.cfg && !S.busyExec) { const nv = C.normalizeConfig(ch.cfg.newValue); if (JSON.stringify(nv) !== JSON.stringify(S.cfg)) { S.cfg = nv; page = newPage(); S.settingsDirty = true; render(true); } } }); } catch (_) { /* ignore */ }
+    S.sync = v.syncState || null;
+    if (v.ind) takeInd(v.ind); else mirrorInd();
+    try { chrome.storage.onChanged.addListener(onStored); } catch (_) { /* ignore */ }
+    send({ t: 'sync' });                                                        // the settings saved on your account, and again every minute for a change made on another computer
+    setInterval(() => { send({ t: 'sync' }); }, 60000);
     loadStrategies(true).catch(() => {});
     voice.warm();
     checkAccess().catch(() => {});
@@ -2315,6 +2340,7 @@
     const frame = () => { try { paintBars(); } catch (_) { /* a frame must never stop the next one */ } requestAnimationFrame(frame); }; requestAnimationFrame(frame);
     (async () => { for (;;) { const t0 = Date.now(); try { await poll(); } catch (_) { /* keep going */ } await new Promise((r) => setTimeout(r, S.cfg.enabled ? Math.max(40, 400 - (Date.now() - t0)) : 1500)); } })();      // one poll after another: while the bot runs the server holds each one until a signal exists
     setInterval(tick, 1000);
+    setInterval(mirrorInd, 2000);
     setInterval(() => { judgeChart().catch(() => {}).then(scanPairs).catch(() => {}); }, 100);      // often: the trade has to go in as the candle opens
     setInterval(() => { earlyEntry().catch(() => {}); }, 100);
     setInterval(() => { lateEntry().catch(() => {}); }, 100);

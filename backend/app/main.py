@@ -1097,6 +1097,34 @@ async def bot_report(body: BotReport, request: Request) -> dict:
     return _bot(request).report(body.trades, body.decisions, body.status)
 
 
+BOT_SETTING_GROUPS = ("demo", "live", "panel", "alerts", "feed", "view")          # bot-extension/sync.js sends these
+
+
+class BotSettings(BaseModel):
+    settings: dict[str, dict]
+
+
+@app.get("/api/bot/settings")
+async def bot_settings(request: Request) -> dict:
+    """The user's own bot settings as their extension last saved them, so another browser or computer signed in to the same account gets them. Kept with the display preferences."""
+    uid = _user(request)["id"]
+    have = prefs_mod.get_all(engine.db, uid)
+    return {"user": uid, "settings": {g: have["bot." + g] for g in BOT_SETTING_GROUPS if "bot." + g in have}}
+
+
+@app.post("/api/bot/settings")
+async def bot_settings_save(body: BotSettings, request: Request) -> dict:
+    """Saved by the extension, one whole group at a time; only the groups sent are replaced. The server does not act on them (the extension checks every value it reads back)."""
+    unknown = sorted(set(body.settings) - set(BOT_SETTING_GROUPS))
+    if unknown:
+        raise HTTPException(400, "unknown settings group: " + ", ".join(unknown)[:80])
+    try:
+        prefs_mod.apply(engine.db, _user(request)["id"], {"bot." + g: v for g, v in body.settings.items()})
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"ok": True}
+
+
 @app.get("/api/bot/signals")
 async def bot_signals(request: Request, after: int | None = None, wait: float = 0.0) -> dict:
     """The signals the Tradzen Bot may act on: every signal of every strategy made available to the bot (paper and muted ones included, never grouped), limited to the strategies this user

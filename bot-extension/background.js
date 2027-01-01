@@ -1,7 +1,7 @@
 // Tradzen Bot - background worker. It does the things a page script cannot: talk to your Tradzen server (signals, trading guard, money-management advice), and keep the
 // switches that must not survive a browser restart (live arming, the kill switch) in session storage, which Chrome wipes when the browser closes.
 const DEFAULT_BACKEND = 'http://127.0.0.1:8787';
-importScripts('alerts.js', 'feed.js');             // on-page alerts and sounds; prices, chart history, your orders and balance
+importScripts('alerts.js', 'feed.js', 'sync.js');  // on-page alerts and sounds; prices, chart history, your orders and balance; your settings, saved to your account
 const SIGNAL_MAX_AGE = 120;                       // seconds: older signals are never handed to the page
 let skew = 0, skewKnown = false, lastStatusCheck = 0, lastOk = null, lastErr = '';
 
@@ -138,6 +138,7 @@ chrome.runtime.onMessage.addListener((m, sender, reply) => {
       case 'feed-set': await chrome.storage.local.set({ ownFeed: !!m.on }); feedSt.on = !!m.on; return reply(feedStatus());
       case 'poll': return reply(await poll(m));
       case 'report': return reply(await report(m));
+      case 'sync': await syncNow(); return reply({ ok: true });
       case 'strategies': return reply(await strategies(m));
       case 'chart': return reply(await chartData(m));
       case 'access': return reply(await access());
@@ -171,4 +172,5 @@ function feedBadge(tabId) {
 chrome.runtime.onStartup.addListener(async () => {
   const { cfg } = await chrome.storage.local.get('cfg');
   if (cfg) await chrome.storage.local.set({ cfg: { ...cfg, account: 'demo', enabled: false } });
+  await syncNow();
 });

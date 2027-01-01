@@ -168,6 +168,7 @@ node test_bot_hook.js      # the order observer: only order/balance fields leave
 node test_feed_hook.js     # the page tap: prices, history built from ticks, pair on screen, account number - nothing private
 node test_feed.js          # the background feed: presence, wanted pairs, history once, orders held for the account, alerts polling, price-feed mode
 node test_alerts.js        # which events become cards, sounds and notifications
+node test_sync.js          # settings saved to the account: first connection, changes both ways, a running bot, another person
 JSDOM_PATH=<folder containing node_modules/jsdom> node test_page.js   # page adapter on a fake Quotex page
 JSDOM_PATH=<same> node test_popup.js   # the popup and the worker's messages
 JSDOM_PATH=<same> node test_flow.js                                     # whole bot on a fake page: trade, confirm, kill switch, live lock
@@ -226,8 +227,16 @@ second; the server is asked for the zones on them each time a candle ends, and s
 separate drawing, not lines on Quotex's own candles (their scale and scroll position cannot be read). It needs that strategy to be offered to the bot (Strategies page).
 If it says candles are missing, press F5 on the Quotex tab: Quotex sends the chart's history again. Close it with **✕ Quotex chart**. It never trades.
 
+## Settings follow your account
+Every setting you change (both accounts' settings, voice and look, pair sorting, page selectors, indicators, the popup's alert and data switches) is saved to your Tradzen account a moment later, and comes back on any browser or computer signed in to the same account. `sync.js` does it, through `/api/bot/settings`.
+- The first time a browser connects, the account's saved settings win; an account with nothing saved yet takes this browser's.
+- After that the latest change wins. Changes from another computer arrive within a minute, and never while the bot is running (they are taken once you press Stop).
+- A different person signing in on the same browser gets their own settings, or the defaults: never the last person's.
+- **Not saved:** whether the bot is running or trades are paused, which account (demo or live) is chosen, live arming, the kill switch, the panel's position, the trade history. A new browser still starts stopped, on demo.
+- The Settings tab says **Saved to your account**, or why it is not yet.
+
 ## What the token can reach
-Your access token works only on the signal feed and the bot's own routes: `/api/bot/signals`, `/api/bot/setup` (strategies available to you, chart timeframe, guard and money-management advice) and `/api/bot/report`. It cannot read your strategies, trades or settings, or change anything but the bot's own report. The one other route it uses is `/ingest` (market data, as above), which every extension token may call; it takes market data only and returns nothing private.
+Your access token works only on the signal feed and the bot's own routes: `/api/bot/signals`, `/api/bot/setup` (strategies available to you, chart timeframe, guard and money-management advice), `/api/bot/report` and `/api/bot/settings` (the bot's own settings). It cannot read your strategies, trades or account settings, or change anything but the bot's own report and settings. The one other route it uses is `/ingest` (market data, as above), which every extension token may call; it takes market data only and returns nothing private.
 
 ## The Bot page in the Tradzen admin
 Every few seconds the bot reports to your Tradzen server (the same address and token as the signals): the trades it placed with the reason for each, the signals it looked at with why it took or skipped them, and its own state (running, account, stopped by the kill switch, balance). The admin's **Bot** page (My trading → Bot) shows it: status with what is watched right now (pair, trend, recovery step), analytics over the trades (running profit and loss, streaks, stake sizes and recovery, pairs, days and hours, direction, trend, setup and entry speed), skip reasons, and each trade and decision with its explanation. The same analytics can be run over **all your Quotex trades**, your own clicks included. Nothing flows back: the page cannot start, stop or change the bot.
