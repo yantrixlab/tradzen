@@ -12,9 +12,9 @@ from app import shiftzones  # noqa: E402
 
 @pytest.fixture(autouse=True)
 def as_first_given(monkeypatch):
-    """The hand-drawn charts test each set-up the way its own rule gives it; turning a signal round to follow the average line has its own test."""
+    """The hand-drawn charts test each set-up the way its own rule gives it; the broken weak candle, which overrules them, has its own test."""
     real = shiftzones.analyse
-    monkeypatch.setattr(shiftzones, "analyse", lambda df, **kw: real(df, **{**kw, "line_n": 0}))
+    monkeypatch.setattr(shiftzones, "analyse", lambda df, **kw: real(df, **{**kw, "snap_look": 0}))
 
 
 FIRST = 414                      # the first candle is 06:54; one candle a minute, prices in millionths

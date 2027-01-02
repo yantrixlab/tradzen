@@ -93,10 +93,14 @@ single candle turning is a swing): a LOWER LOW. That is a CALL, and so is every 
 that are not a zone's own are held back (they bought on candle after candle of the fall); only a whole swing taken back still counts. It ends with TWO green candles, the second closing above the last lower high (a CALL
 too), or with a new high. A candle that closes under the middle of a demand zone is not bought: the zone is giving way. Down-trend mirrored. `pull` = 0 switches it off.
 
-WITH THE LINE, THE LAST WORD OF ALL  the line is the average of the last `line_n` closes. While price is on one side of it and the line itself slopes that way (over the last
-two candles), price is going that way now, whatever the structure says: a signal the OTHER way is turned round and given with the line ('line'). Not in a sideways box (its
-edges trade against the move), not on a candle where the long wick spoke, and not against a one-way run. `line_n` = 0 switches it off. (The trader's rule; on the stored
-candles a turned signal wins as often as it did before it was turned: 50 in 100.)
+THE WEAK LAST CANDLE, BROKEN - the last word of all ('broke'). A sharp move ends in a turn (a V): its last candle is a poor one (body no more than `snap_body` ATR, and no
+more than `snap_ratio` of the ground taken back from it), it stands at the highest high (lowest low) of the `snap_look` candles before it, and price came `snap_rise` ATR or
+more to get there. The first candle of the other colour, within three, to CLOSE past that candle's far end - below its low at a top, above its high at a bottom - has broken
+the level: the trade goes with the break (PUT at a top, CALL at a bottom), with or against the trend, and a signal the other way on that candle is dropped. Not in a sideways
+box. `snap_look` = 0 switches it off.
+
+WITH THE LINE (off unless `line_n` is set)  the line is the average of the last `line_n` closes. While price is on one side of it and the line slopes that way, a signal the
+OTHER way is turned round ('line'). It was on for a day: it bought into supply and sold the bottom of pullbacks, and on the stored candles it never won more.
 
 MOMENTUM FROM A LIVE ZONE comes before the sideways edges (inside a box it also comes before the trend's word, but only while price closes inside it; a clear trend still wins). The lowest low of the last `mom_look` candles sits on a demand zone that still
 stands, price has run `mom_atr` ATR or more up from it and keeps two thirds of that run: buyers are in charge. A red candle that does not take the whole candle before it back
@@ -153,7 +157,7 @@ FIELDS = ["call", "put", "dz_lo", "dz_hi", "sz_lo", "sz_hi"]
 RANGE_LOOK = 80                             # candles: the oldest swing a new sideways box is built on
 FRESH = 1.0                                 # ATR: a break that has carried price no further than this can still be taken back by the first bounce after it
 # `against_body` / `against_atr` no longer do anything (there are no trades against the trend): strategies saved with them must still load
-DEFAULTS = {"swing": 3, "max_age": 200, "brk_atr": 0.05, "leave_atr": 0.4, "turn_atr": 0.15, "confirm_within": 4, "min_body": 0.4, "max_wick": 0.45, "cover": 0.7, "reject_body": 0.5, "reject_atr": 0.25, "trend_swing": 5, "against_body": 0.6, "against_atr": 0.8, "weak_wick": 0.45, "break_body": 0.6, "break_atr": 0.5, "break_max_atr": 2.5, "fill_run": 1, "fill_min": 0.9, "fill_max": 1.15, "fill_body": 0.2, "swing_run": 3, "swing_pull": 5, "swing_body": 0.5, "retest_tol": 0.1, "retest_age": 100, "retest_gap": 2, "held_wick": 0.3, "swing_depth": 2.0, "swing_age": 60, "base_atr": 0.5, "depart_atr": 1.2, "min_zone_atr": 0.8, "max_zone_atr": 2.5, "atr_n": 14, "range_on": 1, "range_min": 10, "range_hold": 4, "range_height": 2.5, "range_back": 0.85, "range_chop": 2.5, "range_edge": 0.3, "range_room": 0.4, "range_body": 0.6, "range_strong": 0.7, "range_wait": 8, "turn_break": 0.6, "pin_body": 0.3, "pin_wick": 0.55, "pin_size": 0.5, "wick_x": 3.0, "wick_other": 0.45, "wick_size": 0.5, "wick_room": 0.5, "pin_within": 10, "pin_fill": 0.1, "pin_move": 3.0, "pin_look": 15, "pull": 1, "mom_atr": 4.0, "mom_look": 15, "grip": 1, "grip_look": 40, "grip_fall": 4.0, "grip_big": 1.5, "prove": 1, "prove_run": 3, "engulf_atr": 1.0, "rejected": 1, "oneway_n": 10, "oneway_atr": 3.0, "oneway_er": 0.45, "line_n": 9}
+DEFAULTS = {"swing": 3, "max_age": 200, "brk_atr": 0.05, "leave_atr": 0.4, "turn_atr": 0.15, "confirm_within": 4, "min_body": 0.4, "max_wick": 0.45, "cover": 0.7, "reject_body": 0.5, "reject_atr": 0.25, "trend_swing": 5, "against_body": 0.6, "against_atr": 0.8, "weak_wick": 0.45, "break_body": 0.6, "break_atr": 0.5, "break_max_atr": 2.5, "fill_run": 1, "fill_min": 0.9, "fill_max": 1.15, "fill_body": 0.2, "swing_run": 3, "swing_pull": 5, "swing_body": 0.5, "retest_tol": 0.1, "retest_age": 100, "retest_gap": 2, "held_wick": 0.3, "swing_depth": 2.0, "swing_age": 60, "base_atr": 0.5, "depart_atr": 1.2, "min_zone_atr": 0.8, "max_zone_atr": 2.5, "atr_n": 14, "range_on": 1, "range_min": 10, "range_hold": 4, "range_height": 2.5, "range_back": 0.85, "range_chop": 2.5, "range_edge": 0.3, "range_room": 0.4, "range_body": 0.6, "range_strong": 0.7, "range_wait": 8, "turn_break": 0.6, "pin_body": 0.3, "pin_wick": 0.55, "pin_size": 0.5, "wick_x": 3.0, "wick_other": 0.45, "wick_size": 0.5, "wick_room": 0.5, "pin_within": 10, "pin_fill": 0.1, "pin_move": 3.0, "pin_look": 15, "pull": 1, "mom_atr": 4.0, "mom_look": 15, "grip": 1, "grip_look": 40, "grip_fall": 4.0, "grip_big": 1.5, "prove": 1, "prove_run": 3, "engulf_atr": 1.0, "rejected": 1, "oneway_n": 10, "oneway_atr": 3.0, "oneway_er": 0.45, "line_n": 0, "snap_look": 10, "snap_rise": 2.0, "snap_body": 0.75, "snap_ratio": 0.7}
 
 
 def _atr(df: pd.DataFrame, n: int) -> np.ndarray:
@@ -606,7 +610,8 @@ def analyse(df: pd.DataFrame, swing: int = 3, max_age: int = 200, brk_atr: float
             range_body: float = 0.6, range_strong: float = 0.7, range_wait: int = 8,
             wick_x: float = 3.0, wick_other: float = 0.45, wick_size: float = 0.5, wick_room: float = 0.5,
             pin_body: float = 0.3, pin_wick: float = 0.55, pin_size: float = 0.5, pin_within: int = 10, pin_fill: float = 0.1, pin_move: float = 3.0, pin_look: int = 15, pull: int = 1, mom_atr: float = 4.0, mom_look: int = 15, prove: int = 1, prove_run: int = 3, engulf_atr: float = 1.0, rejected: int = 1, grip: int = 1, grip_look: int = 40, grip_fall: float = 4.0, grip_big: float = 1.5,
-            oneway_n: int = 10, oneway_atr: float = 3.0, oneway_er: float = 0.45, line_n: int = 9) -> dict:
+            oneway_n: int = 10, oneway_atr: float = 3.0, oneway_er: float = 0.45, line_n: int = 0,
+            snap_look: int = 10, snap_rise: float = 2.0, snap_body: float = 0.75, snap_ratio: float = 0.7) -> dict:
     """Everything the rule sees on `df`: {"zones": [...], "swings": [...], "breaks": [...], "atr": array}. Candle positions are row numbers."""
     o, h, l, c = (df[k].to_numpy(float) for k in ("open", "high", "low", "close"))
     n, k, max_age = len(c), max(1, int(swing)), int(max_age)
@@ -1020,6 +1025,30 @@ def analyse(df: pd.DataFrame, swing: int = 3, max_age: int = 200, brk_atr: float
         turned |= {(x["i"], -x["dir"]) for x in extra if turns(x["i"], x["dir"])}
         extra = [x for x in extra if not turns(x["i"], x["dir"])]
         extra += [{"i": i, "dir": d, "why": "line"} for i, d in sorted(turned)]
+    if snap_look > 0:                                                                     # THE WEAK LAST CANDLE OF A V, BROKEN: with the break, whatever else was said
+        broken: dict[int, int] = {}
+        for i in range(2, n):
+            d = int(np.sign(c[i] - o[i]))
+            g = next((j for j in range(i - 1, max(i - 4, 0), -1) if (c[j] - o[j]) * d < 0), None) if d else None          # the last candle of the other colour
+            if g is None or boxed(i):
+                continue
+            far = h if d > 0 else l
+            if (c[i] - far[g]) * d <= brk_atr * a[i] or any((c[j] - far[g]) * d > brk_atr * a[j] for j in range(g + 1, i)):
+                continue                                                                  # not closed past its far end, or an earlier candle already had
+            if body[g] > snap_body * a[g - 1] or body[g] > snap_ratio * abs(c[i] - o[g + 1]):
+                continue                                                                  # a firm candle: its side has not given up
+            s = max(g - int(snap_look), 0)
+            if d < 0:
+                tip = float(h[g:g + 2].max())                                             # (the next candle may poke a little higher)
+                turned_here = tip >= h[s:g].max() and tip - l[s:g + 1].min() >= snap_rise * a[g - 1]
+            else:
+                tip = float(l[g:g + 2].min())
+                turned_here = tip <= l[s:g].min() and h[s:g + 1].max() - tip >= snap_rise * a[g - 1]
+            if turned_here:
+                broken[i] = d
+        for z in zones:
+            z["confirms"] = [i for i in z["confirms"] if broken.get(i, 0) != (-1 if z["kind"] == "demand" else 1)]
+        extra = [{"i": i, "dir": d, "why": "broke"} for i, d in broken.items()] + [x for x in extra if broken.get(x["i"], 0) != -x["dir"]]
     swings.sort(key=lambda s: s["i"])
     return {"oneway": oneway, "zones": zones, "swings": swings, "breaks": breaks, "atr": a, "extra": extra, "trend": ways, "levels": levels, "targets": targets, "boxes": boxes, "pins": pins, "pullback": pb, "surge": surge, "shown": shown, "grips": grips}
 

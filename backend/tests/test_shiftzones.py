@@ -25,9 +25,9 @@ K = 40.0
 
 @pytest.fixture(autouse=True)
 def as_first_given(monkeypatch):
-    """The hand-drawn charts test each set-up the way its own rule gives it; turning a signal round to follow the average line has its own test."""
+    """The hand-drawn charts test each set-up the way its own rule gives it; the broken weak candle, which overrules them, has its own test."""
     real = shiftzones.analyse
-    monkeypatch.setattr(shiftzones, "analyse", lambda df, **kw: real(df, **{**kw, "line_n": 0}))
+    monkeypatch.setattr(shiftzones, "analyse", lambda df, **kw: real(df, **{**kw, "snap_look": 0}))
 
 
 def leg(a, b, n):
@@ -904,7 +904,9 @@ def test_in_a_clear_momentum_market_nothing_but_the_long_wick_goes_against_it():
 
 
 def test_a_signal_against_where_price_is_going_is_turned_to_go_with_it(monkeypatch):
-    monkeypatch.undo()                                  # this one runs the rule as shipped
+    monkeypatch.undo()                                  # the line is off as shipped: asked for here, and nothing laid over it
+    real = shiftzones.analyse
+    monkeypatch.setattr(shiftzones, "analyse", lambda df, **kw: real(df, **{**kw, "snap_look": 0}))
     turned = {1: 0, -1: 0}
     for seed in range(6):
         cs = walk(600, seed)
@@ -927,3 +929,45 @@ def test_a_signal_against_where_price_is_going_is_turned_to_go_with_it(monkeypat
         flipped = shiftzones.compute(frame(mirror(cs)), line_n=9)
         assert list(flipped.call) == list(ruled.put) and list(flipped.put) == list(ruled.call), seed
     assert turned[1] and turned[-1], turned
+
+
+# a fall, a hard rise, then a poor green candle at the top: its low is 107.8
+PEAK = chart(104, 100) + chart(100, 108) + [(108.0, 108.4, 107.8, 108.2)]
+BREAKS = (108.2, 108.25, 106.9, 107.0)                  # a red candle closing below that low
+
+
+def broke_at_the_end(cs, **params):
+    an, f = shiftzones.analyse(frame(cs), **params), shiftzones.compute(frame(cs), **params)
+    named = [x["dir"] for x in an["extra"] if x["why"] == "broke" and x["i"] == len(cs) - 1]
+    return named, int(f.call.iloc[-1]), int(f.put.iloc[-1])
+
+
+def test_a_weak_last_candle_broken_at_a_turn_is_traded_with_the_break(monkeypatch):
+    monkeypatch.undo()                                  # this one runs the rule as shipped
+    assert broke_at_the_end(PEAK + [BREAKS]) == ([-1], 0, 1)
+    assert broke_at_the_end(mirror(PEAK + [BREAKS])) == ([1], 1, 0)
+    assert broke_at_the_end(PEAK + [(108.2, 108.25, 107.82, 107.85)])[0] == []                # under the body, not past the wick
+    firm = chart(104, 100) + chart(100, 108) + [(108.0, 109.3, 107.9, 109.2), (109.2, 109.25, 107.7, 107.8)]
+    assert broke_at_the_end(firm)[0] == []                                                   # a firm last candle: nothing was given up
+    assert broke_at_the_end(PEAK + [BREAKS], snap_look=0)[0] == []
+    assert broke_at_the_end(PEAK + [BREAKS, (107.0, 107.05, 106.2, 106.3)])[0] == []          # said once, on the candle that broke it
+
+
+def test_every_broken_candle_signal_closed_past_the_wick_and_replaces_the_other_side(monkeypatch):
+    monkeypatch.undo()
+    seen = {1: 0, -1: 0}
+    for seed in range(6):
+        cs = walk(600, seed)
+        df = frame(cs)
+        an, f = shiftzones.analyse(df), shiftzones.compute(df)
+        for x in an["extra"]:
+            if x["why"] != "broke":
+                continue
+            i, d = x["i"], x["dir"]
+            g = next(j for j in range(i - 1, i - 4, -1) if (df.close[j] - df.open[j]) * d < 0)
+            assert (df.close[i] - (df.high[g] if d > 0 else df.low[g])) * d > 0, (seed, x)
+            assert (f.call if d > 0 else f.put).iloc[i] == 1 and (f.put if d > 0 else f.call).iloc[i] == 0, (seed, x)
+            seen[d] += 1
+        flipped = shiftzones.compute(frame(mirror(cs)))
+        assert list(flipped.call) == list(f.put) and list(flipped.put) == list(f.call), seed
+    assert seen[1] and seen[-1], seen
