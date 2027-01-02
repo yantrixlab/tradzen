@@ -99,7 +99,7 @@ more to get there. The first candle of the other colour, within three, to CLOSE 
 the level: the trade goes with the break (PUT at a top, CALL at a bottom), with or against the trend, and a signal the other way on that candle is dropped. Not in a sideways
 box. `snap_look` = 0 switches it off.
 
-WITH THE LINE (off unless `line_n` is set)  the line is the average of the last `line_n` closes. While price is on one side of it and the line slopes that way, a signal the
+WITH THE LINE (off as shipped: `line_n` = 1; 2 or more switches it on)  the line is the average of the last `line_n` closes. While price is on one side of it and the line slopes that way, a signal the
 OTHER way is turned round ('line'). It was on for a day: it bought into supply and sold the bottom of pullbacks, and on the stored candles it never won more.
 
 MOMENTUM FROM A LIVE ZONE comes before the sideways edges (inside a box it also comes before the trend's word, but only while price closes inside it; a clear trend still wins). The lowest low of the last `mom_look` candles sits on a demand zone that still
@@ -157,7 +157,7 @@ FIELDS = ["call", "put", "dz_lo", "dz_hi", "sz_lo", "sz_hi"]
 RANGE_LOOK = 80                             # candles: the oldest swing a new sideways box is built on
 FRESH = 1.0                                 # ATR: a break that has carried price no further than this can still be taken back by the first bounce after it
 # `against_body` / `against_atr` no longer do anything (there are no trades against the trend): strategies saved with them must still load
-DEFAULTS = {"swing": 3, "max_age": 200, "brk_atr": 0.05, "leave_atr": 0.4, "turn_atr": 0.15, "confirm_within": 4, "min_body": 0.4, "max_wick": 0.45, "cover": 0.7, "reject_body": 0.5, "reject_atr": 0.25, "trend_swing": 5, "against_body": 0.6, "against_atr": 0.8, "weak_wick": 0.45, "break_body": 0.6, "break_atr": 0.5, "break_max_atr": 2.5, "fill_run": 1, "fill_min": 0.9, "fill_max": 1.15, "fill_body": 0.2, "swing_run": 3, "swing_pull": 5, "swing_body": 0.5, "retest_tol": 0.1, "retest_age": 100, "retest_gap": 2, "held_wick": 0.3, "swing_depth": 2.0, "swing_age": 60, "base_atr": 0.5, "depart_atr": 1.2, "min_zone_atr": 0.8, "max_zone_atr": 2.5, "atr_n": 14, "range_on": 1, "range_min": 10, "range_hold": 4, "range_height": 2.5, "range_back": 0.85, "range_chop": 2.5, "range_edge": 0.3, "range_room": 0.4, "range_body": 0.6, "range_strong": 0.7, "range_wait": 8, "turn_break": 0.6, "pin_body": 0.3, "pin_wick": 0.55, "pin_size": 0.5, "wick_x": 3.0, "wick_other": 0.45, "wick_size": 0.5, "wick_room": 0.5, "pin_within": 10, "pin_fill": 0.1, "pin_move": 3.0, "pin_look": 15, "pull": 1, "mom_atr": 4.0, "mom_look": 15, "grip": 1, "grip_look": 40, "grip_fall": 4.0, "grip_big": 1.5, "prove": 1, "prove_run": 3, "engulf_atr": 1.0, "rejected": 1, "oneway_n": 10, "oneway_atr": 3.0, "oneway_er": 0.45, "line_n": 0, "snap_look": 10, "snap_rise": 2.0, "snap_body": 0.75, "snap_ratio": 0.7}
+DEFAULTS = {"swing": 3, "max_age": 200, "brk_atr": 0.05, "leave_atr": 0.4, "turn_atr": 0.15, "confirm_within": 4, "min_body": 0.4, "max_wick": 0.45, "cover": 0.7, "reject_body": 0.5, "reject_atr": 0.25, "trend_swing": 5, "against_body": 0.6, "against_atr": 0.8, "weak_wick": 0.45, "break_body": 0.6, "break_atr": 0.5, "break_max_atr": 2.5, "fill_run": 1, "fill_min": 0.9, "fill_max": 1.15, "fill_body": 0.2, "swing_run": 3, "swing_pull": 5, "swing_body": 0.5, "retest_tol": 0.1, "retest_age": 100, "retest_gap": 2, "held_wick": 0.3, "swing_depth": 2.0, "swing_age": 60, "base_atr": 0.5, "depart_atr": 1.2, "min_zone_atr": 0.8, "max_zone_atr": 2.5, "atr_n": 14, "range_on": 1, "range_min": 10, "range_hold": 4, "range_height": 2.5, "range_back": 0.85, "range_chop": 2.5, "range_edge": 0.3, "range_room": 0.4, "range_body": 0.6, "range_strong": 0.7, "range_wait": 8, "turn_break": 0.6, "pin_body": 0.3, "pin_wick": 0.55, "pin_size": 0.5, "wick_x": 3.0, "wick_other": 0.45, "wick_size": 0.5, "wick_room": 0.5, "pin_within": 10, "pin_fill": 0.1, "pin_move": 3.0, "pin_look": 15, "pull": 1, "mom_atr": 4.0, "mom_look": 15, "grip": 1, "grip_look": 40, "grip_fall": 4.0, "grip_big": 1.5, "prove": 1, "prove_run": 3, "engulf_atr": 1.0, "rejected": 1, "oneway_n": 10, "oneway_atr": 3.0, "oneway_er": 0.45, "line_n": 1, "snap_look": 10, "snap_rise": 2.0, "snap_body": 0.75, "snap_ratio": 0.7}
 
 
 def _atr(df: pd.DataFrame, n: int) -> np.ndarray:
@@ -610,7 +610,7 @@ def analyse(df: pd.DataFrame, swing: int = 3, max_age: int = 200, brk_atr: float
             range_body: float = 0.6, range_strong: float = 0.7, range_wait: int = 8,
             wick_x: float = 3.0, wick_other: float = 0.45, wick_size: float = 0.5, wick_room: float = 0.5,
             pin_body: float = 0.3, pin_wick: float = 0.55, pin_size: float = 0.5, pin_within: int = 10, pin_fill: float = 0.1, pin_move: float = 3.0, pin_look: int = 15, pull: int = 1, mom_atr: float = 4.0, mom_look: int = 15, prove: int = 1, prove_run: int = 3, engulf_atr: float = 1.0, rejected: int = 1, grip: int = 1, grip_look: int = 40, grip_fall: float = 4.0, grip_big: float = 1.5,
-            oneway_n: int = 10, oneway_atr: float = 3.0, oneway_er: float = 0.45, line_n: int = 0,
+            oneway_n: int = 10, oneway_atr: float = 3.0, oneway_er: float = 0.45, line_n: int = 1,
             snap_look: int = 10, snap_rise: float = 2.0, snap_body: float = 0.75, snap_ratio: float = 0.7) -> dict:
     """Everything the rule sees on `df`: {"zones": [...], "swings": [...], "breaks": [...], "atr": array}. Candle positions are row numbers."""
     o, h, l, c = (df[k].to_numpy(float) for k in ("open", "high", "low", "close"))
@@ -1011,7 +1011,7 @@ def analyse(df: pd.DataFrame, swing: int = 3, max_age: int = 200, brk_atr: float
     for z in zones:
         z["confirms"] = [i for i in z["confirms"] if oneway[i] != (-1 if z["kind"] == "demand" else 1)]
     extra = [x for x in extra if oneway[x["i"]] != -x["dir"] or x["why"] == "wick"]       # (the trader's own long-wick rule on a pullback candle stays)
-    if line_n > 0:                                                                        # WITH THE LINE: a signal against where price is going is turned round
+    if line_n > 1:                                                                        # WITH THE LINE: a signal against where price is going is turned round
         avg = pd.Series(c).rolling(int(line_n)).mean().to_numpy()
         side = np.nan_to_num(np.sign(c - avg))
         slope = np.nan_to_num(np.sign(avg - np.concatenate((np.full(2, np.nan), avg))[:n]))
