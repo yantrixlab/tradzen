@@ -42,7 +42,7 @@ def path(start, steps):
 TOP = path(100.0, [0.1, -0.1] * 10 + [0.6] * 8 + [-0.9] * 6 + [0.1, -0.1] * 6 + [0.7] * 6)
 
 
-PICTURE_ONLY = {"oneway_atr": 999, "surge_atr": 999, "messy_wick": 9, "structure": 0, "bounce": 0, "follow": 0}          # the hand-drawn charts are tiny and steep: the "stay out" rules and the
+PICTURE_ONLY = {"oneway_atr": 999, "surge_atr": 999, "messy_wick": 9, "structure": 0, "bounce": 0, "follow": 0, "weak": 0}          # the hand-drawn charts are tiny and steep: the "stay out" rules and the
                                                                                                        # structure set-ups are tested on their own below
 
 
@@ -107,7 +107,7 @@ def test_the_built_in_strategy_answers_with_the_picture_on_the_newest_candle():
     # the break answered by a small candle (a PUT on its own, above) comes in an up structure here: nothing is traded against it
     assert answer(path(100.0, [0.1, -0.1] * 15) + TOP + [candle(104.2, 105.8), candle(105.8, 105.6)]) == "SKIP"
     cs = walk(0)
-    signals = [x for x in said(cs, structure=1, bounce=1, follow=1, surge_atr=2.0) if x[0] > 200]
+    signals = [x for x in said(cs, structure=1, bounce=1, follow=1, surge_atr=2.0, weak=1) if x[0] > 200]
     for i, _, way in signals[:5]:
         assert answer(cs[:i + 1]) == ("CALL" if way > 0 else "PUT"), (i, way)
     assert signals
@@ -131,7 +131,7 @@ def test_no_trade_goes_against_the_structure_and_the_trend_set_ups_are_what_they
         assert an["trend"].any()
         for s in an["signals"]:
             i, d, t = s["i"], s["dir"], int(an["trend"][s["i"]])
-            assert t in (0, d) or s["why"] == "surge", (seed, s, t)          # only a strong push overrides the structure
+            assert t in (0, d) or s["why"] in ("surge", "weak"), (seed, s, t)          # only a strong push or a weak bounce overrides the structure
             assert s["why"] != "reject"
             o, h, l, c = cs[i]
             tail = (min(o, c) - l) if d > 0 else (h - max(o, c))
@@ -161,8 +161,8 @@ def test_a_trade_against_a_strong_push_is_turned_to_go_with_it():
     turned = 0
     for seed in range(8):
         cs = walk(seed)
-        free = traptrade.analyse(frame(cs), messy_wick=9, oneway_atr=999, surge_atr=999)
-        ruled = traptrade.analyse(frame(cs), messy_wick=9, oneway_atr=999)
+        free = traptrade.analyse(frame(cs), messy_wick=9, oneway_atr=999, surge_atr=999, weak=0)
+        ruled = traptrade.analyse(frame(cs), messy_wick=9, oneway_atr=999, weak=0)
         atr = ruled["atr"]
         now = {s["i"]: s for s in ruled["signals"]}
         assert set(now) <= {s["i"] for s in free["signals"]}, "the rule adds no trade of its own"
@@ -178,7 +178,7 @@ def test_a_trade_against_a_strong_push_is_turned_to_go_with_it():
                 turned += i in now
             else:
                 assert i not in now, (seed, s)
-        flipped = traptrade.analyse(frame(mirror(cs)), messy_wick=9, oneway_atr=999)
+        flipped = traptrade.analyse(frame(mirror(cs)), messy_wick=9, oneway_atr=999, weak=0)
         assert list(flipped["surge"]) == list(-ruled["surge"]) and ruled["surge"].any()
     assert turned > 5, turned
 
@@ -188,6 +188,29 @@ def test_a_trade_against_a_strong_push_is_turned_to_go_with_it():
 FALL = [(888, 895, 839, 868), (865, 901, 840, 855), (850, 854, 789, 813), (814, 829, 722, 730), (735, 775, 719, 721), (721, 762, 692, 758), (758, 758, 712, 725), (726, 726, 649, 651),
         (653, 692, 641, 668), (668, 668, 606, 608), (608, 676, 608, 652), (652, 676, 585, 586), (587, 589, 530, 559), (560, 600, 529, 539), (540, 540, 476, 478), (479, 479, 374, 382),
         (383, 411, 335, 337), (338, 385, 307, 308)]
+
+
+def test_a_trade_at_a_level_left_after_a_weak_bounce_is_turned_to_go_through_it():
+    turned = {1: 0, -1: 0}
+    for seed in range(8):
+        cs = walk(seed)
+        free = {s["i"]: s for s in traptrade.analyse(frame(cs), messy_wick=9, oneway_atr=999, weak=0)["signals"]}
+        an = traptrade.analyse(frame(cs), messy_wick=9, oneway_atr=999)
+        now = {s["i"]: s for s in an["signals"]}
+        assert set(now) == set(free), seed                          # the rule makes no set-up and drops none
+        df = frame(cs)
+        for i, s in now.items():
+            if s["why"] != "weak":
+                assert s == free[i], (seed, s)
+                continue
+            d = s["dir"]
+            assert d == -free[i]["dir"] and an["surge"][i] != -d, (seed, s, free[i])
+            assert (df.close[i] - df.open[i]) * d > 0, (seed, s)                                    # the candle goes the trade's way
+            assert 0 <= (df.close[i] - s["price"]) * -d <= 2.0 * an["atr"][i] + 1e-9, (seed, s)    # still just short of the level it is about to go through
+            turned[d] += 1
+        mirrored = traptrade.analyse(frame(mirror(cs)), messy_wick=9, oneway_atr=999)["signals"]
+        assert [(s["i"], s["dir"], s["why"]) for s in mirrored] == [(i, -s["dir"], s["why"]) for i, s in sorted(now.items())], seed
+    assert turned[1] and turned[-1], turned
 
 
 def before_the_fall(level=600):

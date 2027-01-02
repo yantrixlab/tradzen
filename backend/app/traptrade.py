@@ -28,11 +28,14 @@ says. And two set-ups trade WITH it:
 A STRONG PUSH decides the side (`surge`): a trade that would go against price having run `surge_atr` average candles from the newest `surge_n` candles' low (high) is turned
 round and taken WITH the push, whatever the picture or the structure says: selling at a line that price is racing into is what the beginner does. It makes no set-up of its own: only one the
 strategy saw is turned (one the one-way rule below would have dropped included). Thrown about both ways that far, there is no trade. (The trader's rule; on the stored candles the turned trades win as often as the rest.)
+A WEAK BOUNCE gives the level away (`weak`): price falls back to a swing low after a bounce (of `weak_room` average candles or more) that stopped below the high before the
+fall, so buyers wait there and the sellers take them: a CALL within `weak_reach` average candles above that low, on a down candle, is turned into a PUT. Upside down for a
+PUT at a swing high after a weak dip. A strong push still decides first. (The trader's rule; on the stored candles the turned trades win 53.4 in 100, about 1 signal in 30. That is a lean, not a proven edge.)
 Nor is there a trade AGAINST A ONE-WAY RUN (indicators.one_way): while price is falling hard no CALL, while it
 is climbing hard no PUT, whatever the picture. And none at all on a MESSY chart (long wicks or gaps on candle after candle): the trader changes the chart there.
 
-MEASURED (135,000 stored one-minute OTC candles): 49.9 wins in 100 over 26,296 signals, about as often as any candle does. Neither the structure rules (50.2 over 20,843 before
-them) nor the push rule nor the "stay out" rules change that. It is a paper strategy for watching, not a proven edge."""
+MEASURED (135,000 stored one-minute OTC candles): 50.1 wins in 100 over 26,296 signals, about as often as any candle does. Neither the structure rules (50.2 over 20,843 before
+them) nor the push rule, the weak-bounce rule nor the "stay out" rules change that in any way that counts. It is a paper strategy for watching, not a proven edge."""
 from __future__ import annotations
 
 from types import SimpleNamespace
@@ -47,10 +50,12 @@ FIELDS = ["call", "put", "res", "sup"]
 DEFAULTS = {"swing": 8, "away": 3.0, "keep": 120, "atr_n": 14, "brk_atr": 0.05, "strong": 0.8, "big": 1.2, "small": 0.6, "tol": 0.15,
             "reclaim": 3, "retest": 15, "gap": 2, "oneway_n": 10, "oneway_atr": 3.0, "oneway_er": 0.45,
             "wick": 0.5, "doji": 0.15, "near": 1.0, "trend_n": 20, "trend_atr": 3.0, "messy_wick": 0.65, "messy_gap": 0.3,
-            "structure": 1, "bounce": 1, "follow": 1, "pull": 3, "answer_body": 0.6, "answer_wick": 0.45, "surge_n": 12, "surge_atr": 2.0}
-PICTURES = ("surge", "bounce", "follow", "creep", "reclaim", "tried", "retest", "reject", "doji", "short", "push", "big", "turnback")
+            "structure": 1, "bounce": 1, "follow": 1, "pull": 3, "answer_body": 0.6, "answer_wick": 0.45, "surge_n": 12, "surge_atr": 2.0,
+            "weak": 1, "weak_span": 3, "weak_before": 60, "weak_room": 2.0, "weak_reach": 2.0}
+PICTURES = ("weak", "surge", "bounce", "follow", "creep", "reclaim", "tried", "retest", "reject", "doji", "short", "push", "big", "turnback")
 
 WHY = {
+    "weak": "Price came back to a level after a weak bounce off it: buyers (sellers) are waiting there and the other side is the stronger. The trade goes through the level.",
     "surge": "Price is pushing hard one way, into the other side of the set-up. The trade goes with the push, not against it.",
     "bounce": "A line threw price back with a long wick, the way the market is already going. The trade follows the rejection.",
     "follow": "The pull-back was answered by a strong candle the trend's way. The trade continues the trend.",
@@ -91,8 +96,16 @@ def analyse(df: pd.DataFrame, **params) -> dict:
         if not any(z["lo"] <= hi and z["hi"] >= lo for z in lines):
             lines.append({"lo": lo, "hi": hi, "born": born, "from": turn, "turned": [], "broke": None, "way": 0, "retested": None, "pushed": None})
 
+    span = int(p["weak_span"])
+    last_low = last_high = None                                 # the newest small swings: a swing is known `span` candles after it
     for i in range(n):
         A = atr[i]
+        s = i - span
+        if s >= span:
+            if l[s] <= l[s - span:i + 1].min():
+                last_low = s
+            if h[s] >= h[s - span:i + 1].max():
+                last_high = s
         j = i - k
         if j >= k and A > 0:
             if h[j] == h[j - k:i + 1].max() and h[j] - l[j + 1:i + 1].min() >= p["away"] * A:
@@ -213,13 +226,36 @@ def analyse(df: pd.DataFrame, **params) -> dict:
                     turned = (next(w for w in PICTURES if way in found.get(w, {})), way)
                     sides = {-way}
         surge[i] = 1 if up >= p["surge_atr"] and up > down else -1 if down >= p["surge_atr"] and down > up else 0
+        weak = None                                                 # a level given away by a weak bounce: (the side through it, its price)
+        if p["weak"] and len(sides) == 1:
+            before_n, room, reach = int(p["weak_before"]), p["weak_room"] * A, p["weak_reach"] * A
+            gave = []
+            if last_low is not None and i - last_low > span and c[i] < o[i]:
+                j = last_low
+                bounce = h[j + 1:i + 1].max()
+                if bounce < h[max(0, j - before_n):j + 1].max() - 0.5 * A and bounce - l[j] >= room and 0 <= c[i] - l[j] <= reach:
+                    gave.append((-1, float(l[j])))
+            if last_high is not None and i - last_high > span and c[i] > o[i]:
+                j = last_high
+                dip = l[j + 1:i + 1].min()
+                if dip > l[max(0, j - before_n):j + 1].min() + 0.5 * A and h[j] - dip >= room and 0 <= h[j] - c[i] <= reach:
+                    gave.append((1, float(h[j])))
+            if len(gave) == 1 and -gave[0][0] in sides and surge[i] != -gave[0][0]:       # only turns a set-up round, never against a strong push
+                weak = gave[0]
+                sides = {weak[0]}
         messy = i >= 10 and (share[i - 9:i + 1].mean() >= p["messy_wick"] or gaps[i - 9:i + 1].mean() >= p["messy_gap"] * A)
         if messy:
             sides = set()
         if len(sides) == 1 and -oneway[i] not in sides:           # never against a one-way run
             way = sides.pop()
-            why = "surge" if turned else next(w for w in PICTURES if way in found.get(w, {}))
-            signals.append({"i": i, "dir": way, "why": why, "price": found[turned[0]][turned[1]] if turned else found[why][way]})
+            if weak:
+                why, price = "weak", weak[1]
+            elif turned:
+                why, price = "surge", found[turned[0]][turned[1]]
+            else:
+                why = next(w for w in PICTURES if way in found.get(w, {}))
+                price = found[why][way]
+            signals.append({"i": i, "dir": way, "why": why, "price": price})
         over = [z["lo"] for z in lines if z["lo"] > c[i]]
         under = [z["hi"] for z in lines if z["hi"] < c[i]]
         res[i], sup[i] = (min(over) if over else np.nan), (max(under) if under else np.nan)

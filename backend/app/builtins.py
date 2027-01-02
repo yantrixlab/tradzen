@@ -271,9 +271,9 @@ BUILTINS: list[dict] = [
                     "the break. SECOND PUSH: price pushes again at a line that had turned it away and looks ready to break: away from the line. BIG CANDLE: a big candle at a line "
                     "that does not close through it: against that candle. LONG WICK off a line: through the line. DOJI on a line: through the line. TURN SHORT of a line: a small candle turns back "
                     "just before it: on to the line. REVERSAL OFFERED: after a long fall (climb) a hammer or engulfing candle: with the fall (climb). THE MARKET'S STRUCTURE comes first: while it is up there is no PUT, while it is down no CALL. WITH it: a line that throws price back with a long wick (this takes the place of "
-                    "trading through such a wick), and a pull-back of one to three candles answered by an engulfing candle or a long wick. A STRONG PUSH decides the side: a trade that would go against price having run 2 average candles or more from the last 12 candles' low or high is turned round and taken with the push. STAY OUT: two pictures that point "
+                    "trading through such a wick), and a pull-back of one to three candles answered by an engulfing candle or a long wick. A WEAK BOUNCE gives the level away: when price falls back to a low after a bounce that stopped below the earlier high, a CALL there is turned into a PUT (and upside down). A STRONG PUSH decides the side: a trade that would go against price having run 2 average candles or more from the last 12 candles' low or high is turned round and taken with the push. STAY OUT: two pictures that point "
                     "different ways; any trade against price running hard one way (3 average candles or more over the last 10, nearly in a straight line); a messy chart of long wicks "
-                    "or gaps. MEASURED on 135,000 stored one-minute OTC candles: 49.9 wins in 100 over 26,296 signals, the same as any candle, and under what a payout needs to break "
+                    "or gaps. MEASURED on 135,000 stored one-minute OTC candles: 50.1 wins in 100 over 26,296 signals, the same as any candle, and under what a payout needs to break "
                     "even. Ships in paper mode to be watched, not assumed to work.",
      "spec": _trap_trading()},
 
