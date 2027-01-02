@@ -23,6 +23,13 @@ SPEC = spec_mod.validate_spec(B["spec"])["spec"]
 K = 40.0
 
 
+@pytest.fixture(autouse=True)
+def as_first_given(monkeypatch):
+    """The hand-drawn charts test each set-up the way its own rule gives it; turning a signal round to follow the average line has its own test."""
+    real = shiftzones.analyse
+    monkeypatch.setattr(shiftzones, "analyse", lambda df, **kw: real(df, **{**kw, "line_n": 0}))
+
+
 def leg(a, b, n):
     step = (b - a) / n
     return [(a + step * i, max(a + step * i, a + step * (i + 1)) + 0.03, min(a + step * i, a + step * (i + 1)) - 0.03, a + step * (i + 1)) for i in range(n)]
@@ -894,3 +901,29 @@ def test_in_a_clear_momentum_market_nothing_but_the_long_wick_goes_against_it():
         seen, blocked = seen + len(said(free)), blocked + len(said(free) - said(an))
         assert said(an) <= said(free)
     assert seen and blocked < seen / 5, (seen, blocked)              # it is a last word on a few signals, not a new strategy
+
+
+def test_a_signal_against_where_price_is_going_is_turned_to_go_with_it(monkeypatch):
+    monkeypatch.undo()                                  # this one runs the rule as shipped
+    turned = {1: 0, -1: 0}
+    for seed in range(6):
+        cs = walk(600, seed)
+        df = frame(cs)
+        free, ruled = shiftzones.compute(df, line_n=0), shiftzones.compute(df, line_n=9)
+        an = shiftzones.analyse(df, line_n=9)
+        avg = df.close.rolling(9).mean()
+        for x in an["extra"]:
+            if x["why"] != "line":
+                continue
+            i, d = x["i"], x["dir"]
+            assert (df.close[i] - avg[i]) * d > 0 and (avg[i] - avg[i - 2]) * d > 0, (seed, x)      # with the line, and on its side of it
+            assert an["boxes"][i - 1] is None and an["oneway"][i] != -d, (seed, x)                  # not a sideways edge, not against a run
+            assert (ruled.put if d > 0 else ruled.call).iloc[i] == 0, (seed, x)                     # the trade the other way is gone
+            turned[d] += 1
+        quiet = (free.call + free.put == 0) & (ruled.call + ruled.put > 0)                          # it makes no set-up of its own (bar a candle that spoke both ways)
+        raw = shiftzones.analyse(df, line_n=0)
+        both = {i for z in raw["zones"] for i in z["confirms"]} | {x["i"] for x in raw["extra"]}
+        assert set(df.index[quiet]) <= both, seed
+        flipped = shiftzones.compute(frame(mirror(cs)), line_n=9)
+        assert list(flipped.call) == list(ruled.put) and list(flipped.put) == list(ruled.call), seed
+    assert turned[1] and turned[-1], turned

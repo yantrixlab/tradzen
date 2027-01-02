@@ -6,8 +6,16 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 import pandas as pd  # noqa: E402
+import pytest  # noqa: E402
 
 from app import shiftzones  # noqa: E402
+
+@pytest.fixture(autouse=True)
+def as_first_given(monkeypatch):
+    """The hand-drawn charts test each set-up the way its own rule gives it; turning a signal round to follow the average line has its own test."""
+    real = shiftzones.analyse
+    monkeypatch.setattr(shiftzones, "analyse", lambda df, **kw: real(df, **{**kw, "line_n": 0}))
+
 
 FIRST = 414                      # the first candle is 06:54; one candle a minute, prices in millionths
 CHART = [

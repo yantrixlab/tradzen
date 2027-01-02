@@ -31,6 +31,7 @@ WHY = {
     "momentum": "Momentum: price ran off a live zone and a weak candle of the other side was taken back whole.",
     "grip": "Buyers (sellers) took over: strong candles with higher highs (lower lows) at the end of a push.",
     "edge": "A sideways box: a strong candle showed strength at one edge.",
+    "line": "A set-up pointed against where price is going (price on one side of the 9-candle average, which slopes that way), so it is turned round and given with the move.",
     "wick": "A long wick: 3x the body or more on one side with little on the other. Upper = CALL, lower = PUT; against the trend only on a pullback candle.",
 }
 
